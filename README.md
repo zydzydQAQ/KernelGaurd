@@ -14,7 +14,7 @@ See [docs/architecture.md](file:///home/zyd/code/KernelGuard/docs/architecture.m
 
 ```text
 KernelGuard/
-├── include/kernelguard/     # Narrow, CUDA-free public C++17 headers (9 files, 1,968 LOC)
+├── include/kernelguard/     # Narrow, CUDA-free public C++17 headers (8 files, zero test/eval adapters)
 ├── src/
 │   ├── abi/                 # Pillar 1: Guard Context ABI, sweep-line regions & fault telemetry (421 LOC)
 │   ├── ptx/                 # Pillar 2: Fatbin parser, PTX IR, Admission Gate, CFG/uniformity & SFI codegen (8,836 LOC)

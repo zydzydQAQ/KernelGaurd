@@ -20,9 +20,9 @@ from typing import Any
 import pytest
 
 from benchmarks.harness.wild_cuda_tasks import (
-    _launch_spec_for_kind,
     build_wild_cuda_tasks,
     extract_cuda_code,
+    launch_spec_for_kind,
 )
 from kernelguard.ptx_engine import PtxRewriteOptions, PtxRewriterEngine
 from kernelguard.telemetry import (
@@ -335,7 +335,7 @@ def test_wild_cuda_tasks_catalog_and_launch_specs():
         assert task["kind"] in valid_kinds
 
     for kind in valid_kinds:
-        specs = _launch_spec_for_kind(kind)
+        specs = launch_spec_for_kind(kind)
         assert len(specs) >= 3, f"Expected aligned + prime specs for kind={kind}"
         assert specs[0][0].startswith("aligned_")
         prime_specs = [s for s in specs if s[0].startswith("prime_")]
@@ -350,7 +350,7 @@ def test_wild_cuda_tasks_catalog_and_launch_specs():
             assert all(len(shape) == 2 for _, shape in specs)
             assert any(shape[0] % 4 != 0 or shape[1] % 4 != 0 for _, shape in prime_specs)
 
-    assert _launch_spec_for_kind("unknown_kind") == [("aligned_4096", (4096,))]
+    assert launch_spec_for_kind("unknown_kind") == [("aligned_4096", (4096,))]
 
 
 def test_extract_cuda_code_fences_think_strip_raw_and_non_kernel():

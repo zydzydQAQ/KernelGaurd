@@ -14,9 +14,9 @@ import torch
 
 from benchmarks.harness.allclose import nested_allclose
 from benchmarks.harness.worker_cli import (
-    _aggregate_triton_sace,
-    _extract_input_specs,
-    _perturb_inputs_prime_from_specs,
+    aggregate_triton_sace,
+    extract_input_specs,
+    perturb_inputs_prime_from_specs,
 )
 from kernelguard.worker import (
     alarm_watchdog,
@@ -258,8 +258,8 @@ def test_prime_shape_perturbation_and_sace_aggregation_helpers():
     t_int = torch.arange(8, device="cuda", dtype=torch.int64)
     scalar = 7
 
-    specs = _extract_input_specs(torch, [t_last, t_first, t_unaligned, t_int, scalar])
-    perturbed = _perturb_inputs_prime_from_specs(torch, specs)
+    specs = extract_input_specs(torch, [t_last, t_first, t_unaligned, t_int, scalar])
+    perturbed = perturb_inputs_prime_from_specs(torch, specs)
 
     assert tuple(perturbed[0].shape) == (4, 67) and perturbed[0].is_cuda and perturbed[0].dtype == torch.float32
     assert tuple(perturbed[1].shape) == (19, 5) and perturbed[1].is_cuda and perturbed[1].dtype == torch.float16
@@ -267,7 +267,7 @@ def test_prime_shape_perturbation_and_sace_aggregation_helpers():
     assert perturbed[3].is_cuda and torch.equal(perturbed[3], t_int)
     assert perturbed[4] == 7
 
-    agg = _aggregate_triton_sace(
+    agg = aggregate_triton_sace(
         [
             {
                 "total_global_mem_ops": 10,

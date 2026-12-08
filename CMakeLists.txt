@@ -79,9 +79,10 @@ target_include_directories(kernelguard_runtime_core PUBLIC include PRIVATE src/r
 target_compile_options(kernelguard_runtime_core PRIVATE ${KG_STRICT_WARNINGS})
 target_link_libraries(kernelguard_runtime_core PUBLIC kernelguard_ptx ${CMAKE_DL_LIBS} Threads::Threads)
 
-# Test-only FakeCudaDriverAdapter (strictly isolated from production headers & targets)
+# Test-only adapters (strictly isolated from production headers & targets)
 add_library(kernelguard_test_support STATIC
     tests/support/fake_cuda_driver_adapter.cpp
+    tests/support/direct_runtime_hook_adapter.cpp
 )
 target_include_directories(kernelguard_test_support PUBLIC tests/support include)
 target_compile_options(kernelguard_test_support PRIVATE ${KG_STRICT_WARNINGS})
@@ -188,7 +189,7 @@ if(KG_ENABLE_CUDA)
         endif()
         if(pybind11_FOUND)
             pybind11_add_module(_kernelguard_cpp src/bindings/pybind_module.cpp)
-            target_include_directories(_kernelguard_cpp PRIVATE include)
+            target_include_directories(_kernelguard_cpp PRIVATE include src/runtime)
             target_compile_options(_kernelguard_cpp PRIVATE ${KG_STRICT_WARNINGS})
             target_link_libraries(_kernelguard_cpp PRIVATE kernelguard_vmm ${KG_CUDA_DRIVER_LIB})
             set_target_properties(_kernelguard_cpp PROPERTIES

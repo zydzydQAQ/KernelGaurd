@@ -192,7 +192,7 @@ def extract_cuda_code(text: str) -> Optional[str]:
     return None
 
 
-def _launch_spec_for_kind(kind: str) -> List[Tuple[str, Tuple[int, ...]]]:
+def launch_spec_for_kind(kind: str) -> List[Tuple[str, Tuple[int, ...]]]:
     """Return aligned plus unaligned prime shape test cases for a task kind."""
     if kind == "1d_ab":
         return [
@@ -220,3 +220,6 @@ def _launch_spec_for_kind(kind: str) -> List[Tuple[str, Tuple[int, ...]]]:
             ("prime_67", (67, 67)),
         ]
     return [("aligned_4096", (4096,))]
+
+
+_launch_spec_for_kind = launch_spec_for_kind

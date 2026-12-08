@@ -3,6 +3,7 @@
 #include "kernelguard/ptx_rewriter.hpp"
 #include "kernelguard/sandbox_runtime.hpp"
 #include "kernelguard/vmm_arena.hpp"
+#include "direct_runtime_hook_adapter.hpp"
 #include "fake_cuda_driver_adapter.hpp"
 #include "test_common.hpp"
 

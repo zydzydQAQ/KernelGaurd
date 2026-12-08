@@ -1727,6 +1727,12 @@ _SUBCOMMANDS = {
 }
 
 
+# Public harness helper exports for benchmark & test consumers
+aggregate_triton_sace = _aggregate_triton_sace
+extract_input_specs = _extract_input_specs
+perturb_inputs_prime_from_specs = _perturb_inputs_prime_from_specs
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args[0] not in _SUBCOMMANDS:

@@ -1042,6 +1042,9 @@ FaultReport SandboxRuntime::end_session() {
     std::vector<std::pair<int, uint64_t>> hw_to_unlock;
     {
         std::unique_lock<std::mutex> lk(vmm_mu_);
+        if (!live_graphs) {
+            capture_refresh_staging_.clear();
+        }
         session_active_streams_.clear();
         ext_to_clear.swap(session_ext_region_ids_);
         refs_to_free.swap(session_ref_alloc_ids_);
@@ -1900,10 +1903,18 @@ void SandboxRuntime::audit_graph_exec_launch(uint64_t exec_handle, void* stream)
 
 void SandboxRuntime::destroy_graph(uint64_t graph_handle) {
     graph_tracker_->destroy_graph(graph_handle);
+    if (!has_live_graphs()) {
+        std::lock_guard<std::mutex> lk(vmm_mu_);
+        capture_refresh_staging_.clear();
+    }
 }
 
 void SandboxRuntime::destroy_graph_exec(uint64_t exec_handle) {
     graph_tracker_->destroy_graph_exec(exec_handle);
+    if (!has_live_graphs()) {
+        std::lock_guard<std::mutex> lk(vmm_mu_);
+        capture_refresh_staging_.clear();
+    }
 }
 
 void SandboxRuntime::release_orphan_graph_dctx(uint64_t dctx) {
