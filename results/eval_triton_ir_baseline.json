@@ -1,0 +1,261 @@
+{
+  "clocks_locked": true,
+  "gpu_telemetry": {
+    "device_ordinal": 0,
+    "gpu_name": "NVIDIA A100-PCIE-40GB",
+    "driver_version": "570.181",
+    "sm_clock_mhz": 1410.0,
+    "sm_max_clock_mhz": 1410.0,
+    "graphics_clock_mhz": 1410.0,
+    "graphics_max_clock_mhz": 1410.0,
+    "mem_clock_mhz": 1215.0,
+    "mem_max_clock_mhz": 1215.0,
+    "persistence_mode": "Enabled",
+    "pstate": "P0",
+    "clocks_locked": true,
+    "lgc_hardware_locked": false,
+    "clock_lock_method": "nvidia_smi_ac",
+    "clock_mode": "locked_gpu_clocks_1410mhz",
+    "clocks_event_reasons": "0x0000000000000000",
+    "power_draw_w": 231.03,
+    "power_limit_w": 250.0,
+    "temperature_c": 37.0
+  },
+  "summary": {
+    "num_kernels": 6,
+    "max_cu_event_quantization_pct": 0.543,
+    "fe_masked_primary_matmul_variant": "naive_per_iter_store",
+    "fe_masked_geomean_overhead_pct": 16.28,
+    "fe_scalar_or_geomean_overhead_pct": 18.17,
+    "fe_naive_per_iter_geomean_overhead_pct": 16.28,
+    "kg_eager_geomean_overhead_pct": 0.38,
+    "kg_lazy_geomean_overhead_pct": 0.38,
+    "fe_masked_median_overhead_pct": 0.67,
+    "kg_eager_median_overhead_pct": 0.0,
+    "kg_lazy_median_overhead_pct": 0.0,
+    "median_compile_ratio_fe_vs_naked": 1.15,
+    "median_compile_ratio_kg_eager_vs_naked": 1.1,
+    "median_compile_ratio_kg_lazy_vs_naked": 0.93,
+    "triton_fe_in_language_caught": 1,
+    "triton_in_language_total": 3,
+    "triton_fe_adversarial_caught": 1,
+    "kernelguard_adversarial_caught": 4,
+    "adversarial_total": 4,
+    "lazy_session_stats": {
+      "lazy_fast_compiles": 27,
+      "lazy_wd_compiles": 0,
+      "lazy_checked_compiles": 1
+    }
+  },
+  "per_kernel": [
+    {
+      "kernel": "vec_add_64M",
+      "sace_elim_ratio": 1.0,
+      "cu_event_quantization_pct": 0.172,
+      "naked_ms": 0.59597,
+      "fe_masked_ms": 0.60109,
+      "kg_eager_ms": 0.59597,
+      "kg_lazy_ms": 0.59597,
+      "fe_masked_overhead_pct": 0.86,
+      "kg_eager_overhead_pct": 0.0,
+      "kg_lazy_overhead_pct": 0.0,
+      "cold_compile_naked_ms": 470.82,
+      "cold_compile_fe_masked_ms": 521.77,
+      "cold_compile_kg_eager_ms": 488.06,
+      "cold_compile_kg_lazy_ms": 426.76,
+      "compile_ratio_fe_vs_naked": 1.11,
+      "compile_ratio_kg_eager_vs_naked": 1.04,
+      "compile_ratio_kg_lazy_vs_naked": 0.91
+    },
+    {
+      "kernel": "fused_silu_mul_64M",
+      "sace_elim_ratio": 1.0,
+      "cu_event_quantization_pct": 0.172,
+      "naked_ms": 0.59699,
+      "fe_masked_ms": 0.60109,
+      "kg_eager_ms": 0.59699,
+      "kg_lazy_ms": 0.59597,
+      "fe_masked_overhead_pct": 0.69,
+      "kg_eager_overhead_pct": 0.0,
+      "kg_lazy_overhead_pct": -0.17,
+      "cold_compile_naked_ms": 527.76,
+      "cold_compile_fe_masked_ms": 529.6,
+      "cold_compile_kg_eager_ms": 502.78,
+      "cold_compile_kg_lazy_ms": 472.17,
+      "compile_ratio_fe_vs_naked": 1.0,
+      "compile_ratio_kg_eager_vs_naked": 0.95,
+      "compile_ratio_kg_lazy_vs_naked": 0.89
+    },
+    {
+      "kernel": "softmax_65536x1024",
+      "sace_elim_ratio": 1.0,
+      "cu_event_quantization_pct": 0.256,
+      "naked_ms": 0.39936,
+      "fe_masked_ms": 0.40141,
+      "kg_eager_ms": 0.39936,
+      "kg_lazy_ms": 0.39936,
+      "fe_masked_overhead_pct": 0.51,
+      "kg_eager_overhead_pct": 0.0,
+      "kg_lazy_overhead_pct": 0.0,
+      "cold_compile_naked_ms": 522.85,
+      "cold_compile_fe_masked_ms": 586.68,
+      "cold_compile_kg_eager_ms": 582.93,
+      "cold_compile_kg_lazy_ms": 487.27,
+      "compile_ratio_fe_vs_naked": 1.12,
+      "compile_ratio_kg_eager_vs_naked": 1.11,
+      "compile_ratio_kg_lazy_vs_naked": 0.93
+    },
+    {
+      "kernel": "rmsnorm_65536x1024",
+      "sace_elim_ratio": 1.0,
+      "cu_event_quantization_pct": 0.256,
+      "naked_ms": 0.40038,
+      "fe_masked_ms": 0.40243,
+      "kg_eager_ms": 0.40141,
+      "kg_lazy_ms": 0.40141,
+      "fe_masked_overhead_pct": 0.51,
+      "kg_eager_overhead_pct": 0.26,
+      "kg_lazy_overhead_pct": 0.26,
+      "cold_compile_naked_ms": 454.97,
+      "cold_compile_fe_masked_ms": 561.23,
+      "cold_compile_kg_eager_ms": 597.38,
+      "cold_compile_kg_lazy_ms": 456.87,
+      "compile_ratio_fe_vs_naked": 1.23,
+      "compile_ratio_kg_eager_vs_naked": 1.31,
+      "compile_ratio_kg_lazy_vs_naked": 1.0
+    },
+    {
+      "kernel": "gather_1d_dynamic_16M",
+      "sace_elim_ratio": 0.3333,
+      "cu_event_quantization_pct": 0.543,
+      "naked_ms": 0.18842,
+      "fe_masked_ms": 0.18962,
+      "kg_eager_ms": 0.19248,
+      "kg_lazy_ms": 0.19309,
+      "fe_masked_overhead_pct": 0.64,
+      "kg_eager_overhead_pct": 2.15,
+      "kg_lazy_overhead_pct": 2.48,
+      "cold_compile_naked_ms": 468.07,
+      "cold_compile_fe_masked_ms": 546.36,
+      "cold_compile_kg_eager_ms": 513.81,
+      "cold_compile_kg_lazy_ms": 450.96,
+      "compile_ratio_fe_vs_naked": 1.17,
+      "compile_ratio_kg_eager_vs_naked": 1.1,
+      "compile_ratio_kg_lazy_vs_naked": 0.96
+    },
+    {
+      "kernel": "matmul_tiled_3072",
+      "sace_elim_ratio": 1.0,
+      "cu_event_quantization_pct": 0.246,
+      "naked_ms": 0.41574,
+      "fe_masked_ms": 0.99533,
+      "kg_eager_ms": 0.41523,
+      "kg_lazy_ms": 0.41472,
+      "fe_masked_overhead_pct": 139.41,
+      "kg_eager_overhead_pct": -0.12,
+      "kg_lazy_overhead_pct": -0.25,
+      "cold_compile_naked_ms": 698.97,
+      "cold_compile_fe_masked_ms": 931.09,
+      "cold_compile_kg_eager_ms": 939.23,
+      "cold_compile_kg_lazy_ms": 652.03,
+      "compile_ratio_fe_vs_naked": 1.33,
+      "compile_ratio_kg_eager_vs_naked": 1.34,
+      "compile_ratio_kg_lazy_vs_naked": 0.93,
+      "fe_variant_primary": "naive_per_iter_store",
+      "fe_scalar_or_ms": 1.0967,
+      "fe_scalar_or_overhead_pct": 163.79,
+      "fe_reg_acc_ms": 1.65069,
+      "fe_reg_acc_overhead_pct": 297.05,
+      "fe_naive_per_iter_ms": 0.99533,
+      "fe_naive_per_iter_overhead_pct": 139.41,
+      "cold_compile_fe_naive_ms": 931.09,
+      "fe_silent_mask_ms": 0.42752,
+      "fe_silent_mask_overhead_pct": 2.83
+    }
+  ],
+  "matmul_fe_baselines_ablation": {
+    "kernel": "matmul_tiled_3072",
+    "naked_ms": 0.41574,
+    "scalar_or_epilogue": {
+      "ms": 1.0967,
+      "overhead_pct": 163.79,
+      "cold_compile_ms": 1139.12,
+      "fault_recall_pct": 100.0,
+      "oob_probe_verified": true
+    },
+    "naive_per_iter_store": {
+      "ms": 0.99533,
+      "overhead_pct": 139.41,
+      "cold_compile_ms": 931.09,
+      "fault_recall_pct": 100.0
+    },
+    "reg_tile_2d_accumulated": {
+      "ms": 1.65069,
+      "overhead_pct": 297.05,
+      "fault_recall_pct": 100.0,
+      "oob_probe_verified": true
+    },
+    "silent_mask_only": {
+      "ms": 0.42752,
+      "overhead_pct": 2.83,
+      "fault_recall_pct": 0.0
+    },
+    "kg_eager": {
+      "ms": 0.41523,
+      "overhead_pct": -0.12,
+      "cold_compile_ms": 939.23,
+      "fault_recall_pct": 100.0
+    },
+    "kg_lazy": {
+      "ms": 0.41472,
+      "overhead_pct": -0.25,
+      "cold_compile_ms": 652.03,
+      "fault_recall_pct": 100.0
+    }
+  },
+  "matmul_silent_mask_ablation": {
+    "kernel": "matmul_tiled_3072",
+    "naked_ms": 0.41574,
+    "silent_mask_only_ms": 0.42752,
+    "silent_mask_only_overhead_pct": 2.83,
+    "fault_recall_pct": 0.0
+  },
+  "adversarial_coverage": {
+    "standard_triton_oob": {
+      "triton_fe_masked_caught": true,
+      "kernelguard_ptx_caught": true,
+      "kg_fault_names": [
+        "GLOBAL_READ_OOB",
+        "GLOBAL_WRITE_OOB"
+      ]
+    },
+    "inline_ptx_smuggling": {
+      "triton_fe_masked_caught": false,
+      "triton_fe_blindspot_reason": "tl.inline_asm_elementwise bypasses Triton tl.load/tl.store IR ops; frontend AST/TTIR masking never sees raw st.global.",
+      "kernelguard_ptx_caught": true,
+      "kg_fault_names": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "kg_context_alive": true
+    },
+    "triton_infinite_loop": {
+      "triton_fe_masked_caught": false,
+      "triton_fe_blindspot_reason": "Bounds masking adds zero loop-backedge watchdog or barrier timeout; GPU hangs until TDR/driver reset.",
+      "kernelguard_ptx_caught": true,
+      "kg_fault_names": [
+        "INFINITE_LOOP_TIMEOUT"
+      ],
+      "kg_preempt_ms": 14.27,
+      "kg_context_alive": true
+    },
+    "cuda_cpp_oob": {
+      "triton_fe_masked_caught": false,
+      "triton_fe_blindspot_reason": "Triton-IR/frontend pass cannot instrument CUDA C++ (load_inline), CuTe/CUTLASS, or raw PTX kernels.",
+      "kernelguard_ptx_caught": true,
+      "kg_fault_names": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "kg_context_alive": true
+    }
+  }
+}

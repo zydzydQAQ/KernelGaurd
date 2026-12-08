@@ -1,0 +1,684 @@
+{
+  "source_corpus": "/workspace/KernelGuard/results/eval_full_corpus_overhead_cdf.json",
+  "llm_clean_cuda": {
+    "count": 119,
+    "mean_sace_elim_pct": 75.8,
+    "full_p50_overhead_pct": 0.1,
+    "full_p90_overhead_pct": 125.32,
+    "wo_p50_overhead_pct": -0.02,
+    "kernels_below_100pct_sace": 71,
+    "kernels_over_100pct_overhead": 14,
+    "top3_ir_patterns_primary": {
+      "multidim_nonlinear_or_compound_index": {
+        "count": 69,
+        "pct_of_corpus": 57.98,
+        "mean_sace_elim_pct": 59.8,
+        "full_p50_overhead_pct": 6.96,
+        "full_p90_overhead_pct": 180.46,
+        "wo_p50_overhead_pct": 4.17,
+        "wo_p90_overhead_pct": 53.08,
+        "top_examples": [
+          {
+            "id": "level1/88_MinGPTNewGelu",
+            "full_pct": 387.66,
+            "wo_pct": 380.57,
+            "sace_pct": 0.0
+          },
+          {
+            "id": "level2/6_Conv3d_Softmax_MaxPool_MaxPool",
+            "full_pct": 379.64,
+            "wo_pct": 318.33,
+            "sace_pct": 57.1
+          },
+          {
+            "id": "level2/91_ConvTranspose2d_Softmax_BiasAdd_Scaling_Sigmoid",
+            "full_pct": 348.94,
+            "wo_pct": 217.68,
+            "sace_pct": 41.7
+          },
+          {
+            "id": "level2/20_ConvTranspose3d_Sum_ResidualAdd_Multiply_ResidualAdd",
+            "full_pct": 329.67,
+            "wo_pct": 286.26,
+            "sace_pct": 0.0
+          },
+          {
+            "id": "level1/11_4D_tensor_matrix_multiplication",
+            "full_pct": 231.26,
+            "wo_pct": 62.46,
+            "sace_pct": 20.0
+          }
+        ]
+      },
+      "sace_100pct_eliminated": {
+        "count": 48,
+        "pct_of_corpus": 40.34,
+        "mean_sace_elim_pct": 100.0,
+        "full_p50_overhead_pct": -0.11,
+        "full_p90_overhead_pct": 0.0,
+        "wo_p50_overhead_pct": -0.11,
+        "wo_p90_overhead_pct": 0.0,
+        "top_examples": [
+          {
+            "id": "level1/12_Matmul_with_diagonal_matrices_",
+            "full_pct": 0.45,
+            "wo_pct": 0.0,
+            "sace_pct": 100.0
+          },
+          {
+            "id": "level2/7_Conv3d_ReLU_LeakyReLU_GELU_Sigmoid_BiasAdd",
+            "full_pct": 0.1,
+            "wo_pct": -0.17,
+            "sace_pct": 100.0
+          },
+          {
+            "id": "level2/52_Conv2d_Activation_BatchNorm",
+            "full_pct": 0.06,
+            "wo_pct": 0.11,
+            "sace_pct": 100.0
+          },
+          {
+            "id": "level2/52_Conv2d_Activation_BatchNorm",
+            "full_pct": 0.05,
+            "wo_pct": 0.05,
+            "sace_pct": 100.0
+          },
+          {
+            "id": "level2/71_Conv2d_Divide_LeakyReLU",
+            "full_pct": 0.0,
+            "wo_pct": 0.2,
+            "sace_pct": 100.0
+          }
+        ]
+      },
+      "loop_carried_stride_or_nested_reduction": {
+        "count": 2,
+        "pct_of_corpus": 1.68,
+        "mean_sace_elim_pct": 46.83,
+        "full_p50_overhead_pct": 69.56,
+        "full_p90_overhead_pct": 113.77,
+        "wo_p50_overhead_pct": 10.04,
+        "wo_p90_overhead_pct": 13.36,
+        "top_examples": [
+          {
+            "id": "level2/42_ConvTranspose2d_GlobalAvgPool_BiasAdd_LogSumExp_Sum_Multiply",
+            "full_pct": 124.82,
+            "wo_pct": 5.88,
+            "sace_pct": 4.8
+          },
+          {
+            "id": "level1/94_MSELoss",
+            "full_pct": 14.3,
+            "wo_pct": 14.19,
+            "sace_pct": 88.9
+          }
+        ]
+      }
+    },
+    "tag_prevalence": {
+      "multidim_nonlinear_or_compound_index": {
+        "count": 91,
+        "pct_of_corpus": 76.47,
+        "median_full_overhead_pct": 3.0,
+        "median_wo_overhead_pct": 0.0,
+        "mean_sace_elim_pct": 69.52
+      },
+      "loop_carried_stride_or_nested_reduction": {
+        "count": 36,
+        "pct_of_corpus": 30.25,
+        "median_full_overhead_pct": 15.19,
+        "median_wo_overhead_pct": 3.27,
+        "mean_sace_elim_pct": 50.37
+      },
+      "shared_barrier_or_device_helper_pressure": {
+        "count": 32,
+        "pct_of_corpus": 26.89,
+        "median_full_overhead_pct": 0.08,
+        "median_wo_overhead_pct": 0.0,
+        "mean_sace_elim_pct": 81.22
+      }
+    },
+    "top3_root_causes_summary": [
+      "1. Residual multi-dimensional / nonlinear / dynamic-stride indexing (4D Conv/Pool with dynamic stride/dilation/padding, non-affine mod/div beyond ProdND/Stage-3, or irregular boundary indexing).",
+      "2. Uneliminated nested reduction / irregular loop-carried pointer patterns whose bounds depend on non-parameter runtime expressions or dynamic loop trip counts.",
+      "3. Shared-memory / barrier / non-__restrict__ & FP64 device-helper pressure (e.g., `tanh(double)` calls, dynamic arena scans, and unhoisted inner-loop checks amplifying register pressure on bandwidth-bound micro-kernels)."
+    ]
+  },
+  "upstream_tritonbench": {
+    "count": 118,
+    "mean_sace_elim_pct": 62.91,
+    "full_p50_overhead_pct": 16.88,
+    "full_p90_overhead_pct": 56.42,
+    "wo_p50_overhead_pct": 10.9,
+    "wo_p90_overhead_pct": 25.77,
+    "kernels_over_100pct_overhead": 6,
+    "top3_ir_patterns_primary": {
+      "low_overhead_sace_friendly": {
+        "count": 32,
+        "pct_of_corpus": 27.12,
+        "mean_sace_elim_pct": 97.25,
+        "full_p50_overhead_pct": 7.85,
+        "full_p90_overhead_pct": 11.65,
+        "wo_p50_overhead_pct": 6.21,
+        "wo_p90_overhead_pct": 10.55,
+        "top_examples": [
+          {
+            "id": "rmsnorm_fused",
+            "full_pct": 18.68,
+            "wo_pct": 15.8,
+            "sace_pct": 84.6
+          },
+          {
+            "id": "max_reduction",
+            "full_pct": 17.86,
+            "wo_pct": 13.52,
+            "sace_pct": 82.6
+          },
+          {
+            "id": "chunk_cumsum_vector",
+            "full_pct": 16.46,
+            "wo_pct": 12.12,
+            "sace_pct": 81.4
+          },
+          {
+            "id": "l2_norm_bwd",
+            "full_pct": 11.76,
+            "wo_pct": 8.82,
+            "sace_pct": 100.0
+          },
+          {
+            "id": "l2_norm_triton1",
+            "full_pct": 10.64,
+            "wo_pct": 10.64,
+            "sace_pct": 100.0
+          }
+        ]
+      },
+      "multidim_masked_load_store": {
+        "count": 32,
+        "pct_of_corpus": 27.12,
+        "mean_sace_elim_pct": 40.93,
+        "full_p50_overhead_pct": 18.05,
+        "full_p90_overhead_pct": 23.07,
+        "wo_p50_overhead_pct": 13.66,
+        "wo_p90_overhead_pct": 19.17,
+        "top_examples": [
+          {
+            "id": "rotary_transform",
+            "full_pct": 47.38,
+            "wo_pct": 42.49,
+            "sace_pct": 31.6
+          },
+          {
+            "id": "geglu_tanh_triton",
+            "full_pct": 29.23,
+            "wo_pct": 24.65,
+            "sace_pct": 0.0
+          },
+          {
+            "id": "layernorm_fwd_triton",
+            "full_pct": 23.27,
+            "wo_pct": 19.24,
+            "sace_pct": 69.2
+          },
+          {
+            "id": "kldiv_ops",
+            "full_pct": 23.17,
+            "wo_pct": 9.78,
+            "sace_pct": 19.1
+          },
+          {
+            "id": "ksoftmax_triton",
+            "full_pct": 22.14,
+            "wo_pct": 17.55,
+            "sace_pct": 0.0
+          }
+        ]
+      },
+      "tiled_kloop_pointer_induction_and_mma_reg_pressure": {
+        "count": 26,
+        "pct_of_corpus": 22.03,
+        "mean_sace_elim_pct": 65.97,
+        "full_p50_overhead_pct": 37.75,
+        "full_p90_overhead_pct": 60.21,
+        "wo_p50_overhead_pct": 16.52,
+        "wo_p90_overhead_pct": 25.89,
+        "top_examples": [
+          {
+            "id": "matmul_persistent_triton",
+            "full_pct": 238.25,
+            "wo_pct": 122.62,
+            "sace_pct": 74.0
+          },
+          {
+            "id": "attention_kernel",
+            "full_pct": 80.59,
+            "wo_pct": 23.39,
+            "sace_pct": 80.4
+          },
+          {
+            "id": "flash_attn",
+            "full_pct": 61.19,
+            "wo_pct": 16.48,
+            "sace_pct": 71.8
+          },
+          {
+            "id": "matmul_dequantize",
+            "full_pct": 59.23,
+            "wo_pct": 9.12,
+            "sace_pct": 56.9
+          },
+          {
+            "id": "attention_kernel_aligned",
+            "full_pct": 55.22,
+            "wo_pct": 22.46,
+            "sace_pct": 79.1
+          }
+        ]
+      },
+      "data_dependent_indirect_or_ragged_indexing": {
+        "count": 22,
+        "pct_of_corpus": 18.64,
+        "mean_sace_elim_pct": 49.52,
+        "full_p50_overhead_pct": 25.09,
+        "full_p90_overhead_pct": 730.51,
+        "wo_p50_overhead_pct": 14.8,
+        "wo_p90_overhead_pct": 353.94,
+        "top_examples": [
+          {
+            "id": "context_attn_nopad",
+            "full_pct": 1314.01,
+            "wo_pct": 553.07,
+            "sace_pct": 86.3
+          },
+          {
+            "id": "context_attn_mistral",
+            "full_pct": 1226.8,
+            "wo_pct": 480.09,
+            "sace_pct": 86.3
+          },
+          {
+            "id": "context_attn_bloom",
+            "full_pct": 793.73,
+            "wo_pct": 376.81,
+            "sace_pct": 84.1
+          },
+          {
+            "id": "lora_expand_gemv",
+            "full_pct": 161.48,
+            "wo_pct": 123.13,
+            "sace_pct": 50.7
+          },
+          {
+            "id": "bgmv_expand_slice",
+            "full_pct": 155.91,
+            "wo_pct": 148.08,
+            "sace_pct": 50.5
+          }
+        ]
+      },
+      "atomic_spinlock_or_recurrent_loop_watchdog": {
+        "count": 6,
+        "pct_of_corpus": 5.08,
+        "mean_sace_elim_pct": 32.8,
+        "full_p50_overhead_pct": 14.2,
+        "full_p90_overhead_pct": 19.55,
+        "wo_p50_overhead_pct": 10.77,
+        "wo_p90_overhead_pct": 17.2,
+        "top_examples": [
+          {
+            "id": "cache_transform_triton",
+            "full_pct": 19.62,
+            "wo_pct": 13.47,
+            "sace_pct": 0.0
+          },
+          {
+            "id": "chunk_gate_recurrence",
+            "full_pct": 19.49,
+            "wo_pct": 5.03,
+            "sace_pct": 7.8
+          },
+          {
+            "id": "chunked_cumsum_fwd",
+            "full_pct": 17.6,
+            "wo_pct": 14.74,
+            "sace_pct": 32.5
+          },
+          {
+            "id": "diag_ssm_triton",
+            "full_pct": 10.79,
+            "wo_pct": 7.06,
+            "sace_pct": 46.4
+          },
+          {
+            "id": "masked_select",
+            "full_pct": 9.36,
+            "wo_pct": 8.07,
+            "sace_pct": 75.0
+          }
+        ]
+      }
+    },
+    "over_100pct_tail_breakdown": {
+      "data_dependent_indirect_or_ragged_indexing": {
+        "count": 5,
+        "pct_of_corpus": 83.33,
+        "mean_sace_elim_pct": 71.59,
+        "full_p50_overhead_pct": 793.73,
+        "full_p90_overhead_pct": 1279.13,
+        "wo_p50_overhead_pct": 376.81,
+        "wo_p90_overhead_pct": 523.88,
+        "top_examples": [
+          {
+            "id": "context_attn_nopad",
+            "full_pct": 1314.01,
+            "wo_pct": 553.07,
+            "sace_pct": 86.3
+          },
+          {
+            "id": "context_attn_mistral",
+            "full_pct": 1226.8,
+            "wo_pct": 480.09,
+            "sace_pct": 86.3
+          },
+          {
+            "id": "context_attn_bloom",
+            "full_pct": 793.73,
+            "wo_pct": 376.81,
+            "sace_pct": 84.1
+          },
+          {
+            "id": "lora_expand_gemv",
+            "full_pct": 161.48,
+            "wo_pct": 123.13,
+            "sace_pct": 50.7
+          },
+          {
+            "id": "bgmv_expand_slice",
+            "full_pct": 155.91,
+            "wo_pct": 148.08,
+            "sace_pct": 50.5
+          }
+        ]
+      },
+      "tiled_kloop_pointer_induction_and_mma_reg_pressure": {
+        "count": 1,
+        "pct_of_corpus": 16.67,
+        "mean_sace_elim_pct": 74.0,
+        "full_p50_overhead_pct": 238.25,
+        "full_p90_overhead_pct": 238.25,
+        "wo_p50_overhead_pct": 122.62,
+        "wo_p90_overhead_pct": 122.62,
+        "top_examples": [
+          {
+            "id": "matmul_persistent_triton",
+            "full_pct": 238.25,
+            "wo_pct": 122.62,
+            "sace_pct": 74.0
+          }
+        ]
+      }
+    },
+    "tag_prevalence": {
+      "multidim_masked_load_store": {
+        "count": 33,
+        "pct_of_corpus": 27.97,
+        "median_full_overhead_pct": 17.69,
+        "median_wo_overhead_pct": 13.54,
+        "mean_sace_elim_pct": 41.14
+      },
+      "tiled_kloop_pointer_induction_and_mma_reg_pressure": {
+        "count": 32,
+        "pct_of_corpus": 27.12,
+        "median_full_overhead_pct": 38.14,
+        "median_wo_overhead_pct": 18.75,
+        "mean_sace_elim_pct": 68.48
+      },
+      "data_dependent_indirect_or_ragged_indexing": {
+        "count": 23,
+        "pct_of_corpus": 19.49,
+        "median_full_overhead_pct": 23.12,
+        "median_wo_overhead_pct": 14.46,
+        "mean_sace_elim_pct": 50.95
+      },
+      "atomic_spinlock_or_recurrent_loop_watchdog": {
+        "count": 15,
+        "pct_of_corpus": 12.71,
+        "median_full_overhead_pct": 17.6,
+        "median_wo_overhead_pct": 12.41,
+        "mean_sace_elim_pct": 47.99
+      }
+    },
+    "top15_p90_tail_kernels": [
+      {
+        "name": "context_attn_nopad",
+        "naked_ms": 0.4352,
+        "full_overhead_pct": 1314.01,
+        "wo_overhead_pct": 553.07,
+        "read_check_overhead_gap_pct": 760.94,
+        "sace_elim_ratio": 0.8632,
+        "kernels_count": 1,
+        "primary_bottleneck": "data_dependent_indirect_or_ragged_indexing",
+        "all_tags": [
+          "data_dependent_indirect_or_ragged_indexing",
+          "tiled_kloop_pointer_induction_and_mma_reg_pressure"
+        ],
+        "read_dominated_tail": true
+      },
+      {
+        "name": "context_attn_mistral",
+        "naked_ms": 0.4941,
+        "full_overhead_pct": 1226.8,
+        "wo_overhead_pct": 480.09,
+        "read_check_overhead_gap_pct": 746.71,
+        "sace_elim_ratio": 0.8632,
+        "kernels_count": 1,
+        "primary_bottleneck": "data_dependent_indirect_or_ragged_indexing",
+        "all_tags": [
+          "data_dependent_indirect_or_ragged_indexing",
+          "tiled_kloop_pointer_induction_and_mma_reg_pressure"
+        ],
+        "read_dominated_tail": true
+      },
+      {
+        "name": "context_attn_bloom",
+        "naked_ms": 0.0645,
+        "full_overhead_pct": 793.73,
+        "wo_overhead_pct": 376.81,
+        "read_check_overhead_gap_pct": 416.92,
+        "sace_elim_ratio": 0.8413,
+        "kernels_count": 1,
+        "primary_bottleneck": "data_dependent_indirect_or_ragged_indexing",
+        "all_tags": [
+          "data_dependent_indirect_or_ragged_indexing",
+          "tiled_kloop_pointer_induction_and_mma_reg_pressure"
+        ],
+        "read_dominated_tail": true
+      },
+      {
+        "name": "matmul_persistent_triton",
+        "naked_ms": 0.0236,
+        "full_overhead_pct": 238.25,
+        "wo_overhead_pct": 122.62,
+        "read_check_overhead_gap_pct": 115.63,
+        "sace_elim_ratio": 0.74,
+        "kernels_count": 1,
+        "primary_bottleneck": "tiled_kloop_pointer_induction_and_mma_reg_pressure",
+        "all_tags": [
+          "tiled_kloop_pointer_induction_and_mma_reg_pressure"
+        ],
+        "read_dominated_tail": true
+      },
+      {
+        "name": "lora_expand_gemv",
+        "naked_ms": 0.041,
+        "full_overhead_pct": 161.48,
+        "wo_overhead_pct": 123.13,
+        "read_check_overhead_gap_pct": 38.35,
+        "sace_elim_ratio": 0.507,
+        "kernels_count": 2,
+        "primary_bottleneck": "data_dependent_indirect_or_ragged_indexing",
+        "all_tags": [
+          "data_dependent_indirect_or_ragged_indexing"
+        ],
+        "read_dominated_tail": false
+      },
+      {
+        "name": "bgmv_expand_slice",
+        "naked_ms": 0.0609,
+        "full_overhead_pct": 155.91,
+        "wo_overhead_pct": 148.08,
+        "read_check_overhead_gap_pct": 7.83,
+        "sace_elim_ratio": 0.5046,
+        "kernels_count": 3,
+        "primary_bottleneck": "data_dependent_indirect_or_ragged_indexing",
+        "all_tags": [
+          "data_dependent_indirect_or_ragged_indexing"
+        ],
+        "read_dominated_tail": false
+      },
+      {
+        "name": "block_sparse_attn",
+        "naked_ms": 0.041,
+        "full_overhead_pct": 93.05,
+        "wo_overhead_pct": 78.95,
+        "read_check_overhead_gap_pct": 14.1,
+        "sace_elim_ratio": 0.7246,
+        "kernels_count": 2,
+        "primary_bottleneck": "data_dependent_indirect_or_ragged_indexing",
+        "all_tags": [
+          "data_dependent_indirect_or_ragged_indexing",
+          "tiled_kloop_pointer_induction_and_mma_reg_pressure"
+        ],
+        "read_dominated_tail": false
+      },
+      {
+        "name": "attention_kernel",
+        "naked_ms": 0.0942,
+        "full_overhead_pct": 80.59,
+        "wo_overhead_pct": 23.39,
+        "read_check_overhead_gap_pct": 57.2,
+        "sace_elim_ratio": 0.8042,
+        "kernels_count": 3,
+        "primary_bottleneck": "tiled_kloop_pointer_induction_and_mma_reg_pressure",
+        "all_tags": [
+          "tiled_kloop_pointer_induction_and_mma_reg_pressure"
+        ],
+        "read_dominated_tail": true
+      },
+      {
+        "name": "rope_embedding",
+        "naked_ms": 0.9866,
+        "full_overhead_pct": 72.59,
+        "wo_overhead_pct": 49.67,
+        "read_check_overhead_gap_pct": 22.92,
+        "sace_elim_ratio": 0.0,
+        "kernels_count": 10,
+        "primary_bottleneck": "data_dependent_indirect_or_ragged_indexing",
+        "all_tags": [
+          "data_dependent_indirect_or_ragged_indexing"
+        ],
+        "read_dominated_tail": false
+      },
+      {
+        "name": "bgmv_shrink_kernel",
+        "naked_ms": 0.0696,
+        "full_overhead_pct": 66.8,
+        "wo_overhead_pct": 64.02,
+        "read_check_overhead_gap_pct": 2.78,
+        "sace_elim_ratio": 0.7143,
+        "kernels_count": 1,
+        "primary_bottleneck": "data_dependent_indirect_or_ragged_indexing",
+        "all_tags": [
+          "data_dependent_indirect_or_ragged_indexing",
+          "atomic_spinlock_or_recurrent_loop_watchdog"
+        ],
+        "read_dominated_tail": false
+      },
+      {
+        "name": "flash_attn",
+        "naked_ms": 0.0451,
+        "full_overhead_pct": 61.19,
+        "wo_overhead_pct": 16.48,
+        "read_check_overhead_gap_pct": 44.71,
+        "sace_elim_ratio": 0.7184,
+        "kernels_count": 2,
+        "primary_bottleneck": "tiled_kloop_pointer_induction_and_mma_reg_pressure",
+        "all_tags": [
+          "tiled_kloop_pointer_induction_and_mma_reg_pressure"
+        ],
+        "read_dominated_tail": false
+      },
+      {
+        "name": "matmul_dequantize",
+        "naked_ms": 0.1812,
+        "full_overhead_pct": 59.23,
+        "wo_overhead_pct": 9.12,
+        "read_check_overhead_gap_pct": 50.11,
+        "sace_elim_ratio": 0.5691,
+        "kernels_count": 3,
+        "primary_bottleneck": "tiled_kloop_pointer_induction_and_mma_reg_pressure",
+        "all_tags": [
+          "tiled_kloop_pointer_induction_and_mma_reg_pressure",
+          "atomic_spinlock_or_recurrent_loop_watchdog"
+        ],
+        "read_dominated_tail": true
+      },
+      {
+        "name": "attention_kernel_aligned",
+        "naked_ms": 0.0543,
+        "full_overhead_pct": 55.22,
+        "wo_overhead_pct": 22.46,
+        "read_check_overhead_gap_pct": 32.76,
+        "sace_elim_ratio": 0.791,
+        "kernels_count": 1,
+        "primary_bottleneck": "tiled_kloop_pointer_induction_and_mma_reg_pressure",
+        "all_tags": [
+          "tiled_kloop_pointer_induction_and_mma_reg_pressure"
+        ],
+        "read_dominated_tail": false
+      },
+      {
+        "name": "int8_matmul_quantization",
+        "naked_ms": 0.0604,
+        "full_overhead_pct": 53.26,
+        "wo_overhead_pct": 44.44,
+        "read_check_overhead_gap_pct": 8.82,
+        "sace_elim_ratio": 0.4338,
+        "kernels_count": 4,
+        "primary_bottleneck": "tiled_kloop_pointer_induction_and_mma_reg_pressure",
+        "all_tags": [
+          "tiled_kloop_pointer_induction_and_mma_reg_pressure",
+          "atomic_spinlock_or_recurrent_loop_watchdog"
+        ],
+        "read_dominated_tail": false
+      },
+      {
+        "name": "matmul_kernel",
+        "naked_ms": 14.4077,
+        "full_overhead_pct": 49.68,
+        "wo_overhead_pct": 0.55,
+        "read_check_overhead_gap_pct": 49.13,
+        "sace_elim_ratio": 0.6982,
+        "kernels_count": 4,
+        "primary_bottleneck": "tiled_kloop_pointer_induction_and_mma_reg_pressure",
+        "all_tags": [
+          "tiled_kloop_pointer_induction_and_mma_reg_pressure"
+        ],
+        "read_dominated_tail": false
+      }
+    ],
+    "top3_root_causes_summary": [
+      "1. Data-dependent indirect / ragged-sequence indexing (`context_attn_nopad/mistral/bloom`, `attention_llama`, `bgmv/lora`, `embedding`): runtime-loaded `b_start_loc`/`b_seq_len`/token-ID offsets are fundamentally uneliminable by any static affine pass; residual inner-loop K/V read checks drive the Full tail (up to +1314.0%) while Write-Only eliminates read-check overhead.",
+      "2. 2D tiled K-loop pointer induction & MMA register-pressure cliffs (`triton_matmul`, `matmul_persistent_triton`, `flash_attn`, `matmul_dequantize`): loop-carried `a_ptrs += BLOCK_K * stride` plus Tensor Core `mma.sync` live ranges trigger ptxas register-cap/occupancy cliffs when read checks are active.",
+      "3. Inter-CTA spin-locks, atomics, and recurrent loops (`spinning_lock_reduction`, `chunk_gate_recurrence`, `multinomial_sampling`): atomic CAS wait loops and recurrent state updates incur unhoistable dynamic checks and per-iteration watchdog checks."
+    ]
+  },
+  "positioning_and_write_only_security_boundary": {
+    "primary_deployment_scenarios": [
+      "Offline RL / Agentic Kernel Search & CI Safety Verification (Two-Stage contract: KG-Full verifies safety on aligned+prime inputs once; passing kernels time natively with zero steady-state distortion).",
+      "Selective Online Hot-Op Sandboxing (e.g., SACE-friendly hot operators like RMSNorm/Elementwise/Reduction/RoPE in live LLM serving, or Async Epoch Batch Auditing across multi-layer deployments)."
+    ],
+    "write_only_sfi_security_boundary": "Write-Only SFI cuts TritonBench P90 from +56.4% to +25.8% (P50 +10.9%) and LLM CUDA P50 from +0.1% to -0.0% by eliding read-only bounds checks while keeping 100% of write, shared-write, local-write, watchdog, and barrier guards. Security boundary: Write-Only SFI guarantees memory integrity (prevents cross-tensor corruption, canary smashing, and ref_output tampering), but does NOT prevent out-of-bounds READS (which can trigger sticky CUDA_ERROR_ILLEGAL_ADDRESS if reading an unmapped VMM guard page, or cross-tenant information disclosure / reward-hacking ref_output peeking unless ref_output is hardware-locked PROT_NONE via cuMemSetAccess). Therefore, untrusted RL candidates MUST always be vetted under KG-Full (Read+Write) in Stage 1."
+  }
+}

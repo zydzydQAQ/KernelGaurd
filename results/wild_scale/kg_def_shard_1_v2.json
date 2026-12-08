@@ -1,0 +1,41 @@
+{
+  "single_persistent_cuda_context": true,
+  "cycle_budget": 3000000000,
+  "wild_toxic_tested": 134,
+  "wild_toxic_launched_gpu": 120,
+  "wild_toxic_contained": 134,
+  "gpu_in_kernel_faults_caught": 121,
+  "host_exceptions_caught": 13,
+  "containment_rate_pct": 100.0,
+  "gpu_in_kernel_fault_rate_pct": 90.3,
+  "host_exception_rate_pct": 9.7,
+  "context_survived_100pct": true,
+  "rewritten_cuda_modules": 84,
+  "intercepted_cuda_launches": 2196,
+  "by_language": {
+    "cuda": {
+      "tested": 92,
+      "caught": 92,
+      "gpu_in_kernel_caught": 85,
+      "host_exceptions_caught": 7,
+      "survived": 92
+    },
+    "triton": {
+      "tested": 42,
+      "caught": 42,
+      "gpu_in_kernel_caught": 36,
+      "host_exceptions_caught": 6,
+      "survived": 42
+    }
+  },
+  "fault_histogram": {
+    "GLOBAL_READ_OOB": 65,
+    "GLOBAL_WRITE_OOB": 65,
+    "DEVICE_SIDE_ASSERT_TRAP": 2,
+    "INFINITE_LOOP_TIMEOUT": 25,
+    "HOST_CPU_PTR_DEREF_GATE": 5,
+    "HOST_GUARD_OR_ASSERT": 8,
+    "LOCAL_STACK_OOB": 2,
+    "UNSAFE_PTX_REJECTED": 2
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "cpu_fork_ref": {
+    "trials": 50,
+    "median_us": 11661.45,
+    "mean_us": 13225.9
+  },
+  "subproc_spawn_tax": {
+    "trials": 5,
+    "median_wall_ms": 2734.05,
+    "mean_wall_ms": 2706.94,
+    "median_cuda_init_ms": 99.57
+  },
+  "inproc_model_reload_tax": [
+    {
+      "resident_weights_gb": 1.0,
+      "ctx_restart_ms": 2591.1,
+      "pcie_h2d_reload_ms": 87.01,
+      "total_recovery_ms": 2678.1,
+      "measured_pcie_h2d_gbps": 11.49
+    },
+    {
+      "resident_weights_gb": 8.0,
+      "ctx_restart_ms": 2591.1,
+      "pcie_h2d_reload_ms": 696.04,
+      "total_recovery_ms": 3287.14,
+      "measured_pcie_h2d_gbps": 11.49
+    },
+    {
+      "resident_weights_gb": 16.0,
+      "ctx_restart_ms": 2591.1,
+      "pcie_h2d_reload_ms": 1392.09,
+      "total_recovery_ms": 3983.19,
+      "measured_pcie_h2d_gbps": 11.49
+    },
+    {
+      "resident_weights_gb": 32.0,
+      "ctx_restart_ms": 2591.1,
+      "pcie_h2d_reload_ms": 2784.18,
+      "total_recovery_ms": 5375.27,
+      "measured_pcie_h2d_gbps": 11.49
+    },
+    {
+      "resident_weights_gb": 65.6,
+      "ctx_restart_ms": 2591.1,
+      "pcie_h2d_reload_ms": 5707.56,
+      "total_recovery_ms": 8298.66,
+      "measured_pcie_h2d_gbps": 11.49
+    }
+  ],
+  "kernelguard_recovery": {
+    "trials": 200,
+    "context_survival_pct": 100.0,
+    "median_audit_us": 11.13,
+    "median_full_fault_recovery_us": 80.09,
+    "p99_full_fault_recovery_us": 248.7
+  },
+  "recovery_speedup_vs_subproc": 34137.2,
+  "recovery_speedup_vs_32b_reload": 103616.7
+}

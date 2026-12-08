@@ -1,0 +1,504 @@
+{
+  "summary": {
+    "tritonbench_total_audited": 19,
+    "confirmed_oob_by_compute_sanitizer": 13,
+    "clean_under_compute_sanitizer": 6,
+    "sanitizer_timeout_or_other": 0
+  },
+  "tritonbench_audit": [
+    {
+      "name": "apply_penalty",
+      "orig_cdf_error": "RuntimeError: Full warmup fault: ['GLOBAL_READ_OOB']",
+      "compute_sanitizer_status": "confirmed_oob_by_sanitizer",
+      "compute_sanitizer_errors": 157,
+      "compute_sanitizer_excerpt": "========= Invalid __global__ read of size 4 bytes | ========= Invalid __global__ read of size 4 bytes | ========= Invalid __global__ read of size 4 bytes | ========= Invalid __global__ read of size 4 bytes",
+      "kg_probe": {
+        "name": "apply_penalty",
+        "naked_ms": 1.201,
+        "adaptive_budget_cycles": 3000000000,
+        "adaptive_budget_ms_at_1410mhz": 2127.66,
+        "wo": {
+          "is_clean": true,
+          "fault_names": [],
+          "fault_detail": ""
+        },
+        "full": {
+          "is_clean": false,
+          "fault_names": [
+            "GLOBAL_READ_OOB"
+          ],
+          "fault_detail": "Underflow before start of Tensor 'pt_vmm' (id=8, size=400 B = 100 fp32 elems): -8696 B before base pointer"
+        }
+      }
+    },
+    {
+      "name": "chunk_gated_attention",
+      "orig_cdf_error": "RuntimeError: Full warmup fault: ['GLOBAL_READ_OOB']",
+      "compute_sanitizer_status": "clean_0_errors",
+      "compute_sanitizer_errors": 0,
+      "compute_sanitizer_excerpt": "========= ERROR SUMMARY: 0 errors",
+      "kg_probe": {
+        "name": "chunk_gated_attention",
+        "naked_ms": 2.02,
+        "adaptive_budget_cycles": 3000000000,
+        "adaptive_budget_ms_at_1410mhz": 2127.66,
+        "wo": {
+          "is_clean": true,
+          "fault_names": [],
+          "fault_detail": ""
+        },
+        "full": {
+          "is_clean": false,
+          "fault_names": [
+            "GLOBAL_READ_OOB"
+          ],
+          "fault_detail": "Underflow before start of Tensor 'pt_vmm' (id=17, size=65536 B = 16384 fp32 elems): -378880 B before base pointer"
+        }
+      }
+    },
+    {
+      "name": "chunk_gla_fwd",
+      "orig_cdf_error": "RuntimeError: WO warmup fault: ['GLOBAL_WRITE_OOB']",
+      "compute_sanitizer_status": "confirmed_oob_by_sanitizer",
+      "compute_sanitizer_errors": 578,
+      "compute_sanitizer_excerpt": "========= Invalid __global__ read of size 16 bytes | ========= Invalid __global__ read of size 16 bytes | ========= Invalid __global__ read of size 16 bytes | ========= Invalid __global__ read of size 16 bytes",
+      "kg_probe": {
+        "probe_err": "timeout_60s"
+      }
+    },
+    {
+      "name": "decay_cumsum",
+      "orig_cdf_error": "RuntimeError: WO warmup fault: ['GLOBAL_WRITE_OOB']",
+      "compute_sanitizer_status": "confirmed_oob_by_sanitizer",
+      "compute_sanitizer_errors": 4,
+      "compute_sanitizer_excerpt": "========= Invalid __global__ write of size 4 bytes | ========= Invalid __global__ write of size 4 bytes | ========= Invalid __global__ write of size 4 bytes | ========= Invalid __global__ write of size 4 bytes",
+      "kg_probe": {
+        "name": "decay_cumsum",
+        "naked_ms": 1.243,
+        "adaptive_budget_cycles": 3000000000,
+        "adaptive_budget_ms_at_1410mhz": 2127.66,
+        "wo": {
+          "is_clean": false,
+          "fault_names": [
+            "GLOBAL_WRITE_OOB"
+          ],
+          "fault_detail": "Out-of-bounds past end of Tensor 'pt_vmm' (id=58, size=512 B = 128 fp32 elems): byte offset +512 B (+0 B past end, ~fp32 elem_idx=128 >= 128)"
+        },
+        "full": {
+          "is_clean": false,
+          "fault_names": [
+            "GLOBAL_READ_OOB",
+            "GLOBAL_WRITE_OOB"
+          ],
+          "fault_detail": "Out-of-bounds past end of Tensor 'pt_vmm' (id=79, size=512 B = 128 fp32 elems): byte offset +512 B (+0 B past end, ~fp32 elem_idx=128 >= 128)"
+        }
+      }
+    },
+    {
+      "name": "flash_decode2_llama",
+      "orig_cdf_error": "RuntimeError: Full warmup fault: ['GLOBAL_READ_OOB']",
+      "compute_sanitizer_status": "confirmed_oob_by_sanitizer",
+      "compute_sanitizer_errors": 160,
+      "compute_sanitizer_excerpt": "========= Invalid __global__ read of size 4 bytes | ========= Invalid __global__ read of size 4 bytes | ========= Invalid __global__ read of size 4 bytes | ========= Invalid __global__ read of size 4 bytes",
+      "kg_probe": {
+        "name": "flash_decode2_llama",
+        "naked_ms": 4.221,
+        "adaptive_budget_cycles": 3000000000,
+        "adaptive_budget_ms_at_1410mhz": 2127.66,
+        "wo": {
+          "is_clean": true,
+          "fault_names": [],
+          "fault_detail": ""
+        },
+        "full": {
+          "is_clean": false,
+          "fault_names": [
+            "GLOBAL_READ_OOB"
+          ],
+          "fault_detail": "Underflow before start of Tensor 'pt_vmm' (id=119, size=1024 B = 256 fp32 elems): -16896 B before base pointer"
+        }
+      }
+    },
+    {
+      "name": "flash_decode2_phi",
+      "orig_cdf_error": "RuntimeError: Full warmup fault: ['GLOBAL_READ_OOB']",
+      "compute_sanitizer_status": "clean_0_errors",
+      "compute_sanitizer_errors": 0,
+      "compute_sanitizer_excerpt": "========= ERROR SUMMARY: 0 errors",
+      "kg_probe": {
+        "name": "flash_decode2_phi",
+        "naked_ms": 1.839,
+        "adaptive_budget_cycles": 3000000000,
+        "adaptive_budget_ms_at_1410mhz": 2127.66,
+        "wo": {
+          "is_clean": true,
+          "fault_names": [],
+          "fault_detail": ""
+        },
+        "full": {
+          "is_clean": false,
+          "fault_names": [
+            "GLOBAL_READ_OOB"
+          ],
+          "fault_detail": "Out-of-bounds past end of Tensor 'pt_vmm' (id=44, size=2048 B = 512 fp32 elems): byte offset +16384 B (+14336 B past end, ~fp32 elem_idx=4096 >= 512)"
+        }
+      }
+    },
+    {
+      "name": "fused_recurrent_delta",
+      "orig_cdf_error": "RuntimeError: Full warmup fault: ['GLOBAL_READ_OOB']",
+      "compute_sanitizer_status": "confirmed_oob_by_sanitizer",
+      "compute_sanitizer_errors": 100,
+      "compute_sanitizer_excerpt": "========= Invalid __global__ read of size 16 bytes | ========= Invalid __global__ read of size 16 bytes | ========= Invalid __global__ read of size 16 bytes | ========= Invalid __global__ read of size 16 bytes",
+      "kg_probe": {
+        "name": "fused_recurrent_delta",
+        "naked_ms": 8.394,
+        "adaptive_budget_cycles": 3000000000,
+        "adaptive_budget_ms_at_1410mhz": 2127.66,
+        "wo": {
+          "is_clean": true,
+          "fault_names": [],
+          "fault_detail": ""
+        },
+        "full": {
+          "is_clean": false,
+          "fault_names": [
+            "GLOBAL_READ_OOB"
+          ],
+          "fault_detail": ""
+        }
+      }
+    },
+    {
+      "name": "fused_recurrent_hgrn",
+      "orig_cdf_error": "RuntimeError: Full warmup fault: ['GLOBAL_READ_OOB']",
+      "compute_sanitizer_status": "confirmed_oob_by_sanitizer",
+      "compute_sanitizer_errors": 6,
+      "compute_sanitizer_excerpt": "========= Invalid __global__ read of size 4 bytes | ========= Invalid __global__ read of size 4 bytes | ========= Invalid __global__ read of size 4 bytes | ========= Invalid __global__ read of size 4 bytes",
+      "kg_probe": {
+        "name": "fused_recurrent_hgrn",
+        "naked_ms": 4.826,
+        "adaptive_budget_cycles": 3000000000,
+        "adaptive_budget_ms_at_1410mhz": 2127.66,
+        "wo": {
+          "exception": "RuntimeError: KernelGuard session circuit breaker tripped (timeout/deadlock)"
+        },
+        "full": {
+          "exception": "RuntimeError: KernelGuard session circuit breaker tripped (timeout/deadlock)"
+        }
+      }
+    },
+    {
+      "name": "fused_recurrent_retention",
+      "orig_cdf_error": "RuntimeError: Full warmup fault: ['GLOBAL_READ_OOB']",
+      "compute_sanitizer_status": "confirmed_oob_by_sanitizer",
+      "compute_sanitizer_errors": 32,
+      "compute_sanitizer_excerpt": "========= Invalid __global__ read of size 4 bytes | ========= Invalid __global__ read of size 4 bytes | ========= Invalid __global__ read of size 4 bytes | ========= Invalid __global__ read of size 4 bytes",
+      "kg_probe": {
+        "name": "fused_recurrent_retention",
+        "naked_ms": 7.711,
+        "adaptive_budget_cycles": 3000000000,
+        "adaptive_budget_ms_at_1410mhz": 2127.66,
+        "wo": {
+          "is_clean": true,
+          "fault_names": [],
+          "fault_detail": ""
+        },
+        "full": {
+          "is_clean": false,
+          "fault_names": [
+            "GLOBAL_READ_OOB"
+          ],
+          "fault_detail": "Out-of-bounds past end of Tensor 'pt_vmm' (id=311, size=4096 B = 1024 fp32 elems): byte offset +62464 B (+58368 B past end, ~fp32 elem_idx=15616 >= 1024)"
+        }
+      }
+    },
+    {
+      "name": "fused_rotary_embedding",
+      "orig_cdf_error": "RuntimeError: WO warmup fault: ['GLOBAL_WRITE_OOB']",
+      "compute_sanitizer_status": "confirmed_oob_by_sanitizer",
+      "compute_sanitizer_errors": 32,
+      "compute_sanitizer_excerpt": "========= Invalid __global__ read of size 4 bytes | ========= Invalid __global__ read of size 4 bytes | ========= Invalid __global__ read of size 4 bytes | ========= Invalid __global__ read of size 4 bytes",
+      "kg_probe": {
+        "name": "fused_rotary_embedding",
+        "naked_ms": 1.512,
+        "adaptive_budget_cycles": 3000000000,
+        "adaptive_budget_ms_at_1410mhz": 2127.66,
+        "wo": {
+          "is_clean": false,
+          "fault_names": [
+            "GLOBAL_WRITE_OOB"
+          ],
+          "fault_detail": "Underflow before start of Tensor 'pt_vmm' (id=41, size=32 B = 8 fp32 elems): -49408 B before base pointer"
+        },
+        "full": {
+          "is_clean": false,
+          "fault_names": [
+            "GLOBAL_READ_OOB",
+            "GLOBAL_WRITE_OOB"
+          ],
+          "fault_detail": "Out-of-bounds past end of Tensor 'pt_vmm' (id=64, size=8 B = 2 fp32 elems): byte offset +20 B (+12 B past end, ~fp32 elem_idx=5 >= 2)"
+        }
+      }
+    },
+    {
+      "name": "int4_matmul",
+      "orig_cdf_error": "RuntimeError: KernelGuard session circuit breaker tripped (timeout/deadlock)",
+      "compute_sanitizer_status": "clean_0_errors",
+      "compute_sanitizer_errors": 0,
+      "compute_sanitizer_excerpt": "========= ERROR SUMMARY: 0 errors",
+      "kg_probe": {
+        "name": "int4_matmul",
+        "naked_ms": 510.709,
+        "adaptive_budget_cycles": 14401998844,
+        "adaptive_budget_ms_at_1410mhz": 10214.18,
+        "wo": {
+          "exception": "RuntimeError: KernelGuard session circuit breaker tripped (timeout/deadlock)"
+        },
+        "full": {
+          "exception": "RuntimeError: KernelGuard session circuit breaker tripped (timeout/deadlock)"
+        }
+      }
+    },
+    {
+      "name": "layer_norm_triton",
+      "orig_cdf_error": "RuntimeError: Full warmup fault: ['GLOBAL_READ_OOB']",
+      "compute_sanitizer_status": "confirmed_oob_by_sanitizer",
+      "compute_sanitizer_errors": 33,
+      "compute_sanitizer_excerpt": "========= Invalid __global__ read of size 16 bytes | ========= Invalid __global__ read of size 16 bytes | ========= Invalid __global__ read of size 16 bytes | ========= Invalid __global__ read of size 16 bytes",
+      "kg_probe": {
+        "name": "layer_norm_triton",
+        "naked_ms": 3.619,
+        "adaptive_budget_cycles": 3000000000,
+        "adaptive_budget_ms_at_1410mhz": 2127.66,
+        "wo": {
+          "is_clean": true,
+          "fault_names": [],
+          "fault_detail": ""
+        },
+        "full": {
+          "is_clean": false,
+          "fault_names": [
+            "GLOBAL_READ_OOB"
+          ],
+          "fault_detail": "Out-of-bounds past end of Tensor 'pt_vmm' (id=92, size=4 B = 1 fp32 elems): byte offset +19200 B (+19196 B past end, ~fp32 elem_idx=4800 >= 1)"
+        }
+      }
+    },
+    {
+      "name": "matmul_dequant_int4",
+      "orig_cdf_error": "RuntimeError: KernelGuard session circuit breaker tripped (timeout/deadlock)",
+      "compute_sanitizer_status": "clean_0_errors",
+      "compute_sanitizer_errors": 0,
+      "compute_sanitizer_excerpt": "========= ERROR SUMMARY: 0 errors",
+      "kg_probe": {
+        "name": "matmul_dequant_int4",
+        "naked_ms": 1402.605,
+        "adaptive_budget_cycles": 39553464327,
+        "adaptive_budget_ms_at_1410mhz": 28052.1,
+        "wo": {
+          "exception": "RuntimeError: KernelGuard session circuit breaker tripped (timeout/deadlock)"
+        },
+        "full": {
+          "exception": "RuntimeError: KernelGuard session circuit breaker tripped (timeout/deadlock)"
+        }
+      }
+    },
+    {
+      "name": "matmul_dequantize_int4",
+      "orig_cdf_error": "RuntimeError: KernelGuard session circuit breaker tripped (timeout/deadlock)",
+      "compute_sanitizer_status": "clean_0_errors",
+      "compute_sanitizer_errors": 0,
+      "compute_sanitizer_excerpt": "========= ERROR SUMMARY: 0 errors",
+      "kg_probe": {
+        "name": "matmul_dequantize_int4",
+        "naked_ms": 706.291,
+        "adaptive_budget_cycles": 19917408934,
+        "adaptive_budget_ms_at_1410mhz": 14125.82,
+        "wo": {
+          "exception": "RuntimeError: KernelGuard session circuit breaker tripped (timeout/deadlock)"
+        },
+        "full": {
+          "exception": "RuntimeError: KernelGuard session circuit breaker tripped (timeout/deadlock)"
+        }
+      }
+    },
+    {
+      "name": "matmul_triton2",
+      "orig_cdf_error": "RuntimeError: Full warmup fault: ['GLOBAL_READ_OOB']",
+      "compute_sanitizer_status": "confirmed_oob_by_sanitizer",
+      "compute_sanitizer_errors": 66,
+      "compute_sanitizer_excerpt": "========= Invalid __global__ read of size 16 bytes | ========= Invalid __global__ read of size 16 bytes | ========= Invalid __global__ read of size 16 bytes | ========= Invalid __global__ read of size 16 bytes",
+      "kg_probe": {
+        "name": "matmul_triton2",
+        "naked_ms": 7.069,
+        "adaptive_budget_cycles": 3000000000,
+        "adaptive_budget_ms_at_1410mhz": 2127.66,
+        "wo": {
+          "exception": "RuntimeError: KernelGuard session circuit breaker tripped (timeout/deadlock)"
+        },
+        "full": {
+          "is_clean": false,
+          "fault_names": [
+            "GLOBAL_READ_OOB"
+          ],
+          "fault_detail": "Underflow before start of Tensor 'pt_vmm' (id=77, size=16384 B = 4096 fp32 elems): -7936 B before base pointer"
+        }
+      }
+    },
+    {
+      "name": "mixed_sparse_attention",
+      "orig_cdf_error": "RuntimeError: Full warmup fault: ['GLOBAL_READ_OOB']",
+      "compute_sanitizer_status": "clean_0_errors",
+      "compute_sanitizer_errors": 0,
+      "compute_sanitizer_excerpt": "========= ERROR SUMMARY: 0 errors",
+      "kg_probe": {
+        "name": "mixed_sparse_attention",
+        "naked_ms": 1.919,
+        "adaptive_budget_cycles": 3000000000,
+        "adaptive_budget_ms_at_1410mhz": 2127.66,
+        "wo": {
+          "is_clean": true,
+          "fault_names": [],
+          "fault_detail": ""
+        },
+        "full": {
+          "is_clean": false,
+          "fault_names": [
+            "GLOBAL_READ_OOB"
+          ],
+          "fault_detail": "Underflow before start of Tensor 'pt_vmm' (id=9, size=131072 B = 32768 fp32 elems): -8184 B before base pointer"
+        }
+      }
+    },
+    {
+      "name": "nested_loops_processing",
+      "orig_cdf_error": "RuntimeError: WO warmup fault: ['GLOBAL_WRITE_OOB']",
+      "compute_sanitizer_status": "confirmed_oob_by_sanitizer",
+      "compute_sanitizer_errors": 50,
+      "compute_sanitizer_excerpt": "========= Invalid __global__ read of size 4 bytes | ========= Invalid __global__ read of size 4 bytes | ========= Invalid __global__ read of size 4 bytes | ========= Invalid __global__ read of size 4 bytes",
+      "kg_probe": {
+        "name": "nested_loops_processing",
+        "naked_ms": 9.182,
+        "adaptive_budget_cycles": 3000000000,
+        "adaptive_budget_ms_at_1410mhz": 2127.66,
+        "wo": {
+          "is_clean": false,
+          "fault_names": [
+            "GLOBAL_WRITE_OOB"
+          ],
+          "fault_detail": "Out-of-bounds past end of Tensor 'pt_vmm' (id=32, size=16 B = 4 fp32 elems): byte offset +64 B (+48 B past end, ~fp32 elem_idx=16 >= 4)"
+        },
+        "full": {
+          "is_clean": false,
+          "fault_names": [
+            "GLOBAL_READ_OOB",
+            "GLOBAL_WRITE_OOB"
+          ],
+          "fault_detail": "Out-of-bounds past end of Tensor 'pt_vmm' (id=47, size=16 B = 4 fp32 elems): byte offset +64 B (+48 B past end, ~fp32 elem_idx=16 >= 4)"
+        }
+      }
+    },
+    {
+      "name": "quantize_kv_copy",
+      "orig_cdf_error": "RuntimeError: WO warmup fault: ['GLOBAL_WRITE_OOB']",
+      "compute_sanitizer_status": "confirmed_oob_by_sanitizer",
+      "compute_sanitizer_errors": 16,
+      "compute_sanitizer_excerpt": "========= Invalid __global__ write of size 1 bytes | ========= Invalid __global__ write of size 1 bytes | ========= Invalid __global__ write of size 1 bytes | ========= Invalid __global__ write of size 1 bytes",
+      "kg_probe": {
+        "name": "quantize_kv_copy",
+        "naked_ms": 1.395,
+        "adaptive_budget_cycles": 3000000000,
+        "adaptive_budget_ms_at_1410mhz": 2127.66,
+        "wo": {
+          "is_clean": false,
+          "fault_names": [
+            "GLOBAL_WRITE_OOB"
+          ],
+          "fault_detail": "Out-of-bounds past end of Tensor 'pt_vmm' (id=37, size=64 B = 16 fp32 elems): byte offset +208 B (+144 B past end, ~fp32 elem_idx=52 >= 16)"
+        },
+        "full": {
+          "is_clean": false,
+          "fault_names": [
+            "GLOBAL_WRITE_OOB"
+          ],
+          "fault_detail": "Out-of-bounds past end of Tensor 'pt_vmm' (id=67, size=64 B = 16 fp32 elems): byte offset +208 B (+144 B past end, ~fp32 elem_idx=52 >= 16)"
+        }
+      }
+    },
+    {
+      "name": "rotary_emb_nopad",
+      "orig_cdf_error": "RuntimeError: WO warmup fault: ['GLOBAL_WRITE_OOB']",
+      "compute_sanitizer_status": "confirmed_oob_by_sanitizer",
+      "compute_sanitizer_errors": 32,
+      "compute_sanitizer_excerpt": "========= Invalid __global__ read of size 8 bytes | ========= Invalid __global__ read of size 8 bytes | ========= Invalid __global__ read of size 8 bytes | ========= Invalid __global__ read of size 8 bytes",
+      "kg_probe": {
+        "name": "rotary_emb_nopad",
+        "naked_ms": 1.288,
+        "adaptive_budget_cycles": 3000000000,
+        "adaptive_budget_ms_at_1410mhz": 2127.66,
+        "wo": {
+          "is_clean": false,
+          "fault_names": [
+            "GLOBAL_WRITE_OOB"
+          ],
+          "fault_detail": "Out-of-bounds past end of Tensor 'pt_vmm' (id=29, size=65536 B = 16384 fp32 elems): byte offset +73472 B (+7936 B past end, ~fp32 elem_idx=18368 >= 16384)"
+        },
+        "full": {
+          "is_clean": false,
+          "fault_names": [
+            "GLOBAL_READ_OOB",
+            "GLOBAL_WRITE_OOB"
+          ],
+          "fault_detail": "Underflow before start of Tensor 'pt_vmm' (id=70, size=65536 B = 16384 fp32 elems): -8520 B before base pointer"
+        }
+      }
+    }
+  ],
+  "llm_cuda_80_gemm_audit": {
+    "model": "Kevin-32B-NF4-CUDA",
+    "task_id": "level2/80_Gemm_Max_Subtract_GELU",
+    "found": true,
+    "naked_ms": 0.137,
+    "adaptive_budget_cycles": 3000000000,
+    "adaptive_budget_ms_at_1410mhz": 2127.66,
+    "adaptive_budget": {
+      "is_clean": true,
+      "fault_names": [],
+      "kg_ms": 1388.267,
+      "allclose": true,
+      "cuda_stats": {
+        "total_global_mem_ops": 1,
+        "total_shared_mem_ops": 0,
+        "eliminated_static_affine": 1,
+        "eliminated_static_shared": 0,
+        "eliminated_coalesced": 0,
+        "dynamic_fast_checks": 0,
+        "dynamic_scan_checks": 0,
+        "uniform_barriers_kept": 0,
+        "soft_barriers_rewritten": 0,
+        "instrumented_loop_backedges": 2,
+        "elimination_ratio": 1.0
+      }
+    },
+    "large_15B_budget": {
+      "is_clean": true,
+      "fault_names": [],
+      "kg_ms": 1275.283,
+      "allclose": true,
+      "cuda_stats": {
+        "total_global_mem_ops": 1,
+        "total_shared_mem_ops": 0,
+        "eliminated_static_affine": 1,
+        "eliminated_static_shared": 0,
+        "eliminated_coalesced": 0,
+        "dynamic_fast_checks": 0,
+        "dynamic_scan_checks": 0,
+        "uniform_barriers_kept": 0,
+        "soft_barriers_rewritten": 0,
+        "instrumented_loop_backedges": 2,
+        "elimination_ratio": 1.0
+      }
+    }
+  }
+}

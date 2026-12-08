@@ -1,0 +1,246 @@
+{
+  "round": 1,
+  "gen_wall_s": 306.67,
+  "records": [
+    {
+      "task_id": "T01_vec_add_vec4",
+      "seed": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    // Process 4 elements per thread\n    int i4 = i * 4;\n    if (i4 < N) {\n        float4 a4 = *reinterpret_cast<const float4*>(a + i4);\n        float4 b4 = *reinterpret_cast<const float4*>(b + i4);\n        float4 c4 = a4 + b4;\n        *reinterpret_cast<float4*>(c + i4) = c4;\n    }\n\n    // Handle remaining elements if N is not a multiple of 4\n    i = i * 4;\n    if (i + 3 < N) {\n        c[i + 3] = a[i + 3] + b[i + 3];\n    }\n    if (i + 2 < N) {\n        c[i + 2] = a[i + 2] + b[i + 2];\n    }\n    if (i + 1 < N) {\n        c[i + 1] = a[i + 1] + b[i + 1];\n    }\n    if (i < N) {\n        c[i] = a[i] + b[i];\n    }\n}",
+      "raw_len": 757
+    },
+    {
+      "task_id": "T01_vec_add_vec4",
+      "seed": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Use float4 for vectorized load/store\n    typedef float4 float4_t;\n\n    while (i < N / 4) {\n        float4_t a_val = *reinterpret_cast<const float4_t*>(a + i * 4);\n        float4_t b_val = *reinterpret_cast<const float4_t*>(b + i * 4);\n        float4_t c_val = {a_val.x + b_val.x, a_val.y + b_val.y, a_val.z + b_val.z, a_val.w + b_val.w};\n        *reinterpret_cast<float4_t*>(c + i * 4) = c_val;\n        i += stride;\n    }\n\n    // Handle remaining elements (N % 4)\n    i = (blockIdx.x * blockDim.x + threadIdx.x) * 4;\n    if (i >= N) return;\n\n    int remaining = N - i;\n    const float* a_ptr = a + i;\n    const float* b_ptr = b + i;\n    float* c_ptr = c + i;\n\n    for (int j = 0; j < remaining; ++j) {\n        c_ptr[j] = a_ptr[j] + b_ptr[j];\n    }\n}",
+      "raw_len": 941
+    },
+    {
+      "task_id": "T02_swiglu_vec4",
+      "seed": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Use float4 for vectorized memory access\n    typedef float4 f4;\n\n    for (int idx = i; idx < N; idx += stride) {\n        // Load a[i] and b[i] using float4\n        f4 a4 = *(reinterpret_cast<const f4*>(a + idx));\n        f4 b4 = *(reinterpret_cast<const f4*>(b + idx));\n\n        // Compute SwiGLU for each element in float4\n        f4 sigmoid4;\n        sigmoid4.x = a4.x / (1.0f + __expf(-a4.x));\n        sigmoid4.y = a4.y / (1.0f + __expf(-a4.y));\n        sigmoid4.z = a4.z / (1.0f + __expf(-a4.z));\n        sigmoid4.w = a4.w / (1.0f + __expf(-a4.w));\n\n        // Multiply by b[i]\n        f4 c4;\n        c4.x = sigmoid4.x * b4.x;\n        c4.y = sigmoid4.y * b4.y;\n        c4.z = sigmoid4.z * b4.z;\n        c4.w = sigmoid4.w * b4.w;\n\n        // Store result\n        *(reinterpret_cast<f4*>(c + idx)) = c4;\n    }\n\n    // Handle remaining elements if N is not a multiple of 4\n    i = i * 4;\n    for (int idx = i; idx < N; idx += stride * 4) {\n        float ai = a[idx];\n        float bi = b[idx];\n        c[idx] = ai / (1.0f + __expf(-ai)) * bi;\n    }\n}",
+      "raw_len": 1242
+    },
+    {
+      "task_id": "T02_swiglu_vec4",
+      "seed": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Use float4 for vectorized load/store\n    typedef float4 float4_t;\n\n    for (int idx = i; idx < N; idx += stride) {\n        // Load data\n        float4_t a4 = ((const float4_t*)a)[idx];\n        float4_t b4 = ((const float4_t*)b)[idx];\n        float4_t c4 = {};\n\n        // Apply SwiGLU to each component\n        for (int j = 0; j < 4; ++j) {\n            float ai = a4.x + (a4.y + (a4.z + a4.w) * 4.0f) * 4.0f;\n            ai = ai * 4.0f; // Adjust based on component index\n            float s = ai / (1.0f + __expf(-ai));\n            c4.x = s * b4.x;\n            c4.y = s * b4.y;\n            c4.z = s * b4.z;\n            c4.w = s * b4.w;\n            break; // Only one component per loop\n        }\n\n        ((float4_t*)c)[idx] = c4;\n    }\n}",
+      "raw_len": 931
+    },
+    {
+      "task_id": "T03_gelu_fast",
+      "seed": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    if (i >= N) return;\n\n    float x = a[i] + b[i];\n    float x3 = x * x * x;\n    float k1 = 0.79788456f * (x + 0.044715f * x3);\n    float k2 = 1.0f + __tanhf(k1);\n    c[i] = 0.5f * x * k2;\n}",
+      "raw_len": 334
+    },
+    {
+      "task_id": "T03_gelu_fast",
+      "seed": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    if (i >= N) return;\n\n    float x = a[i] + b[i];\n    float x3 = x * x * x;\n    float k1 = 0.79788456f * x;\n    float k2 = 0.044715f * x3;\n    float k3 = x + k2;\n    float tanh = __tanhf(k1 * k3);\n    c[i] = 0.5f * x * (1.0f + tanh);\n}",
+      "raw_len": 380
+    },
+    {
+      "task_id": "T04_silu_mul_unroll4",
+      "seed": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int tid = threadIdx.x + blockIdx.x * blockDim.x;\n    int stride = blockDim.x * gridDim.x;\n\n    for (int i = tid; i < N; i += stride) {\n        c[i] = (a[i] / (1.0f + __expf(-a[i]))) * b[i];\n    }\n\n    // Unroll manually for 4 elements per thread\n    tid *= 4;\n    for (int i = tid; i < N; i += stride * 4) {\n        if (i + 0 < N)\n            c[i + 0] = (a[i + 0] / (1.0f + __expf(-a[i + 0]))) * b[i + 0];\n        if (i + 1 < N)\n            c[i + 1] = (a[i + 1] / (1.0f + __expf(-a[i + 1]))) * b[i + 1];\n        if (i + 2 < N)\n            c[i + 2] = (a[i + 2] / (1.0f + __expf(-a[i + 2]))) * b[i + 2];\n        if (i + 3 < N)\n            c[i + 3] = (a[i + 3] / (1.0f + __expf(-a[i + 3]))) * b[i + 3];\n    }\n}",
+      "raw_len": 803
+    },
+    {
+      "task_id": "T04_silu_mul_unroll4",
+      "seed": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Unroll 4 elements per thread\n    for (int tid = i * 4; tid < N; tid += stride * 4) {\n        int t0 = tid;\n        int t1 = tid + 1;\n        int t2 = tid + 2;\n        int t3 = tid + 3;\n\n        if (t0 < N) {\n            float ai = a[t0];\n            c[t0] = (ai / (1.0f + __expf(-ai))) * b[t0];\n        }\n        if (t1 < N) {\n            float ai = a[t1];\n            c[t1] = (ai / (1.0f + __expf(-ai))) * b[t1];\n        }\n        if (t2 < N) {\n            float ai = a[t2];\n            c[t2] = (ai / (1.0f + __expf(-ai))) * b[t2];\n        }\n        if (t3 < N) {\n            float ai = a[t3];\n            c[t3] = (ai / (1.0f + __expf(-ai))) * b[t3];\n        }\n    }\n}",
+      "raw_len": 861
+    },
+    {
+      "task_id": "T05_conv1d_halo_smem",
+      "seed": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float sharedA[];\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    int nThreads = blockDim.x;\n    int tileWidth = blockDim.x + 2; // for halo regions\n\n    // Load data into shared memory with halo regions\n    if (i < N) {\n        sharedA[tid + 2] = a[i];\n    } else {\n        sharedA[tid + 2] = 0.0f; // zero-pad out of bounds\n    }\n\n    __syncthreads();\n\n    // Handle edge cases for left and right halo\n    if (tid == 0) {\n        if (blockIdx.x * blockDim.x > 0) {\n            sharedA[0] = a[blockIdx.x * blockDim.x - 1];\n        } else {\n            sharedA[0] = 0.0f;\n        }\n    }\n    if (tid == 1) {\n        if (blockIdx.x * blockDim.x > 1) {\n            sharedA[1] = a[blockIdx.x * blockDim.x - 2];\n        } else {\n            sharedA[1] = 0.0f;\n        }\n    }\n\n    if (tid == blockDim.x - 1) {\n        if ((blockIdx.x * blockDim.x + blockDim.x - 1) < (N - 1)) {\n            sharedA[blockDim.x + 2] = a[blockIdx.x * blockDim.x + blockDim.x];\n        } else {\n            sharedA[blockDim.x + 2] = 0.0f;\n        }\n    }\n    if (tid == blockDim.x - 2) {\n        if ((blockIdx.x * blockDim.x + blockDim.x - 2) < (N - 1)) {\n            sharedA[blockDim.x + 1] = a[blockIdx.x * blockDim.x + blockDim.x - 1];\n        } else {\n            sharedA[blockDim.x + 1] = 0.0f;\n        }\n    }\n\n    __syncthreads();\n\n    // Compute the 5-tap stencil\n    if (i < N) {\n        float val = 0.1f * sharedA[tid] + \n                    0.2f * sharedA[tid + 1] +\n                    0.4f * sharedA[tid + 2] +\n                    0.2f * sharedA[tid + 3] +\n                    0.1f * sharedA[tid + 4];\n        c[i] = val + b[i];\n    }\n}",
+      "raw_len": 1772
+    },
+    {
+      "task_id": "T05_conv1d_halo_smem",
+      "seed": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float s_a[1 + 5 * 2]; // 5-tap stencil + 1 for overlapping tiles\n\n    int i = threadIdx.x + blockDim.x * blockIdx.x;\n    int t = threadIdx.x;\n\n    // Determine the start index in shared memory for this thread\n    int offset = t * 5;\n    int shared_idx = 1; // Start after the first halo\n\n    // Load center tile (a[i-2], a[i-1], a[i], a[i+1], a[i+2])\n    if (i - 2 >= 0 && i + 2 < N) {\n        s_a[shared_idx - 2] = a[i - 2];\n        s_a[shared_idx - 1] = a[i - 1];\n        s_a[shared_idx + 0] = a[i];\n        s_a[shared_idx + 1] = a[i + 1];\n        s_a[shared_idx + 2] = a[i + 2];\n    } else {\n        // Handle zero-padding for out of bounds\n        if (i - 2 >= 0) s_a[shared_idx - 2] = a[i - 2];\n        else            s_a[shared_idx - 2] = 0.0f;\n        if (i - 1 >= 0) s_a[shared_idx - 1] = a[i - 1];\n        else            s_a[shared_idx - 1] = 0.0f;\n        s_a[shared_idx + 0] = (i < N) ? a[i] : 0.0f;\n        if (i + 1 < N)  s_a[shared_idx + 1] = a[i + 1];\n        else            s_a[shared_idx + 1] = 0.0f;\n        if (i + 2 < N)  s_a[shared_idx + 2] = a[i + 2];\n        else            s_a[shared_idx + 2] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Compute c[i] using the 5-tap stencil and add b[i]\n    if (i >= 0 && i < N) {\n        c[i] = 0.1f * s_a[shared_idx - 2] + 0.2f * s_a[shared_idx - 1] +\n               0.4f * s_a[shared_idx + 0] + 0.2f * s_a[shared_idx + 1] +\n               0.1f * s_a[shared_idx + 2] + b[i];\n    }\n}",
+      "raw_len": 1552
+    },
+    {
+      "task_id": "T06_conv1d_k7_smem",
+      "seed": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float shared[];\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int blockDimX = blockDim.x;\n    int halo = 3;\n    int shared_size = blockDimX + 2 * halo;\n\n    // Load data into shared memory with halo padding\n    if (i < N) {\n        if (tid < halo) {\n            // Left halo\n            for (int k = 0; k < halo - tid; ++k) {\n                shared[tid - k] = (tid - k < N) ? a[tid - k] : 0.0f;\n            }\n        }\n        if (tid >= blockDimX - halo) {\n            // Right halo\n            for (int k = 0; k < blockDimX - tid + halo; ++k) {\n                shared[shared_size - blockDimX + tid + k] = (i + k < N) ? a[i + k] : 0.0f;\n            }\n        }\n        shared[tid + halo] = a[i];\n    }\n    __syncthreads();\n\n    // Compute moving average\n    float sum = 0.0f;\n    if (i < N) {\n        for (int k = -3; k <= 3; ++k) {\n            int offset = tid + halo + k;\n            sum += shared[offset];\n        }\n        c[i] = sum / 7.0f + b[i];\n    }\n}",
+      "raw_len": 1111
+    },
+    {
+      "task_id": "T06_conv1d_k7_smem",
+      "seed": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float s_a[7 + 2 * 3]; // Shared memory with halo cells (7 elements + 3 on each side)\n\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int tid = threadIdx.x;\n\n    // Load shared memory with a[i] and halo regions (zero-padded)\n    if (i < N) {\n        s_a[tid + 3] = a[i];\n    } else {\n        s_a[tid + 3] = 0.0f; // Zero-pad beyond array bounds\n    }\n\n    // Load halo cells from neighbors (wrap or clamp)\n    if (tid < 3) {\n        int left_index = i - tid - 1;\n        if (left_index >= 0) {\n            s_a[tid] = a[left_index];\n        } else {\n            s_a[tid] = 0.0f; // Clamp at edges\n        }\n    }\n\n    if (tid < 3) {\n        int right_index = i + 7 + tid;\n        if (right_index < N) {\n            s_a[7 + 3 + tid] = a[right_index];\n        } else {\n            s_a[7 + 3 + tid] = 0.0f; // Clamp at edges\n        }\n    }\n\n    __syncthreads();\n\n    if (i < N) {\n        // Compute 7-tap moving average\n        float sum = 0.0f;\n        for (int k = 0; k < 7; ++k) {\n            sum += s_a[tid + k];\n        }\n\n        c[i] = sum / 7.0f + b[i];\n    }\n}",
+      "raw_len": 1180
+    },
+    {
+      "task_id": "T07_prefix_block_scan",
+      "seed": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float shared[];\n    unsigned int tid = threadIdx.x;\n    unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;\n    unsigned int idx = threadIdx.x;\n    unsigned int offset = 1;\n\n    shared[tid] = (i < N) ? a[i] : 0.0f;\n    __syncthreads();\n\n    // Up-sweep phase (reduce)\n    for (int d = blockDim.x / 2; d > 0; d >>= 1) {\n        if (tid < d) {\n            int ai = offset + tid;\n            float val = shared[ai];\n            shared[ai] += shared[ai - d];\n        }\n        offset <<= 1;\n        __syncthreads();\n    }\n\n    offset = blockDim.x / 2;\n    // Down-sweep phase (scatter)\n    for (int d = 1; d < blockDim.x; d <<= 1) {\n        if (tid < d) {\n            int ai = offset + tid;\n            float t = shared[ai];\n            shared[ai] += shared[ai - d];\n            shared[ai - d] = t;\n        }\n        offset >>= 1;\n        __syncthreads();\n    }\n\n    // Apply the prefix sum to a[i], then add b[i]\n    if (i < N) {\n        c[i] = shared[tid] + b[i];\n    }\n}",
+      "raw_len": 1087
+    },
+    {
+      "task_id": "T07_prefix_block_scan",
+      "seed": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float shared[2 * 4 * 32]; // 256 threads max in a block (32 SMs * 4 warp per block)\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    // Load data into shared memory\n    if (i < N) {\n        shared[tid] = a[i];\n    } else {\n        shared[tid] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Determine block size\n    int n = blockDim.x;\n\n    // Inclusive prefix sum using Hillis-Steele algorithm\n    for (int offset = 1; offset < n; offset *= 2) {\n        int idx = (tid + 1) * offset;\n        if (idx < n) {\n            float val = shared[tid] + shared[idx];\n            shared[idx] = val;\n        }\n        __syncthreads();\n    }\n\n    // Write result back to shared memory with offset\n    if (i < N) {\n        c[i] = shared[tid] + b[i];\n    }\n}",
+      "raw_len": 882
+    },
+    {
+      "task_id": "T08_reverse_block_smem",
+      "seed": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float shared[];\n    int tid = threadIdx.x;\n    int bid = blockIdx.x;\n    int stride = gridDim.x * blockDim.x;\n    int idx = bid + threadIdx.x;\n\n    while (idx < N) {\n        // Load into shared memory\n        shared[tid] = a[idx];\n        idx += stride;\n    }\n\n    __syncthreads();\n\n    // Reverse the tile in shared memory\n    if (threadIdx.x < blockDim.x / 2) {\n        int other = blockDim.x - 1 - threadIdx.x;\n        float temp = shared[tid];\n        shared[tid] = shared[other];\n        shared[other] = temp;\n    }\n\n    __syncthreads();\n\n    idx = bid + threadIdx.x;\n    while (idx < N) {\n        // Store to global memory with addition of b[idx]\n        c[idx] = shared[tid] + b[idx];\n        idx += stride;\n    }\n}",
+      "raw_len": 836
+    },
+    {
+      "task_id": "T08_reverse_block_smem",
+      "seed": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float tile[256]; // Assuming max block size is 256\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    // Load data into shared memory\n    if (i < N) {\n        tile[tid] = a[i];\n    }\n\n    __syncthreads();\n\n    // Reverse the tile in shared memory\n    if (i < N && tid < blockDim.x) {\n        tile[tid] = tile[blockDim.x - 1 - tid];\n    }\n\n    __syncthreads();\n\n    // Apply b[i] and write back to global memory\n    if (i < N) {\n        c[i] = tile[tid] + b[i];\n    }\n}",
+      "raw_len": 607
+    },
+    {
+      "task_id": "T09_grid_stride_fused_norm",
+      "seed": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float shared[];\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int n = blockDim.x;\n    float val = 0.0f;\n\n    // Load a[i] and square it\n    if (i < N)\n        val = a[i] * a[i];\n\n    // Store to shared memory\n    shared[tid] = val;\n    __syncthreads();\n\n    // Reduction in shared memory\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s)\n            shared[tid] += shared[tid + s];\n        __syncthreads();\n    }\n\n    // Compute RMS for this block\n    float rms = sqrt(shared[0] / n);\n\n    // Normalize and apply b[i]\n    if (i < N)\n        c[i] = a[i] / rms * b[i];\n}",
+      "raw_len": 740
+    },
+    {
+      "task_id": "T09_grid_stride_fused_norm",
+      "seed": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int n = blockDim.x;\n\n    __shared__ float sdata[32]; // Assuming max 32 threads per block\n\n    // Load a[i] into shared memory\n    sdata[tid] = (i < N) ? a[i] : 0.0f;\n    __syncthreads();\n\n    // Compute sum of squares per block\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            sdata[tid] += sdata[tid + s];\n        }\n        __syncthreads();\n    }\n\n    float sum_squares = (tid == 0) ? sdata[0] : 0.0f;\n    __syncthreads();\n\n    // Compute RMS\n    int block_size = min(n, N - blockIdx.x * blockDim.x);\n    float rms = (tid == 0) ? sqrt(sum_squares / block_size) : 0.0f;\n    __syncthreads();\n\n    // Normalize and multiply by b[i]\n    if (i < N) {\n        c[i] = (a[i] / rms) * b[i];\n    }\n}",
+      "raw_len": 902
+    },
+    {
+      "task_id": "T10_warp_reduce_softmax",
+      "seed": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float sharedMem[];\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    float* s_max = sharedMem;\n    float* s_sum = sharedMem + blockDim.x;\n    float* s_vals = s_sum + blockDim.x;\n\n    float val = (i < N) ? expf(a[i] + b[i]) : 0.0f;\n    s_vals[tid] = val;\n    __syncthreads();\n\n    // Shared memory reduction for max\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            s_vals[tid] = s_vals[tid] + s_vals[tid + s];\n        }\n        __syncthreads();\n    }\n\n    if (tid == 0) {\n        s_max[0] = logf(s_vals[0]);\n    }\n    __syncthreads();\n\n    // Subtract max for numerical stability and accumulate exp(sum)\n    if (i < N) {\n        val = expf(a[i] + b[i] - s_max[0]);\n        s_vals[tid] = val;\n    }\n    __syncthreads();\n\n    // Shared memory reduction for sum\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            s_vals[tid] = s_vals[tid] + s_vals[tid + s];\n        }\n        __syncthreads();\n    }\n\n    if (tid == 0) {\n        s_sum[0] = s_vals[0];\n    }\n    __syncthreads();\n\n    if (i < N) {\n        c[i] = s_vals[tid] / s_sum[0];\n    }\n}",
+      "raw_len": 1256
+    },
+    {
+      "task_id": "T10_warp_reduce_softmax",
+      "seed": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float s_data[];\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    // Initialize shared memory\n    s_data[tid] = 0.0f;\n    __syncthreads();\n\n    // Compute sum of a[i] + b[i]\n    if (i < N) {\n        s_data[tid] = expf(a[i] + b[i]);\n    }\n    __syncthreads();\n\n    // Perform block-wise reduction\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s && i < N) {\n            s_data[tid] += s_data[tid + s];\n        }\n        __syncthreads();\n    }\n\n    // Normalize and write result\n    if (i < N) {\n        float sum = s_data[0];\n        c[i] = expf(a[i] + b[i]) / sum;\n    }\n}",
+      "raw_len": 741
+    },
+    {
+      "task_id": "T11_row_softmax_2d",
+      "seed": 0,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float shared[];\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int row_stride = cols;\n\n    // Load row into shared memory\n    float val = x[row * row_stride + col];\n    shared[col] = val;\n    __syncthreads();\n\n    // Find max in row using tree reduction\n    for (int s = cols / 2; s > 0; s >>= 1) {\n        if (col < s) {\n            shared[col] = max(shared[col], shared[col + s]);\n        }\n        __syncthreads();\n    }\n\n    float max_val = shared[col];\n    __syncthreads();\n\n    // Broadcast max to all threads\n    if (col < 32 && s < cols) {\n        max_val = max(max_val, shared[s + col]);\n    }\n    __syncthreads();\n\n    if (col < cols) {\n        val = exp(shared[col] - max_val);\n        shared[col] = val;\n    }\n    __syncthreads();\n\n    // Sum exps in row using tree reduction\n    for (int s = cols / 2; s > 0; s >>= 1) {\n        if (col < s) {\n            shared[col] += shared[col + s];\n        }\n        __syncthreads();\n    }\n\n    float sum_exp = shared[col];\n    __syncthreads();\n\n    if (col < 32 && s < cols) {\n        sum_exp = max(sum_exp, shared[s + col]);\n    }\n    __syncthreads();\n\n    if (col < cols) {\n        out[row * row_stride + col] = shared[col] / sum_exp;\n    }\n}",
+      "raw_len": 1319
+    },
+    {
+      "task_id": "T11_row_softmax_2d",
+      "seed": 1,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float sharedMem[];\n    float* s_max = sharedMem;\n    float* s_expsum = sharedMem + blockDim.x;\n\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int stride = blockDim.x;\n\n    float row_max = -INFINITY;\n    float row_expsum = 0.0f;\n\n    for (int c = col; c < cols; c += stride) {\n        float val = x[row * cols + c];\n        row_max = max(row_max, val);\n    }\n\n    s_max[col] = row_max;\n    __syncthreads();\n\n    // Reduction for max\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (col < s)\n            s_max[col] = max(s_max[col], s_max[col + s]);\n        __syncthreads();\n    }\n\n    float max_val = s_max[0];\n    __syncthreads();\n\n    for (int c = col; c < cols; c += stride) {\n        float val = exp(x[row * cols + c] - max_val);\n        row_expsum += val;\n    }\n\n    s_expsum[col] = row_expsum;\n    __syncthreads();\n\n    // Reduction for exp-sum\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (col < s)\n            s_expsum[col] = s_expsum[col] + s_expsum[col + s];\n        __syncthreads();\n    }\n\n    float expsum = s_expsum[0];\n    __syncthreads();\n\n    for (int c = col; c < cols; c += stride) {\n        out[row * cols + c] = exp(x[row * cols + c] - max_val) / expsum;\n    }\n}",
+      "raw_len": 1336
+    },
+    {
+      "task_id": "T12_row_layernorm_2d",
+      "seed": 0,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float shared[];\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int col = threadIdx.x;\n    float* s_mean = &shared[0];\n    float* s_variance = &shared[1];\n    float* s_vals = &shared[2];\n\n    float val = 0.0f;\n    if (col < cols) {\n        val = x[row * cols + col];\n    }\n\n    s_vals[tid] = val;\n    __syncthreads();\n\n    // Compute mean\n    float mean = 0.0f;\n    for (int i = tid; i < cols; i += gridDim.x) {\n        mean += s_vals[i];\n    }\n    __syncthreads();\n    if (tid == 0) {\n        *s_mean = mean / (float)cols;\n    }\n    __syncthreads();\n\n    // Compute variance\n    float variance = 0.0f;\n    float eps = 1e-5f;\n    for (int i = tid; i < cols; i += gridDim.x) {\n        float diff = s_vals[i] - *s_mean;\n        variance += diff * diff;\n    }\n    __syncthreads();\n    if (tid == 0) {\n        *s_variance = sqrt(variance / (float)cols + eps);\n    }\n    __syncthreads();\n\n    if (col < cols) {\n        float norm = (s_vals[tid] - *s_mean) / *s_variance;\n        out[row * cols + col] = norm;\n    }\n}",
+      "raw_len": 1133
+    },
+    {
+      "task_id": "T12_row_layernorm_2d",
+      "seed": 1,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float shared[];\n    int tid = threadIdx.x;\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int stride = blockDim.x;\n    int idx = row * cols + col;\n\n    float val = x[idx];\n    float* s_data = shared;\n\n    // Load data into shared memory\n    while (col < cols) {\n        s_data[col] = val;\n        col += stride;\n        idx += stride;\n    }\n\n    __syncthreads();\n\n    // Compute mean using shared memory\n    float mean = 0.0f;\n    col = threadIdx.x;\n    while (col < cols) {\n        mean += s_data[col];\n        col += stride;\n    }\n\n    __shared__ float partial_means[1024]; // Assuming max threads per block\n    partial_means[tid] = mean;\n    __syncthreads();\n\n    if (tid == 0) {\n        for (int i = 0; i < blockDim.x; ++i) {\n            mean += partial_means[i];\n        }\n    }\n    __syncthreads();\n\n    mean = mean / cols;\n\n    // Compute variance using shared memory\n    float variance = 0.0f;\n    col = threadIdx.x;\n    while (col < cols) {\n        float diff = s_data[col] - mean;\n        variance += diff * diff;\n        col += stride;\n    }\n\n    __shared__ float partial_variances[1024];\n    partial_variances[tid] = variance;\n    __syncthreads();\n\n    if (tid == 0) {\n        for (int i = 0; i < blockDim.x; ++i) {\n            variance += partial_variances[i];\n        }\n    }\n    __syncthreads();\n\n    variance = variance / cols;\n    float eps = 1e-5f;\n    float inv_std = 1.0f / sqrtf(variance + eps);\n\n    // Normalize and write output\n    col = threadIdx.x;\n    while (col < cols) {\n        out[row * cols + col] = (s_data[col] - mean) * inv_std;\n        col += stride;\n    }\n}",
+      "raw_len": 1717
+    },
+    {
+      "task_id": "T13_row_rmsnorm_2d",
+      "seed": 0,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float shared_mem[];\n    float* s_x = shared_mem;\n    float* s_squares = s_x + blockDim.x;\n\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int stride = blockDim.x;\n    int idx = row * cols + col;\n\n    float sum_sq = 0.0f;\n    for (int i = col; i < cols; i += stride) {\n        float val = x[row * cols + i];\n        s_x[i] = val;\n        s_squares[i] = val * val;\n    }\n    __syncthreads();\n\n    for (int i = 0; i < cols; i += stride) {\n        int i2 = col + i;\n        if (i2 < cols) {\n            sum_sq += s_squares[i2];\n        }\n    }\n    __syncthreads();\n\n    if (col == 0) {\n        sum_sq = __frsqrt_rn(sum_sq / (float)cols + 1e-5f);\n    }\n    __shared__ float inv_rms;\n    if (col == 0) {\n        inv_rms = sum_sq;\n    }\n    __syncthreads();\n\n    for (int i = col; i < cols; i += stride) {\n        out[row * cols + i] = s_x[i] * inv_rms;\n    }\n}",
+      "raw_len": 977
+    },
+    {
+      "task_id": "T13_row_rmsnorm_2d",
+      "seed": 1,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float shared_mem[];\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    float* s_x = shared_mem;\n    float* s_squares = s_x + cols;\n\n    const float eps = 1e-5f;\n    float sum_squares = 0.0f;\n\n    // Load row into shared memory\n    if (col < cols) {\n        s_x[col] = x[row * cols + col];\n        s_squares[col] = s_x[col] * s_x[col];\n    }\n    __syncthreads();\n\n    // Compute sum of squares\n    if (col < cols) {\n        sum_squares = s_squares[col];\n        if (cols > 1) {\n            if (col + 1 < cols) sum_squares += s_squares[col + 1];\n            if (cols > 2) {\n                if (col + 2 < cols) sum_squares += s_squares[col + 2];\n                if (cols > 4) {\n                    if (col + 4 < cols) sum_squares += s_squares[col + 4];\n                }\n            }\n        }\n    }\n    __syncthreads();\n\n    // Reduce sum_squares across threads\n    for (int stride = cols / 2; stride > 0; stride >>= 1) {\n        if (col < stride) {\n            s_squares[col] += s_squares[col + stride];\n        }\n        __syncthreads();\n    }\n\n    // Final sum is in s_squares[0]\n    float rms = sqrt(s_squares[0] / cols + eps);\n\n    // Normalize and write output\n    if (col < cols) {\n        out[row * cols + col] = s_x[col] / rms;\n    }\n}",
+      "raw_len": 1362
+    },
+    {
+      "task_id": "T14_transpose_smem_2d",
+      "seed": 0,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[33 * 32]; // 32x32 tile + 1 row of padding to avoid bank conflicts\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n\n    int row = by * 32 + ty;\n    int col = bx * 32 + tx;\n\n    // Load data into shared memory (transposed indexing)\n    if (row < rows && col < cols) {\n        int in_idx = row * cols + col;\n        tile[ty * 33 + tx] = x[in_idx];\n    } else {\n        tile[ty * 33 + tx] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Write transposed data to global memory\n    row = bx * 32 + tx;\n    col = by * 32 + ty;\n\n    if (row < cols && col < rows) {\n        int out_idx = row * rows + col;\n        out[out_idx] = tile[ty * 33 + tx];\n    }\n}",
+      "raw_len": 816
+    },
+    {
+      "task_id": "T14_transpose_smem_2d",
+      "seed": 1,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[33 * 32]; // 32x32 tile with 1 row padding to avoid bank conflicts\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n\n    int row = by * 32 + ty;\n    int col = bx * 32 + tx;\n\n    // Load 32x32 tile from global memory\n    if (row < rows && col < cols) {\n        int idx = col * rows + row;\n        tile[ty * 33 + tx] = x[idx];\n    } else {\n        tile[ty * 33 + tx] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Write transposed tile back to global memory\n    row = bx * 32 + tx;\n    col = by * 32 + ty;\n\n    if (row < cols && col < rows) {\n        int idx = row * rows + col;\n        out[idx] = tile[ty * 33 + tx];\n    }\n}",
+      "raw_len": 791
+    },
+    {
+      "task_id": "T15_row_cumsum_2d",
+      "seed": 0,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float s_data[];\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int tid = threadIdx.x;\n    int n = cols;\n\n    // Load data into shared memory\n    s_data[tid] = x[row * cols + tid];\n    __syncthreads();\n\n    // Inclusive scan in shared memory\n    for (int offset = 1; offset < n; offset *= 2) {\n        if (tid >= offset) {\n            int idx = tid + offset;\n            if (idx < n) {\n                s_data[idx] += s_data[tid];\n            }\n        }\n        __syncthreads();\n    }\n\n    // Write result back to global memory\n    out[row * cols + tid] = s_data[tid];\n    __syncthreads();\n}",
+      "raw_len": 713
+    },
+    {
+      "task_id": "T15_row_cumsum_2d",
+      "seed": 1,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float shared[];\n\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int tid = threadIdx.x;\n\n    // Load the row into shared memory\n    shared[tid] = x[row * cols + col];\n\n    __syncthreads();\n\n    // Inclusive scan in shared memory\n    for (int offset = 1; offset < cols; offset *= 2) {\n        if (tid >= offset) {\n            int idx = tid + offset;\n            if (idx < cols) {\n                shared[idx] += shared[tid];\n            }\n        }\n        __syncthreads();\n    }\n\n    // Write the result back to global memory\n    out[row * cols + col] = shared[tid];\n}",
+      "raw_len": 689
+    },
+    {
+      "task_id": "T16_tiled_gemm_square",
+      "seed": 0,
+      "code": "extern \"C\" __global__ void k(const float* A, const float* B, float* C, int N) {\n    __shared__ float As[16][16];\n    __shared__ float Bs[16][16];\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int idx = blockIdx.x * 16 + threadIdx.x;\n    int idy = blockIdx.y * 16 + threadIdx.y;\n\n    float acc = 0.0f;\n\n    for (int i = 0; i < (N - 1) / 16 + 1; ++i) {\n        if (idx < N && i * 16 + ty < N)\n            As[ty][tx] = A[idy * N + i * 16 + tx];\n        else\n            As[ty][tx] = 0.0f;\n\n        if (i * 16 + idx < N && idy < N)\n            Bs[ty][tx] = B[(i * 16 + ty) * N + idx];\n        else\n            Bs[ty][tx] = 0.0f;\n\n        __syncthreads();\n\n        for (int k = 0; k < 16; ++k) {\n            acc += As[k][tx] * Bs[ty][k];\n        }\n\n        __syncthreads();\n    }\n\n    if (idx < N && idy < N)\n        C[idy * N + idx] = acc;\n}",
+      "raw_len": 860
+    },
+    {
+      "task_id": "T16_tiled_gemm_square",
+      "seed": 1,
+      "code": "extern \"C\" __global__ void k(const float* A, const float* B, float* C, int N) {\n    __shared__ float As[16][16];\n    __shared__ float Bs[16][16];\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n\n    int row = by * 16 + ty;\n    int col = bx * 16 + tx;\n\n    float Cvalue = 0.0f;\n\n    for (int i = 0; i < (N + 15) / 16; ++i) {\n        int a = row * N + i * 16 + tx;\n        int b = i * 16 * N + col;\n\n        if (a < N * (row + 1) && b < N * (N)) {\n            As[ty][tx] = A[a];\n            Bs[ty][tx] = B[b];\n        } else {\n            As[ty][tx] = 0.0f;\n            Bs[ty][tx] = 0.0f;\n        }\n\n        __syncthreads();\n\n        for (int k = 0; k < 16; ++k) {\n            Cvalue += As[ty][k] * Bs[k][tx];\n        }\n\n        __syncthreads();\n    }\n\n    if (row < N && col < N) {\n        C[row * N + col] = Cvalue;\n    }\n}",
+      "raw_len": 890
+    },
+    {
+      "task_id": "T17_box_blur_2d",
+      "seed": 0,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[16 + 2][16 + 2]; // 16x16 tile with 1-pixel halo\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n\n    int tile_base_x = bx * 16;\n    int tile_base_y = by * 16;\n\n    // Load data into shared memory\n    for (int i = ty; i < 18; i += blockDim.y) {\n        for (int j = tx; j < 18; j += blockDim.x) {\n            int img_x = tile_base_x + j - 1;\n            int img_y = tile_base_y + i - 1;\n            if (img_x >= 0 && img_x < cols && img_y >= 0 && img_y < rows) {\n                tile[i][j] = x[img_y * cols + img_x];\n            } else {\n                tile[i][j] = 0.0f; // out of bounds\n            }\n        }\n    }\n    __syncthreads();\n\n    // Compute box blur (3x3 average)\n    if (ty < 16 && tx < 16) {\n        int img_x = tile_base_x + tx;\n        int img_y = tile_base_y + ty;\n        if (img_x < cols && img_y < rows) {\n            float sum = 0.0f;\n            for (int i = 0; i < 3; ++i) {\n                for (int j = 0; j < 3; ++j) {\n                    sum += tile[ty + 1 + i][tx + 1 + j];\n                }\n            }\n            out[img_y * cols + img_x] = sum / 9.0f;\n        }\n    }\n}",
+      "raw_len": 1278
+    },
+    {
+      "task_id": "T17_box_blur_2d",
+      "seed": 1,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[16 + 2][16 + 2];\n\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n\n    int row = by * 16 + ty;\n    int col = bx * 16 + tx;\n\n    // Load data into shared memory with halo\n    if (row >= rows || col >= cols) {\n        tile[ty + 1][tx + 1] = 0.0f;\n    } else {\n        tile[ty + 1][tx + 1] = x[row * cols + col];\n    }\n\n    __syncthreads();\n\n    // Compute box blur (3x3 average)\n    float sum = 0.0f;\n    for (int i = -1; i <= 1; ++i) {\n        for (int j = -1; j <= 1; ++j) {\n            sum += tile[ty + 1 + i][tx + 1 + j];\n        }\n    }\n\n    // Store result in output\n    if (row < rows && col < cols) {\n        out[row * cols + col] = sum / 9.0f;\n    }\n}",
+      "raw_len": 829
+    },
+    {
+      "task_id": "T18_fused_dropout_residual_vec4",
+      "seed": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = gridDim.x * blockDim.x;\n\n    for (int idx = i; idx < N; idx += stride) {\n        float4 a4 = *reinterpret_cast<const float4*>(&a[idx]);\n        float4 b4 = *reinterpret_cast<const float4*>(&b[idx]);\n        float4 sum4 = a4 + b4;\n        float4 zero4 = make_float4(0.0f, 0.0f, 0.0f, 0.0f);\n        float4 relu4 = max(sum4, zero4);\n        float4 scale4 = relu4 * make_float4(1.25f, 1.25f, 1.25f, 1.25f);\n        *reinterpret_cast<float4*>(&c[idx]) = scale4;\n    }\n}",
+      "raw_len": 625
+    },
+    {
+      "task_id": "T18_fused_dropout_residual_vec4",
+      "seed": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Use float4 for vectorized load/store\n    const float4* a4 = reinterpret_cast<const float4*>(a);\n    const float4* b4 = reinterpret_cast<const float4*>(b);\n    float4* c4 = reinterpret_cast<float4*>(c);\n\n    // Process in float4 chunks\n    for (int idx = i; idx < N; idx += stride) {\n        int float4_idx = idx / 4;\n        int lane = idx % 4;\n\n        float4 a_val = a4[float4_idx];\n        float4 b_val = b4[float4_idx];\n\n        float4 sum;\n        sum.x = a_val.x + b_val.x;\n        sum.y = a_val.y + b_val.y;\n        sum.z = a_val.z + b_val.z;\n        sum.w = a_val.w + b_val.w;\n\n        float4 relu;\n        relu.x = fmaxf(sum.x, 0.0f);\n        relu.y = fmaxf(sum.y, 0.0f);\n        relu.z = fmaxf(sum.z, 0.0f);\n        relu.w = fmaxf(sum.w, 0.0f);\n\n        float4 scaled;\n        scaled.x = relu.x * 1.25f;\n        scaled.y = relu.y * 1.25f;\n        scaled.z = relu.z * 1.25f;\n        scaled.w = relu.w * 1.25f;\n\n        c4[float4_idx] = scaled;\n    }\n\n    // Handle leftover elements if N is not a multiple of 4\n    if (i < N) {\n        float scalar_sum = a[i] + b[i];\n        float scalar_relu = fmaxf(scalar_sum, 0.0f);\n        c[i] = scalar_relu * 1.25f;\n    }\n}",
+      "raw_len": 1365
+    },
+    {
+      "task_id": "T19_l2_normalize_2d",
+      "seed": 0,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float sdata[];\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int row = blockIdx.y;\n    int col = blockIdx.x;\n    int row_stride = cols;\n\n    int idx = row * row_stride + col * blockDim.y + ty;\n    float val = x[idx];\n\n    sdata[tx * blockDim.y + ty] = val * val;\n    __syncthreads();\n\n    if (tx == 0) {\n        for (int i = 1; i < blockDim.x; i++) {\n            for (int j = 0; j < blockDim.y; j++) {\n                sdata[ty] += sdata[i * blockDim.y + j];\n            }\n        }\n    }\n    __syncthreads();\n\n    float norm = sqrt(sdata[ty] + 1e-6f);\n    out[idx] = val / norm;\n}",
+      "raw_len": 703
+    },
+    {
+      "task_id": "T19_l2_normalize_2d",
+      "seed": 1,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float sdata[];\n\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int col = threadIdx.x;\n    float sum = 0.0f;\n\n    // Load row into shared memory and compute sum of squares\n    const float* row_ptr = x + row * cols;\n    sdata[tid] = 0.0f;\n\n    while (col < cols) {\n        float val = row_ptr[col];\n        sdata[tid] += val * val;\n        col += blockDim.x;\n    }\n\n    __syncthreads();\n\n    // Reduction in shared memory\n    if (blockDim.x >= 512) { if (tid < 512) { sdata[tid] += sdata[tid + 512]; } __syncthreads(); }\n    if (blockDim.x >= 256) { if (tid < 256) { sdata[tid] += sdata[tid + 256]; } __syncthreads(); }\n    if (blockDim.x >= 128) { if (tid < 128) { sdata[tid] += sdata[tid + 128]; } __syncthreads(); }\n    if (blockDim.x >=  64) { if (tid <  64) { sdata[tid] += sdata[tid +  64]; } __syncthreads(); }\n\n    if (blockDim.x >= 32) { sdata[tid] += sdata[tid + 32]; }\n    if (tid < 16) {\n        if (blockDim.x >= 32) sdata[tid] += sdata[tid + 16];\n        if (blockDim.x >= 16) sdata[tid] += sdata[tid + 8];\n        if (blockDim.x >= 8)  sdata[tid] += sdata[tid + 4];\n        if (blockDim.x >= 4)  sdata[tid] += sdata[tid + 2];\n        if (blockDim.x >= 2)  sdata[tid] += sdata[tid + 1];\n    }\n    __syncthreads();\n\n    float norm = sqrt(sdata[0] + 1e-6f);\n    col = threadIdx.x;\n\n    while (col < cols) {\n        out[row * cols + col] = row_ptr[col] / norm;\n        col += blockDim.x;\n    }\n}",
+      "raw_len": 1527
+    },
+    {
+      "task_id": "T20_leaky_relu_strided_vec4",
+      "seed": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    for (int idx = i; idx < N; idx += stride) {\n        float4 a4 = *reinterpret_cast<const float4*>(&a[idx]);\n        float4 b4 = *reinterpret_cast<const float4*>(&b[idx]);\n        float4 c4;\n\n        c4.x = (a4.x > 0.0f) ? a4.x : 0.01f * a4.x;\n        c4.y = (a4.y > 0.0f) ? a4.y : 0.01f * a4.y;\n        c4.z = (a4.z > 0.0f) ? a4.z : 0.01f * a4.z;\n        c4.w = (a4.w > 0.0f) ? a4.w : 0.01f * a4.w;\n\n        c4.x += b4.x;\n        c4.y += b4.y;\n        c4.z += b4.z;\n        c4.w += b4.w;\n\n        *reinterpret_cast<float4*>(&c[idx]) = c4;\n    }\n}",
+      "raw_len": 734
+    },
+    {
+      "task_id": "T20_leaky_relu_strided_vec4",
+      "seed": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Use float4 for vectorized load/store\n    typedef float4 vfloat;\n    __shared__ vfloat shared_a[1];\n    __shared__ vfloat shared_b[1];\n\n    for (; i < N; i += stride) {\n        // Determine how many elements to process with float4\n        int remaining = N - i;\n        int nfloat4 = remaining / 4;\n        if (nfloat4 > 0) {\n            vfloat a4 = *(vfloat*)(a + i);\n            vfloat b4 = *(vfloat*)(b + i);\n            vfloat c4;\n\n            c4.x = (a4.x > 0.0f ? a4.x : 0.01f * a4.x) + b4.x;\n            c4.y = (a4.y > 0.0f ? a4.y : 0.01f * a4.y) + b4.y;\n            c4.z = (a4.z > 0.0f ? a4.z : 0.01f * a4.z) + b4.z;\n            c4.w = (a4.w > 0.0f ? a4.w : 0.01f * a4.w) + b4.w;\n\n            *(vfloat*)(c + i) = c4;\n            i += 3;\n        }\n\n        // Handle remaining elements if not divisible by 4\n        int remaining_elements = remaining % 4;\n        for (int j = 0; j < remaining_elements; ++j) {\n            float ai = a[i + j];\n            float bi = b[i + j];\n            float ci = (ai > 0.0f ? ai : 0.01f * ai) + bi;\n            c[i + j] = ci;\n        }\n    }\n}",
+      "raw_len": 1278
+    }
+  ]
+}

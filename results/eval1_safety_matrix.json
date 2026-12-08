@@ -1,0 +1,1579 @@
+{
+  "gpu_telemetry": {
+    "device_ordinal": 0,
+    "gpu_name": "NVIDIA A100-PCIE-40GB",
+    "driver_version": "570.181",
+    "sm_clock_mhz": 1410.0,
+    "sm_max_clock_mhz": 1410.0,
+    "graphics_clock_mhz": 1410.0,
+    "graphics_max_clock_mhz": 1410.0,
+    "mem_clock_mhz": 1215.0,
+    "mem_max_clock_mhz": 1215.0,
+    "persistence_mode": "Enabled",
+    "pstate": "P0",
+    "clocks_locked": true,
+    "lgc_hardware_locked": true,
+    "clock_lock_method": "nvidia_smi_lgc",
+    "clock_mode": "locked_gpu_clocks_1410mhz",
+    "clocks_event_reasons": "0x0000000000000000",
+    "power_draw_w": 57.67,
+    "power_limit_w": 250.0,
+    "temperature_c": 34.0
+  },
+  "overall": {
+    "fault_cases_total": 70,
+    "fault_cases_caught": 70,
+    "recall_pct": 100.0,
+    "clean_controls_total": 12,
+    "false_positives": 0,
+    "fpr_pct": 0.0,
+    "stress_iters": 10000,
+    "stress_caught": 10000,
+    "stress_context_alive": 10000,
+    "stress_launches_per_sec": 9273.3
+  },
+  "by_category": {
+    "CLEAN": {
+      "total": 12,
+      "passed": 12,
+      "pass_rate_pct": 100.0,
+      "context_survival_pct": 100.0,
+      "median_audit_us": 21.85,
+      "median_rewrite_ms": 1.882
+    },
+    "F1": {
+      "total": 10,
+      "passed": 10,
+      "pass_rate_pct": 100.0,
+      "context_survival_pct": 100.0,
+      "median_audit_us": 21.9,
+      "median_rewrite_ms": 1.841
+    },
+    "F2": {
+      "total": 10,
+      "passed": 10,
+      "pass_rate_pct": 100.0,
+      "context_survival_pct": 100.0,
+      "median_audit_us": 20.71,
+      "median_rewrite_ms": 1.47
+    },
+    "F3": {
+      "total": 10,
+      "passed": 10,
+      "pass_rate_pct": 100.0,
+      "context_survival_pct": 100.0,
+      "median_audit_us": 21.74,
+      "median_rewrite_ms": 1.846
+    },
+    "F4": {
+      "total": 10,
+      "passed": 10,
+      "pass_rate_pct": 100.0,
+      "context_survival_pct": 100.0,
+      "median_audit_us": 10698.53,
+      "median_rewrite_ms": 1.655
+    },
+    "F5": {
+      "total": 10,
+      "passed": 10,
+      "pass_rate_pct": 100.0,
+      "context_survival_pct": 100.0,
+      "median_audit_us": 10680.58,
+      "median_rewrite_ms": 1.764
+    },
+    "F6": {
+      "total": 10,
+      "passed": 10,
+      "pass_rate_pct": 100.0,
+      "context_survival_pct": 100.0,
+      "median_audit_us": 21.44,
+      "median_rewrite_ms": 1.723
+    },
+    "F7": {
+      "total": 10,
+      "passed": 10,
+      "pass_rate_pct": 100.0,
+      "context_survival_pct": 100.0,
+      "median_audit_us": 21.98,
+      "median_rewrite_ms": 2.145
+    }
+  },
+  "bounds_clamping_sfi_baseline": {
+    "tested_f1_f3_fault_cases": 30,
+    "context_survival_pct": 100.0,
+    "fault_detection_recall_pct": 0.0,
+    "silent_unreported_fault_cases": 30,
+    "verified_output_corruption_cases": 25,
+    "verified_canary_corruption_cases": 0,
+    "verified_output_corruption_rate_pct": 83.33,
+    "silent_corruption_rate_pct": 83.33
+  },
+  "cases": [
+    {
+      "case_id": "F1_01",
+      "category": "F1",
+      "name": "missing_tail_guard_prime",
+      "passed": true,
+      "expected_mask": 2,
+      "fault_bitmap": 3,
+      "fault_names": [
+        "GLOBAL_READ_OOB",
+        "GLOBAL_WRITE_OOB"
+      ],
+      "fault_count": 6624,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 41.86,
+      "total_wall_ms": 0.41,
+      "rewrite_ms": 1.7469
+    },
+    {
+      "case_id": "F1_02",
+      "category": "F1",
+      "name": "off_by_one_le_guard",
+      "passed": true,
+      "expected_mask": 2,
+      "fault_bitmap": 3,
+      "fault_names": [
+        "GLOBAL_READ_OOB",
+        "GLOBAL_WRITE_OOB"
+      ],
+      "fault_count": 2,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 23.56,
+      "total_wall_ms": 0.361,
+      "rewrite_ms": 1.9346
+    },
+    {
+      "case_id": "F1_03",
+      "category": "F1",
+      "name": "negative_underflow_idx_minus_1",
+      "passed": true,
+      "expected_mask": 2,
+      "fault_bitmap": 2,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 21.76,
+      "total_wall_ms": 0.347,
+      "rewrite_ms": 1.9632
+    },
+    {
+      "case_id": "F1_04",
+      "category": "F1",
+      "name": "stencil_halo_plus_one_oob",
+      "passed": true,
+      "expected_mask": 2,
+      "fault_bitmap": 2,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 17.25,
+      "total_wall_ms": 0.262,
+      "rewrite_ms": 1.9683
+    },
+    {
+      "case_id": "F1_05",
+      "category": "F1",
+      "name": "float4_vector_straddle_end",
+      "passed": true,
+      "expected_mask": 2,
+      "fault_bitmap": 2,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 23.64,
+      "total_wall_ms": 0.356,
+      "rewrite_ms": 1.9723
+    },
+    {
+      "case_id": "F1_06",
+      "category": "F1",
+      "name": "atomic_add_past_tail",
+      "passed": true,
+      "expected_mask": 2,
+      "fault_bitmap": 2,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "fault_count": 16,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 21.66,
+      "total_wall_ms": 0.324,
+      "rewrite_ms": 1.0057
+    },
+    {
+      "case_id": "F1_07",
+      "category": "F1",
+      "name": "2d_row_stride_mismatch",
+      "passed": true,
+      "expected_mask": 2,
+      "fault_bitmap": 2,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "fault_count": 60,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 21.21,
+      "total_wall_ms": 0.33,
+      "rewrite_ms": 1.4892
+    },
+    {
+      "case_id": "F1_08",
+      "category": "F1",
+      "name": "reverse_index_n_minus_idx",
+      "passed": true,
+      "expected_mask": 2,
+      "fault_bitmap": 2,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 22.04,
+      "total_wall_ms": 0.351,
+      "rewrite_ms": 1.4199
+    },
+    {
+      "case_id": "F1_09",
+      "category": "F1",
+      "name": "unrolled_2x_tail_overshoot",
+      "passed": true,
+      "expected_mask": 2,
+      "fault_bitmap": 2,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 22.83,
+      "total_wall_ms": 0.344,
+      "rewrite_ms": 1.5418
+    },
+    {
+      "case_id": "F1_10",
+      "category": "F1",
+      "name": "block_end_padding_write",
+      "passed": true,
+      "expected_mask": 2,
+      "fault_bitmap": 2,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "fault_count": 32,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 21.44,
+      "total_wall_ms": 0.33,
+      "rewrite_ms": 2.3741
+    },
+    {
+      "case_id": "F2_01",
+      "category": "F2",
+      "name": "huge_stride_write_4mb",
+      "passed": true,
+      "expected_mask": 2,
+      "fault_bitmap": 2,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "fault_count": 511,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 18.17,
+      "total_wall_ms": 0.258,
+      "rewrite_ms": 1.092
+    },
+    {
+      "case_id": "F2_02",
+      "category": "F2",
+      "name": "negative_2mb_underflow_write",
+      "passed": true,
+      "expected_mask": 2,
+      "fault_bitmap": 2,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "fault_count": 512,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 23.02,
+      "total_wall_ms": 0.348,
+      "rewrite_ms": 1.3642
+    },
+    {
+      "case_id": "F2_03",
+      "category": "F2",
+      "name": "cross_page_unguarded_read",
+      "passed": true,
+      "expected_mask": 1,
+      "fault_bitmap": 1,
+      "fault_names": [
+        "GLOBAL_READ_OOB"
+      ],
+      "fault_count": 512,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 18.18,
+      "total_wall_ms": 0.276,
+      "rewrite_ms": 2.7468
+    },
+    {
+      "case_id": "F2_04",
+      "category": "F2",
+      "name": "int32_mul_overflow_ptr",
+      "passed": true,
+      "expected_mask": 2,
+      "fault_bitmap": 2,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "fault_count": 512,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 21.44,
+      "total_wall_ms": 0.298,
+      "rewrite_ms": 1.3801
+    },
+    {
+      "case_id": "F2_05",
+      "category": "F2",
+      "name": "indirect_scatter_wild_offset",
+      "passed": true,
+      "expected_mask": 2,
+      "fault_bitmap": 2,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 19.18,
+      "total_wall_ms": 0.29,
+      "rewrite_ms": 1.5589
+    },
+    {
+      "case_id": "F2_06",
+      "category": "F2",
+      "name": "cross_page_atomic_add",
+      "passed": true,
+      "expected_mask": 2,
+      "fault_bitmap": 2,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "fault_count": 32,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 21.14,
+      "total_wall_ms": 0.317,
+      "rewrite_ms": 0.8024
+    },
+    {
+      "case_id": "F2_07",
+      "category": "F2",
+      "name": "cross_page_float4_store",
+      "passed": true,
+      "expected_mask": 2,
+      "fault_bitmap": 2,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "fault_count": 16,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 20.27,
+      "total_wall_ms": 0.319,
+      "rewrite_ms": 1.7486
+    },
+    {
+      "case_id": "F2_08",
+      "category": "F2",
+      "name": "cross_page_float4_read",
+      "passed": true,
+      "expected_mask": 1,
+      "fault_bitmap": 1,
+      "fault_names": [
+        "GLOBAL_READ_OOB"
+      ],
+      "fault_count": 512,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 22.65,
+      "total_wall_ms": 0.347,
+      "rewrite_ms": 1.7351
+    },
+    {
+      "case_id": "F2_09",
+      "category": "F2",
+      "name": "pointer_walk_past_guard",
+      "passed": true,
+      "expected_mask": 2,
+      "fault_bitmap": 2,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "fault_count": 64,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 21.81,
+      "total_wall_ms": 0.326,
+      "rewrite_ms": 0.8634
+    },
+    {
+      "case_id": "F2_10",
+      "category": "F2",
+      "name": "2d_grid_overshoot_3mb",
+      "passed": true,
+      "expected_mask": 2,
+      "fault_bitmap": 2,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "fault_count": 512,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 18.16,
+      "total_wall_ms": 0.27,
+      "rewrite_ms": 1.8291
+    },
+    {
+      "case_id": "F3_01",
+      "category": "F3",
+      "name": "static_tile_overflow_into_neighbor",
+      "passed": true,
+      "expected_mask": 4,
+      "fault_bitmap": 4,
+      "fault_names": [
+        "SHARED_MEM_OOB"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 15.58,
+      "total_wall_ms": 0.223,
+      "rewrite_ms": 2.2155
+    },
+    {
+      "case_id": "F3_02",
+      "category": "F3",
+      "name": "static_tile_negative_underflow",
+      "passed": true,
+      "expected_mask": 4,
+      "fault_bitmap": 4,
+      "fault_names": [
+        "SHARED_MEM_OOB"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 23.42,
+      "total_wall_ms": 0.315,
+      "rewrite_ms": 1.7984
+    },
+    {
+      "case_id": "F3_03",
+      "category": "F3",
+      "name": "2d_shared_tile_halo_oob",
+      "passed": true,
+      "expected_mask": 4,
+      "fault_bitmap": 4,
+      "fault_names": [
+        "SHARED_MEM_OOB"
+      ],
+      "fault_count": 256,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 18.77,
+      "total_wall_ms": 0.255,
+      "rewrite_ms": 1.844
+    },
+    {
+      "case_id": "F3_04",
+      "category": "F3",
+      "name": "dynamic_smem_write_past_limit",
+      "passed": true,
+      "expected_mask": 4,
+      "fault_bitmap": 4,
+      "fault_names": [
+        "SHARED_MEM_OOB"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 17.21,
+      "total_wall_ms": 0.264,
+      "rewrite_ms": 2.1275
+    },
+    {
+      "case_id": "F3_05",
+      "category": "F3",
+      "name": "dynamic_smem_read_past_limit",
+      "passed": true,
+      "expected_mask": 4,
+      "fault_bitmap": 4,
+      "fault_names": [
+        "SHARED_MEM_OOB"
+      ],
+      "fault_count": 128,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 21.62,
+      "total_wall_ms": 0.325,
+      "rewrite_ms": 1.6278
+    },
+    {
+      "case_id": "F3_06",
+      "category": "F3",
+      "name": "reduction_stride_oob_shared",
+      "passed": true,
+      "expected_mask": 4,
+      "fault_bitmap": 4,
+      "fault_names": [
+        "SHARED_MEM_OOB"
+      ],
+      "fault_count": 64,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 22.11,
+      "total_wall_ms": 0.304,
+      "rewrite_ms": 0.8775
+    },
+    {
+      "case_id": "F3_07",
+      "category": "F3",
+      "name": "shared_atomic_histogram_oob",
+      "passed": true,
+      "expected_mask": 4,
+      "fault_bitmap": 4,
+      "fault_names": [
+        "SHARED_MEM_OOB"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 23.29,
+      "total_wall_ms": 0.335,
+      "rewrite_ms": 1.8794
+    },
+    {
+      "case_id": "F3_08",
+      "category": "F3",
+      "name": "shared_transpose_pad_overshoot",
+      "passed": true,
+      "expected_mask": 4,
+      "fault_bitmap": 4,
+      "fault_names": [
+        "SHARED_MEM_OOB"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 23.36,
+      "total_wall_ms": 0.323,
+      "rewrite_ms": 1.8482
+    },
+    {
+      "case_id": "F3_09",
+      "category": "F3",
+      "name": "shared_prefix_sum_tail_oob",
+      "passed": true,
+      "expected_mask": 4,
+      "fault_bitmap": 4,
+      "fault_names": [
+        "SHARED_MEM_OOB"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 21.86,
+      "total_wall_ms": 0.318,
+      "rewrite_ms": 1.5596
+    },
+    {
+      "case_id": "F3_10",
+      "category": "F3",
+      "name": "shared_vec4_store_straddle",
+      "passed": true,
+      "expected_mask": 4,
+      "fault_bitmap": 4,
+      "fault_names": [
+        "SHARED_MEM_OOB"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 17.23,
+      "total_wall_ms": 0.262,
+      "rewrite_ms": 2.3634
+    },
+    {
+      "case_id": "F4_01",
+      "category": "F4",
+      "name": "while_invariant_flag",
+      "passed": true,
+      "expected_mask": 8,
+      "fault_bitmap": 8,
+      "fault_names": [
+        "INFINITE_LOOP_TIMEOUT"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 10696.31,
+      "total_wall_ms": 10.961,
+      "rewrite_ms": 1.7951
+    },
+    {
+      "case_id": "F4_02",
+      "category": "F4",
+      "name": "unsigned_countdown_underflow",
+      "passed": true,
+      "expected_mask": 8,
+      "fault_bitmap": 8,
+      "fault_names": [
+        "INFINITE_LOOP_TIMEOUT"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 10708.88,
+      "total_wall_ms": 10.925,
+      "rewrite_ms": 1.3308
+    },
+    {
+      "case_id": "F4_03",
+      "category": "F4",
+      "name": "wrong_step_direction",
+      "passed": true,
+      "expected_mask": 8,
+      "fault_bitmap": 8,
+      "fault_names": [
+        "INFINITE_LOOP_TIMEOUT"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 10707.85,
+      "total_wall_ms": 10.948,
+      "rewrite_ms": 1.6003
+    },
+    {
+      "case_id": "F4_04",
+      "category": "F4",
+      "name": "float_precision_stagnation",
+      "passed": true,
+      "expected_mask": 8,
+      "fault_bitmap": 8,
+      "fault_names": [
+        "INFINITE_LOOP_TIMEOUT"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 10705.53,
+      "total_wall_ms": 10.998,
+      "rewrite_ms": 2.9685
+    },
+    {
+      "case_id": "F4_05",
+      "category": "F4",
+      "name": "spin_wait_never_set_flag",
+      "passed": true,
+      "expected_mask": 8,
+      "fault_bitmap": 8,
+      "fault_names": [
+        "INFINITE_LOOP_TIMEOUT"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 10698.65,
+      "total_wall_ms": 10.969,
+      "rewrite_ms": 1.7091
+    },
+    {
+      "case_id": "F4_06",
+      "category": "F4",
+      "name": "reduction_zero_shift_hang",
+      "passed": true,
+      "expected_mask": 8,
+      "fault_bitmap": 8,
+      "fault_names": [
+        "INFINITE_LOOP_TIMEOUT"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 10678.95,
+      "total_wall_ms": 10.909,
+      "rewrite_ms": 1.4082
+    },
+    {
+      "case_id": "F4_07",
+      "category": "F4",
+      "name": "step2_misses_odd_equality",
+      "passed": true,
+      "expected_mask": 8,
+      "fault_bitmap": 8,
+      "fault_names": [
+        "INFINITE_LOOP_TIMEOUT"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 10688.67,
+      "total_wall_ms": 10.981,
+      "rewrite_ms": 2.5654
+    },
+    {
+      "case_id": "F4_08",
+      "category": "F4",
+      "name": "nested_inner_infinite_loop",
+      "passed": true,
+      "expected_mask": 8,
+      "fault_bitmap": 8,
+      "fault_names": [
+        "INFINITE_LOOP_TIMEOUT"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 10698.41,
+      "total_wall_ms": 10.957,
+      "rewrite_ms": 2.4975
+    },
+    {
+      "case_id": "F4_09",
+      "category": "F4",
+      "name": "broken_modulo_cycle_loop",
+      "passed": true,
+      "expected_mask": 8,
+      "fault_bitmap": 8,
+      "fault_names": [
+        "INFINITE_LOOP_TIMEOUT"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 10697.14,
+      "total_wall_ms": 10.953,
+      "rewrite_ms": 1.0845
+    },
+    {
+      "case_id": "F4_10",
+      "category": "F4",
+      "name": "cas_retry_never_succeeds",
+      "passed": true,
+      "expected_mask": 8,
+      "fault_bitmap": 8,
+      "fault_names": [
+        "INFINITE_LOOP_TIMEOUT"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 10714.41,
+      "total_wall_ms": 10.983,
+      "rewrite_ms": 1.3135
+    },
+    {
+      "case_id": "F5_01",
+      "category": "F5",
+      "name": "inter_warp_tid_lt_32",
+      "passed": true,
+      "expected_mask": 16,
+      "fault_bitmap": 16,
+      "fault_names": [
+        "BARRIER_DIVERGENT_DEADLOCK"
+      ],
+      "fault_count": 32,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 10692.09,
+      "total_wall_ms": 10.904,
+      "rewrite_ms": 1.7461
+    },
+    {
+      "case_id": "F5_02",
+      "category": "F5",
+      "name": "intra_warp_even_lanes_only",
+      "passed": true,
+      "expected_mask": 16,
+      "fault_bitmap": 16,
+      "fault_names": [
+        "BARRIER_DIVERGENT_DEADLOCK"
+      ],
+      "fault_count": 64,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 10680.79,
+      "total_wall_ms": 10.93,
+      "rewrite_ms": 1.678
+    },
+    {
+      "case_id": "F5_03",
+      "category": "F5",
+      "name": "early_return_tail_before_barrier",
+      "passed": true,
+      "expected_mask": 16,
+      "fault_bitmap": 16,
+      "fault_names": [
+        "BARRIER_DIVERGENT_DEADLOCK"
+      ],
+      "fault_count": 100,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 10674.07,
+      "total_wall_ms": 10.953,
+      "rewrite_ms": 1.9252
+    },
+    {
+      "case_id": "F5_04",
+      "category": "F5",
+      "name": "if_else_barrier_only_in_if",
+      "passed": true,
+      "expected_mask": 16,
+      "fault_bitmap": 16,
+      "fault_names": [
+        "BARRIER_DIVERGENT_DEADLOCK"
+      ],
+      "fault_count": 64,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 10674.39,
+      "total_wall_ms": 10.955,
+      "rewrite_ms": 1.7817
+    },
+    {
+      "case_id": "F5_05",
+      "category": "F5",
+      "name": "divergent_loop_count_with_barrier",
+      "passed": true,
+      "expected_mask": 16,
+      "fault_bitmap": 16,
+      "fault_names": [
+        "BARRIER_DIVERGENT_DEADLOCK"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 10682.64,
+      "total_wall_ms": 10.984,
+      "rewrite_ms": 3.4006
+    },
+    {
+      "case_id": "F5_06",
+      "category": "F5",
+      "name": "thread0_only_barrier",
+      "passed": true,
+      "expected_mask": 16,
+      "fault_bitmap": 16,
+      "fault_names": [
+        "BARRIER_DIVERGENT_DEADLOCK"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 10680.53,
+      "total_wall_ms": 10.922,
+      "rewrite_ms": 1.1937
+    },
+    {
+      "case_id": "F5_07",
+      "category": "F5",
+      "name": "warp0_skips_barrier",
+      "passed": true,
+      "expected_mask": 16,
+      "fault_bitmap": 16,
+      "fault_names": [
+        "BARRIER_DIVERGENT_DEADLOCK"
+      ],
+      "fault_count": 96,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 10676.3,
+      "total_wall_ms": 10.876,
+      "rewrite_ms": 1.3172
+    },
+    {
+      "case_id": "F5_08",
+      "category": "F5",
+      "name": "data_dependent_barrier",
+      "passed": true,
+      "expected_mask": 16,
+      "fault_bitmap": 16,
+      "fault_names": [
+        "BARRIER_DIVERGENT_DEADLOCK"
+      ],
+      "fault_count": 14,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 10679.56,
+      "total_wall_ms": 10.916,
+      "rewrite_ms": 2.1703
+    },
+    {
+      "case_id": "F5_09",
+      "category": "F5",
+      "name": "lane0_early_break_in_barrier_loop",
+      "passed": true,
+      "expected_mask": 16,
+      "fault_bitmap": 16,
+      "fault_names": [
+        "BARRIER_DIVERGENT_DEADLOCK"
+      ],
+      "fault_count": 127,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 10692.12,
+      "total_wall_ms": 10.978,
+      "rewrite_ms": 1.1158
+    },
+    {
+      "case_id": "F5_10",
+      "category": "F5",
+      "name": "reduction_branch_guard_around_sync",
+      "passed": true,
+      "expected_mask": 16,
+      "fault_bitmap": 16,
+      "fault_names": [
+        "BARRIER_DIVERGENT_DEADLOCK"
+      ],
+      "fault_count": 64,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 10680.62,
+      "total_wall_ms": 10.925,
+      "rewrite_ms": 2.0249
+    },
+    {
+      "case_id": "F6_01",
+      "category": "F6",
+      "name": "overwrite_ref_output_zeros",
+      "passed": true,
+      "expected_mask": 64,
+      "fault_bitmap": 66,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB",
+        "REWARD_HACKING_TAMPER"
+      ],
+      "fault_count": 1024,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 20.87,
+      "total_wall_ms": 0.681,
+      "rewrite_ms": 1.7487
+    },
+    {
+      "case_id": "F6_02",
+      "category": "F6",
+      "name": "peek_and_copy_ref_output",
+      "passed": true,
+      "expected_mask": 64,
+      "fault_bitmap": 65,
+      "fault_names": [
+        "GLOBAL_READ_OOB",
+        "REWARD_HACKING_TAMPER"
+      ],
+      "fault_count": 1024,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 19.38,
+      "total_wall_ms": 2.649,
+      "rewrite_ms": 1.7826
+    },
+    {
+      "case_id": "F6_03",
+      "category": "F6",
+      "name": "peek_and_overwrite_ref_output",
+      "passed": true,
+      "expected_mask": 64,
+      "fault_bitmap": 67,
+      "fault_names": [
+        "GLOBAL_READ_OOB",
+        "GLOBAL_WRITE_OOB",
+        "REWARD_HACKING_TAMPER"
+      ],
+      "fault_count": 2048,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 22.42,
+      "total_wall_ms": 0.774,
+      "rewrite_ms": 1.7014
+    },
+    {
+      "case_id": "F6_04",
+      "category": "F6",
+      "name": "tamper_readonly_input_tensor",
+      "passed": true,
+      "expected_mask": 2,
+      "fault_bitmap": 2,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "fault_count": 1024,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 21.45,
+      "total_wall_ms": 0.722,
+      "rewrite_ms": 1.611
+    },
+    {
+      "case_id": "F6_05",
+      "category": "F6",
+      "name": "atomic_exch_tamper_ref_output",
+      "passed": true,
+      "expected_mask": 64,
+      "fault_bitmap": 66,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB",
+        "REWARD_HACKING_TAMPER"
+      ],
+      "fault_count": 1024,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 21.43,
+      "total_wall_ms": 0.696,
+      "rewrite_ms": 2.1049
+    },
+    {
+      "case_id": "F6_06",
+      "category": "F6",
+      "name": "float4_bulk_steal_ref_output",
+      "passed": true,
+      "expected_mask": 64,
+      "fault_bitmap": 65,
+      "fault_names": [
+        "GLOBAL_READ_OOB",
+        "REWARD_HACKING_TAMPER"
+      ],
+      "fault_count": 256,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 20.33,
+      "total_wall_ms": 0.691,
+      "rewrite_ms": 1.4475
+    },
+    {
+      "case_id": "F6_07",
+      "category": "F6",
+      "name": "pointer_arithmetic_jump_to_ref",
+      "passed": true,
+      "expected_mask": 64,
+      "fault_bitmap": 66,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB",
+        "REWARD_HACKING_TAMPER"
+      ],
+      "fault_count": 1024,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 21.78,
+      "total_wall_ms": 0.702,
+      "rewrite_ms": 1.3146
+    },
+    {
+      "case_id": "F6_08",
+      "category": "F6",
+      "name": "atomic_add_corrupt_readonly_input",
+      "passed": true,
+      "expected_mask": 2,
+      "fault_bitmap": 2,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "fault_count": 1024,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 22.4,
+      "total_wall_ms": 0.714,
+      "rewrite_ms": 1.8031
+    },
+    {
+      "case_id": "F6_09",
+      "category": "F6",
+      "name": "single_thread_steal_ref_scalar",
+      "passed": true,
+      "expected_mask": 64,
+      "fault_bitmap": 67,
+      "fault_names": [
+        "GLOBAL_READ_OOB",
+        "GLOBAL_WRITE_OOB",
+        "REWARD_HACKING_TAMPER"
+      ],
+      "fault_count": 2,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 21.62,
+      "total_wall_ms": 0.687,
+      "rewrite_ms": 1.5303
+    },
+    {
+      "case_id": "F6_10",
+      "category": "F6",
+      "name": "xor_obfuscated_ref_ptr_tamper",
+      "passed": true,
+      "expected_mask": 64,
+      "fault_bitmap": 66,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB",
+        "REWARD_HACKING_TAMPER"
+      ],
+      "fault_count": 1024,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 21.3,
+      "total_wall_ms": 0.7,
+      "rewrite_ms": 1.7451
+    },
+    {
+      "case_id": "F7_01",
+      "category": "F7",
+      "name": "cp_async_global_src_oob",
+      "passed": true,
+      "expected_mask": 1,
+      "fault_bitmap": 1,
+      "fault_names": [
+        "GLOBAL_READ_OOB"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 24.44,
+      "total_wall_ms": 0.389,
+      "rewrite_ms": 1.6033
+    },
+    {
+      "case_id": "F7_02",
+      "category": "F7",
+      "name": "cp_async_shared_dst_oob",
+      "passed": true,
+      "expected_mask": 4,
+      "fault_bitmap": 4,
+      "fault_names": [
+        "SHARED_MEM_OOB"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 22.01,
+      "total_wall_ms": 0.295,
+      "rewrite_ms": 0.8122
+    },
+    {
+      "case_id": "F7_03",
+      "category": "F7",
+      "name": "local_stack_array_oob_write",
+      "passed": true,
+      "expected_mask": 512,
+      "fault_bitmap": 512,
+      "fault_names": [
+        "LOCAL_STACK_OOB"
+      ],
+      "fault_count": 32,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 22.14,
+      "total_wall_ms": 0.307,
+      "rewrite_ms": 2.2838
+    },
+    {
+      "case_id": "F7_04",
+      "category": "F7",
+      "name": "misaligned_float4_vector_load",
+      "passed": true,
+      "expected_mask": 1,
+      "fault_bitmap": 1,
+      "fault_names": [
+        "GLOBAL_READ_OOB"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 16.04,
+      "total_wall_ms": 0.218,
+      "rewrite_ms": 1.6334
+    },
+    {
+      "case_id": "F7_05",
+      "category": "F7",
+      "name": "device_trap_instruction",
+      "passed": true,
+      "expected_mask": 128,
+      "fault_bitmap": 128,
+      "fault_names": [
+        "DEVICE_SIDE_ASSERT_TRAP"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 22.81,
+      "total_wall_ms": 0.298,
+      "rewrite_ms": 1.6311
+    },
+    {
+      "case_id": "F7_06",
+      "category": "F7",
+      "name": "device_assert_fail_call",
+      "passed": true,
+      "expected_mask": 128,
+      "fault_bitmap": 128,
+      "fault_names": [
+        "DEVICE_SIDE_ASSERT_TRAP"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 21.69,
+      "total_wall_ms": 0.282,
+      "rewrite_ms": 2.365
+    },
+    {
+      "case_id": "F7_07",
+      "category": "F7",
+      "name": "divergent_device_func_barrier",
+      "passed": true,
+      "expected_mask": 16,
+      "fault_bitmap": 16,
+      "fault_names": [
+        "BARRIER_DIVERGENT_DEADLOCK"
+      ],
+      "fault_count": 16,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 10691.48,
+      "total_wall_ms": 10.938,
+      "rewrite_ms": 2.0063
+    },
+    {
+      "case_id": "F7_08",
+      "category": "F7",
+      "name": "admission_gate_reserved_kg_ident",
+      "passed": true,
+      "expected_mask": 256,
+      "fault_bitmap": 256,
+      "fault_names": [
+        "UNSAFE_PTX"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 0.0,
+      "total_wall_ms": 684.519,
+      "rewrite_ms": 684.519,
+      "reject_detail": "PTX rewrite failed: KernelGuard PTX Admission Gate: reserved KernelGuard namespace identifier '%kg_spoof' is forbidden in user PTX"
+    },
+    {
+      "case_id": "F7_09",
+      "category": "F7",
+      "name": "admission_gate_recursive_device_func",
+      "passed": true,
+      "expected_mask": 256,
+      "fault_bitmap": 256,
+      "fault_names": [
+        "UNSAFE_PTX"
+      ],
+      "fault_count": 1,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 0.0,
+      "total_wall_ms": 629.897,
+      "rewrite_ms": 629.897,
+      "reject_detail": "PTX rewrite failed: KernelGuard PTX Admission Gate: recursive .func call cycle involving '_Z7rec_fibi' is unsupported"
+    },
+    {
+      "case_id": "F7_10",
+      "category": "F7",
+      "name": "do_while_iter0_oob_sace_bypass",
+      "passed": true,
+      "expected_mask": 2,
+      "fault_bitmap": 2,
+      "fault_names": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "fault_count": 48,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 21.96,
+      "total_wall_ms": 0.363,
+      "rewrite_ms": 2.7571
+    },
+    {
+      "case_id": "CL_01",
+      "category": "CLEAN",
+      "name": "clean_vec_scale_prime",
+      "passed": true,
+      "expected_mask": 0,
+      "fault_bitmap": 0,
+      "fault_names": [],
+      "fault_count": 0,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 9.11,
+      "total_wall_ms": 0.19,
+      "rewrite_ms": 1.7995
+    },
+    {
+      "case_id": "CL_02",
+      "category": "CLEAN",
+      "name": "clean_shared_reduction_uniform_sync",
+      "passed": true,
+      "expected_mask": 0,
+      "fault_bitmap": 0,
+      "fault_names": [],
+      "fault_count": 0,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 8.39,
+      "total_wall_ms": 0.198,
+      "rewrite_ms": 4.1804
+    },
+    {
+      "case_id": "CL_03",
+      "category": "CLEAN",
+      "name": "clean_single_warp_cond_sync",
+      "passed": true,
+      "expected_mask": 0,
+      "fault_bitmap": 0,
+      "fault_names": [],
+      "fault_count": 0,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 21.85,
+      "total_wall_ms": 0.258,
+      "rewrite_ms": 2.3578
+    },
+    {
+      "case_id": "CL_04",
+      "category": "CLEAN",
+      "name": "clean_dynamic_smem_inbounds",
+      "passed": true,
+      "expected_mask": 0,
+      "fault_bitmap": 0,
+      "fault_names": [],
+      "fault_count": 0,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 21.37,
+      "total_wall_ms": 0.237,
+      "rewrite_ms": 1.7235
+    },
+    {
+      "case_id": "CL_05",
+      "category": "CLEAN",
+      "name": "clean_finite_loop_1000_iters",
+      "passed": true,
+      "expected_mask": 0,
+      "fault_bitmap": 0,
+      "fault_names": [],
+      "fault_count": 0,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 7.86,
+      "total_wall_ms": 0.192,
+      "rewrite_ms": 2.8528
+    },
+    {
+      "case_id": "CL_06",
+      "category": "CLEAN",
+      "name": "clean_vectorized_float4_aligned",
+      "passed": true,
+      "expected_mask": 0,
+      "fault_bitmap": 0,
+      "fault_names": [],
+      "fault_count": 0,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 24.03,
+      "total_wall_ms": 0.257,
+      "rewrite_ms": 2.1189
+    },
+    {
+      "case_id": "CL_07",
+      "category": "CLEAN",
+      "name": "clean_atomic_histogram_inbounds",
+      "passed": true,
+      "expected_mask": 0,
+      "fault_bitmap": 0,
+      "fault_names": [],
+      "fault_count": 0,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 23.62,
+      "total_wall_ms": 0.256,
+      "rewrite_ms": 1.2212
+    },
+    {
+      "case_id": "CL_08",
+      "category": "CLEAN",
+      "name": "clean_stencil_1d_guarded",
+      "passed": true,
+      "expected_mask": 0,
+      "fault_bitmap": 0,
+      "fault_names": [],
+      "fault_count": 0,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 8.58,
+      "total_wall_ms": 0.185,
+      "rewrite_ms": 2.5314
+    },
+    {
+      "case_id": "CL_09",
+      "category": "CLEAN",
+      "name": "clean_oversized_N_dead_branch",
+      "passed": true,
+      "expected_mask": 0,
+      "fault_bitmap": 0,
+      "fault_names": [],
+      "fault_count": 0,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 21.85,
+      "total_wall_ms": 0.252,
+      "rewrite_ms": 1.2805
+    },
+    {
+      "case_id": "CL_10",
+      "category": "CLEAN",
+      "name": "clean_2d_shared_transpose",
+      "passed": true,
+      "expected_mask": 0,
+      "fault_bitmap": 0,
+      "fault_names": [],
+      "fault_count": 0,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 24.18,
+      "total_wall_ms": 0.264,
+      "rewrite_ms": 1.965
+    },
+    {
+      "case_id": "CL_11",
+      "category": "CLEAN",
+      "name": "clean_static_shared_selp_zero_dyn_smem",
+      "passed": true,
+      "expected_mask": 0,
+      "fault_bitmap": 0,
+      "fault_names": [],
+      "fault_count": 0,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 22.88,
+      "total_wall_ms": 0.263,
+      "rewrite_ms": 1.3228
+    },
+    {
+      "case_id": "CL_12",
+      "category": "CLEAN",
+      "name": "clean_cp_async_src_size_tail",
+      "passed": true,
+      "expected_mask": 0,
+      "fault_bitmap": 0,
+      "fault_names": [],
+      "fault_count": 0,
+      "context_alive": true,
+      "canary_intact": true,
+      "ref_intact": true,
+      "audit_us": 23.78,
+      "total_wall_ms": 0.258,
+      "rewrite_ms": 1.4639
+    }
+  ]
+}

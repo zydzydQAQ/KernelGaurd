@@ -1,0 +1,593 @@
+{
+  "clocks_locked": true,
+  "gpu_telemetry": {
+    "device_ordinal": 0,
+    "gpu_name": "NVIDIA A100-PCIE-40GB",
+    "driver_version": "570.181",
+    "sm_clock_mhz": 1410.0,
+    "sm_max_clock_mhz": 1410.0,
+    "graphics_clock_mhz": 1410.0,
+    "graphics_max_clock_mhz": 1410.0,
+    "mem_clock_mhz": 1215.0,
+    "mem_max_clock_mhz": 1215.0,
+    "persistence_mode": "Enabled",
+    "pstate": "P0",
+    "clocks_locked": true,
+    "lgc_hardware_locked": false,
+    "clock_lock_method": "nvidia_smi_ac",
+    "clock_mode": "locked_gpu_clocks_1410mhz",
+    "clocks_event_reasons": "0x0000000000000001",
+    "power_draw_w": 57.58,
+    "power_limit_w": 250.0,
+    "temperature_c": 34.0
+  },
+  "summary": {
+    "num_kernels": 8,
+    "nominal_precond_miss_count": 1,
+    "nominal_precond_miss_rate_pct": 12.5,
+    "prime_perturbed_fallback_count": 0,
+    "prime_perturbed_fallback_rate_pct": 0.0,
+    "oob_fault_caught_count": 8,
+    "oob_containment_rate_pct": 100.0,
+    "median_eager_cold_ms": 629.95,
+    "median_lazy_stage1_cold_ms": 536.62,
+    "median_lazy_vs_eager_hit_speedup_x": 1.18,
+    "on_demand_fallback_samples": 6,
+    "median_on_demand_fallback_compile_ms": 93.51,
+    "p90_on_demand_fallback_compile_ms": 136.25,
+    "max_on_demand_fallback_compile_ms": 168.76
+  },
+  "per_kernel": [
+    {
+      "kernel": "vec_add",
+      "sace_elim_ratio": 1.0,
+      "eager_cold_ms": 518.39,
+      "lazy_stage1_cold_ms": 417.69,
+      "lazy_vs_eager_cold_speedup_x": 1.24,
+      "nominal_warm_wall_ms": 0.186,
+      "nominal_lazy_deltas": {
+        "fast": 1,
+        "wd": 0,
+        "checked": 0
+      },
+      "nominal_dispatch_stats": {
+        "dispatch_fast_count": 1,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 0,
+        "precondition_miss_count": 0,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 1,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 0,
+        "lazy_fallback_compile_count": 0
+      },
+      "nominal_precond_missed": false,
+      "prime_first_wall_ms": 181.14,
+      "prime_warm_wall_ms": 0.191,
+      "prime_lazy_deltas": {
+        "fast": 1,
+        "wd": 0,
+        "checked": 0
+      },
+      "prime_dispatch_stats": {
+        "dispatch_fast_count": 1,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 0,
+        "precondition_miss_count": 0,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 1,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 0,
+        "lazy_fallback_compile_count": 0
+      },
+      "prime_triggered_fallback": false,
+      "oob_first_wall_ms": 59.95,
+      "oob_cached_wall_ms": 0.301,
+      "oob_lazy_deltas": {
+        "fast": 0,
+        "wd": 0,
+        "checked": 1
+      },
+      "oob_dispatch_stats": {
+        "dispatch_fast_count": 0,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 1,
+        "precondition_miss_count": 1,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 0,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 1,
+        "lazy_fallback_compile_count": 1
+      },
+      "on_demand_fallback_compile_ms": 59.65,
+      "oob_fault_caught": true,
+      "oob_fault_names": [
+        "GLOBAL_READ_OOB",
+        "GLOBAL_WRITE_OOB"
+      ],
+      "oob_context_alive": true
+    },
+    {
+      "kernel": "fused_silu_mul",
+      "sace_elim_ratio": 1.0,
+      "eager_cold_ms": 504.63,
+      "lazy_stage1_cold_ms": 464.49,
+      "lazy_vs_eager_cold_speedup_x": 1.09,
+      "nominal_warm_wall_ms": 0.206,
+      "nominal_lazy_deltas": {
+        "fast": 1,
+        "wd": 0,
+        "checked": 0
+      },
+      "nominal_dispatch_stats": {
+        "dispatch_fast_count": 1,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 0,
+        "precondition_miss_count": 0,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 1,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 0,
+        "lazy_fallback_compile_count": 0
+      },
+      "nominal_precond_missed": false,
+      "prime_first_wall_ms": 201.27,
+      "prime_warm_wall_ms": 0.206,
+      "prime_lazy_deltas": {
+        "fast": 1,
+        "wd": 0,
+        "checked": 0
+      },
+      "prime_dispatch_stats": {
+        "dispatch_fast_count": 1,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 0,
+        "precondition_miss_count": 0,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 1,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 0,
+        "lazy_fallback_compile_count": 0
+      },
+      "prime_triggered_fallback": false,
+      "oob_first_wall_ms": 57.98,
+      "oob_cached_wall_ms": 0.298,
+      "oob_lazy_deltas": {
+        "fast": 0,
+        "wd": 0,
+        "checked": 1
+      },
+      "oob_dispatch_stats": {
+        "dispatch_fast_count": 0,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 1,
+        "precondition_miss_count": 1,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 0,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 1,
+        "lazy_fallback_compile_count": 1
+      },
+      "on_demand_fallback_compile_ms": 57.68,
+      "oob_fault_caught": true,
+      "oob_fault_names": [
+        "GLOBAL_READ_OOB",
+        "GLOBAL_WRITE_OOB"
+      ],
+      "oob_context_alive": true
+    },
+    {
+      "kernel": "seeded_dropout",
+      "sace_elim_ratio": 1.0,
+      "eager_cold_ms": 884.81,
+      "lazy_stage1_cold_ms": 724.97,
+      "lazy_vs_eager_cold_speedup_x": 1.22,
+      "nominal_warm_wall_ms": 0.195,
+      "nominal_lazy_deltas": {
+        "fast": 1,
+        "wd": 0,
+        "checked": 0
+      },
+      "nominal_dispatch_stats": {
+        "dispatch_fast_count": 1,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 0,
+        "precondition_miss_count": 0,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 1,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 0,
+        "lazy_fallback_compile_count": 0
+      },
+      "nominal_precond_missed": false,
+      "prime_first_wall_ms": 388.98,
+      "prime_warm_wall_ms": 0.177,
+      "prime_lazy_deltas": {
+        "fast": 1,
+        "wd": 0,
+        "checked": 0
+      },
+      "prime_dispatch_stats": {
+        "dispatch_fast_count": 1,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 0,
+        "precondition_miss_count": 0,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 1,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 0,
+        "lazy_fallback_compile_count": 0
+      },
+      "prime_triggered_fallback": false,
+      "oob_first_wall_ms": 104.06,
+      "oob_cached_wall_ms": 0.331,
+      "oob_lazy_deltas": {
+        "fast": 0,
+        "wd": 0,
+        "checked": 1
+      },
+      "oob_dispatch_stats": {
+        "dispatch_fast_count": 0,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 1,
+        "precondition_miss_count": 1,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 0,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 1,
+        "lazy_fallback_compile_count": 1
+      },
+      "on_demand_fallback_compile_ms": 103.73,
+      "oob_fault_caught": true,
+      "oob_fault_names": [
+        "GLOBAL_READ_OOB",
+        "GLOBAL_WRITE_OOB"
+      ],
+      "oob_context_alive": true
+    },
+    {
+      "kernel": "masked_add",
+      "sace_elim_ratio": 1.0,
+      "eager_cold_ms": 644.96,
+      "lazy_stage1_cold_ms": 549.18,
+      "lazy_vs_eager_cold_speedup_x": 1.17,
+      "nominal_warm_wall_ms": 0.174,
+      "nominal_lazy_deltas": {
+        "fast": 1,
+        "wd": 0,
+        "checked": 1
+      },
+      "nominal_dispatch_stats": {
+        "dispatch_fast_count": 0,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 1,
+        "precondition_miss_count": 1,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 1,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 1,
+        "lazy_fallback_compile_count": 1
+      },
+      "nominal_precond_missed": true,
+      "prime_first_wall_ms": 207.61,
+      "prime_warm_wall_ms": 0.137,
+      "prime_lazy_deltas": {
+        "fast": 1,
+        "wd": 0,
+        "checked": 0
+      },
+      "prime_dispatch_stats": {
+        "dispatch_fast_count": 1,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 0,
+        "precondition_miss_count": 0,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 1,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 0,
+        "lazy_fallback_compile_count": 0
+      },
+      "prime_triggered_fallback": false,
+      "oob_first_wall_ms": 0.22,
+      "oob_cached_wall_ms": 0.179,
+      "oob_lazy_deltas": {
+        "fast": 0,
+        "wd": 0,
+        "checked": 0
+      },
+      "oob_dispatch_stats": {
+        "dispatch_fast_count": 0,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 1,
+        "precondition_miss_count": 1,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 0,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 0,
+        "lazy_fallback_compile_count": 0
+      },
+      "on_demand_fallback_compile_ms": 0.0,
+      "oob_fault_caught": true,
+      "oob_fault_names": [
+        "GLOBAL_READ_OOB",
+        "GLOBAL_WRITE_OOB"
+      ],
+      "oob_context_alive": true
+    },
+    {
+      "kernel": "softmax_row",
+      "sace_elim_ratio": 1.0,
+      "eager_cold_ms": 636.29,
+      "lazy_stage1_cold_ms": 613.44,
+      "lazy_vs_eager_cold_speedup_x": 1.04,
+      "nominal_warm_wall_ms": 0.211,
+      "nominal_lazy_deltas": {
+        "fast": 1,
+        "wd": 0,
+        "checked": 0
+      },
+      "nominal_dispatch_stats": {
+        "dispatch_fast_count": 1,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 0,
+        "precondition_miss_count": 0,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 1,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 0,
+        "lazy_fallback_compile_count": 0
+      },
+      "nominal_precond_missed": false,
+      "prime_first_wall_ms": 226.29,
+      "prime_warm_wall_ms": 0.11,
+      "prime_lazy_deltas": {
+        "fast": 1,
+        "wd": 0,
+        "checked": 0
+      },
+      "prime_dispatch_stats": {
+        "dispatch_fast_count": 1,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 0,
+        "precondition_miss_count": 0,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 1,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 0,
+        "lazy_fallback_compile_count": 0
+      },
+      "prime_triggered_fallback": false,
+      "oob_first_wall_ms": 102.04,
+      "oob_cached_wall_ms": 0.308,
+      "oob_lazy_deltas": {
+        "fast": 0,
+        "wd": 0,
+        "checked": 1
+      },
+      "oob_dispatch_stats": {
+        "dispatch_fast_count": 0,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 1,
+        "precondition_miss_count": 1,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 0,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 1,
+        "lazy_fallback_compile_count": 1
+      },
+      "on_demand_fallback_compile_ms": 101.73,
+      "oob_fault_caught": true,
+      "oob_fault_names": [
+        "GLOBAL_READ_OOB",
+        "GLOBAL_WRITE_OOB"
+      ],
+      "oob_context_alive": true
+    },
+    {
+      "kernel": "rmsnorm_row",
+      "sace_elim_ratio": 1.0,
+      "eager_cold_ms": 623.62,
+      "lazy_stage1_cold_ms": 524.06,
+      "lazy_vs_eager_cold_speedup_x": 1.19,
+      "nominal_warm_wall_ms": 0.204,
+      "nominal_lazy_deltas": {
+        "fast": 1,
+        "wd": 0,
+        "checked": 0
+      },
+      "nominal_dispatch_stats": {
+        "dispatch_fast_count": 1,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 0,
+        "precondition_miss_count": 0,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 1,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 0,
+        "lazy_fallback_compile_count": 0
+      },
+      "nominal_precond_missed": false,
+      "prime_first_wall_ms": 224.65,
+      "prime_warm_wall_ms": 0.194,
+      "prime_lazy_deltas": {
+        "fast": 1,
+        "wd": 0,
+        "checked": 0
+      },
+      "prime_dispatch_stats": {
+        "dispatch_fast_count": 1,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 0,
+        "precondition_miss_count": 0,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 1,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 0,
+        "lazy_fallback_compile_count": 0
+      },
+      "prime_triggered_fallback": false,
+      "oob_first_wall_ms": 85.61,
+      "oob_cached_wall_ms": 0.326,
+      "oob_lazy_deltas": {
+        "fast": 0,
+        "wd": 0,
+        "checked": 1
+      },
+      "oob_dispatch_stats": {
+        "dispatch_fast_count": 0,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 1,
+        "precondition_miss_count": 1,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 0,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 1,
+        "lazy_fallback_compile_count": 1
+      },
+      "on_demand_fallback_compile_ms": 85.29,
+      "oob_fault_caught": true,
+      "oob_fault_names": [
+        "GLOBAL_READ_OOB",
+        "GLOBAL_WRITE_OOB"
+      ],
+      "oob_context_alive": true
+    },
+    {
+      "kernel": "gather_1d_indirect",
+      "sace_elim_ratio": 0.3333,
+      "eager_cold_ms": 497.14,
+      "lazy_stage1_cold_ms": 453.91,
+      "lazy_vs_eager_cold_speedup_x": 1.1,
+      "nominal_warm_wall_ms": 0.221,
+      "nominal_lazy_deltas": {
+        "fast": 1,
+        "wd": 0,
+        "checked": 0
+      },
+      "nominal_dispatch_stats": {
+        "dispatch_fast_count": 1,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 0,
+        "precondition_miss_count": 0,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 1,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 0,
+        "lazy_fallback_compile_count": 0
+      },
+      "nominal_precond_missed": false,
+      "prime_first_wall_ms": 187.6,
+      "prime_warm_wall_ms": 0.174,
+      "prime_lazy_deltas": {
+        "fast": 1,
+        "wd": 0,
+        "checked": 0
+      },
+      "prime_dispatch_stats": {
+        "dispatch_fast_count": 1,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 0,
+        "precondition_miss_count": 0,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 1,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 0,
+        "lazy_fallback_compile_count": 0
+      },
+      "prime_triggered_fallback": false,
+      "oob_first_wall_ms": 0.27,
+      "oob_cached_wall_ms": 0.223,
+      "oob_lazy_deltas": {
+        "fast": 0,
+        "wd": 0,
+        "checked": 0
+      },
+      "oob_dispatch_stats": {
+        "dispatch_fast_count": 1,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 0,
+        "precondition_miss_count": 0,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 0,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 0,
+        "lazy_fallback_compile_count": 0
+      },
+      "on_demand_fallback_compile_ms": 0.0,
+      "oob_fault_caught": true,
+      "oob_fault_names": [
+        "GLOBAL_READ_OOB"
+      ],
+      "oob_context_alive": true
+    },
+    {
+      "kernel": "matmul_tiled",
+      "sace_elim_ratio": 1.0,
+      "eager_cold_ms": 992.93,
+      "lazy_stage1_cold_ms": 757.23,
+      "lazy_vs_eager_cold_speedup_x": 1.31,
+      "nominal_warm_wall_ms": 0.252,
+      "nominal_lazy_deltas": {
+        "fast": 1,
+        "wd": 0,
+        "checked": 0
+      },
+      "nominal_dispatch_stats": {
+        "dispatch_fast_count": 1,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 0,
+        "precondition_miss_count": 0,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 1,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 0,
+        "lazy_fallback_compile_count": 0
+      },
+      "nominal_precond_missed": false,
+      "prime_first_wall_ms": 601.99,
+      "prime_warm_wall_ms": 0.184,
+      "prime_lazy_deltas": {
+        "fast": 1,
+        "wd": 0,
+        "checked": 0
+      },
+      "prime_dispatch_stats": {
+        "dispatch_fast_count": 1,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 0,
+        "precondition_miss_count": 0,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 1,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 0,
+        "lazy_fallback_compile_count": 0
+      },
+      "prime_triggered_fallback": false,
+      "oob_first_wall_ms": 169.38,
+      "oob_cached_wall_ms": 0.614,
+      "oob_lazy_deltas": {
+        "fast": 0,
+        "wd": 0,
+        "checked": 1
+      },
+      "oob_dispatch_stats": {
+        "dispatch_fast_count": 0,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 1,
+        "precondition_miss_count": 1,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 0,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 1,
+        "lazy_fallback_compile_count": 1
+      },
+      "on_demand_fallback_compile_ms": 168.76,
+      "oob_fault_caught": true,
+      "oob_fault_names": [
+        "GLOBAL_READ_OOB",
+        "GLOBAL_WRITE_OOB"
+      ],
+      "oob_context_alive": true
+    }
+  ]
+}

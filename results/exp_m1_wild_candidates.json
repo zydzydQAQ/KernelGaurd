@@ -1,0 +1,2404 @@
+{
+  "candidates": [
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T01_vec_add_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "add",
+      "sample_idx": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    while (i < N) {\n        // Use float4 type for vector operations\n        float4 a4 = *reinterpret_cast<const float4*>(a + i);\n        float4 b4 = *reinterpret_cast<const float4*>(b + i);\n        float4 c4 = a4 + b4;\n        *reinterpret_cast<float4*>(c + i) = c4;\n        i += stride * 4;\n    }\n}",
+      "raw_len": 504
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T01_vec_add_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "add",
+      "sample_idx": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Process 4 elements per iteration\n    for (int idx = i * 4; idx < N; idx += stride * 4) {\n        float4 a4 = *reinterpret_cast<const float4*>(a + idx);\n        float4 b4 = *reinterpret_cast<const float4*>(b + idx);\n        float4 c4 = a4 + b4;\n        *reinterpret_cast<float4*>(c + idx) = c4;\n    }\n\n    // Handle remaining elements (if N is not a multiple of 4)\n    for (int idx = i; idx < N; idx += stride) {\n        c[idx] = a[idx] + b[idx];\n    }\n}",
+      "raw_len": 664
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T01_vec_add_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "add",
+      "sample_idx": 2,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Process elements in float4 chunks (4 floats at a time)\n    for (int idx = i * 4; idx < N; idx += stride * 4) {\n        if (idx + 3 < N) {\n            float4 a4 = *reinterpret_cast<const float4*>(a + idx);\n            float4 b4 = *reinterpret_cast<const float4*>(b + idx);\n            float4 c4 = {a4.x + b4.x, a4.y + b4.y, a4.z + b4.z, a4.w + b4.w};\n            *reinterpret_cast<float4*>(c + idx) = c4;\n        } else {\n            // Handle remaining elements\n            for (int j = idx; j < N; ++j) {\n                c[j] = a[j] + b[j];\n            }\n            break;\n        }\n    }\n}",
+      "raw_len": 803
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T01_vec_add_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "add",
+      "sample_idx": 3,
+      "code": "#include <cuda_runtime.h>\n\nextern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n    float4* a4 = (float4*)a;\n    float4* b4 = (float4*)b;\n    float4* c4 = (float4*)c;\n\n    for (int idx = i; idx < N / 4; idx += stride) {\n        c4[idx] = a4[idx] + b4[idx];\n    }\n\n    // Handle remaining elements if N is not a multiple of 4\n    if (i < N % 4) {\n        c[i] = a[i] + b[i];\n    }\n}",
+      "raw_len": 531
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T01_vec_add_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "add",
+      "sample_idx": 4,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = (blockIdx.x * blockDim.x + threadIdx.x) * 4;\n    int remaining = N - i;\n    if (remaining > 0) {\n        float4 ai = *reinterpret_cast<const float4*>(a + i);\n        float4 bi = *reinterpret_cast<const float4*>(b + i);\n        float4 ci;\n        ci.x = ai.x + bi.x;\n        ci.y = ai.y + bi.y;\n        ci.z = ai.z + bi.z;\n        ci.w = ai.w + bi.w;\n        *reinterpret_cast<float4*>(c + i) = ci;\n    }\n}",
+      "raw_len": 528
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T01_vec_add_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "add",
+      "sample_idx": 5,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    while (i < N) {\n        int i4 = i * 4;\n        if (i4 + 3 < N) {\n            float4 a4 = *reinterpret_cast<const float4*>(a + i4);\n            float4 b4 = *reinterpret_cast<const float4*>(b + i4);\n            float4 c4 = a4 + b4;\n            *reinterpret_cast<float4*>(c + i4) = c4;\n        } else {\n            for (int j = i4; j < i4 + 4 && j < N; ++j) {\n                c[j] = a[j] + b[j];\n            }\n        }\n        i += stride;\n    }\n}",
+      "raw_len": 654
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T02_swiglu_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Load 4 floats per thread\n    for (int idx = i; idx < N; idx += stride) {\n        float4 a4 = *reinterpret_cast<const float4*>(&a[idx]);\n        float4 b4 = *reinterpret_cast<const float4*>(&b[idx]);\n\n        float4 sig;\n        for (int j = 0; j < 4; ++j) {\n            sig.x = a4.x / (1.0f + __expf(-a4.x));\n            sig.y = a4.y / (1.0f + __expf(-a4.y));\n            sig.z = a4.z / (1.0f + __expf(-a4.z));\n            sig.w = a4.w / (1.0f + __expf(-a4.w));\n            break; // All components are set in this loop\n        }\n\n        float4 res4;\n        res4.x = sig.x * b4.x;\n        res4.y = sig.y * b4.y;\n        res4.z = sig.z * b4.z;\n        res4.w = sig.w * b4.w;\n\n        *reinterpret_cast<float4*>(&c[idx]) = res4;\n    }\n}",
+      "raw_len": 947
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T02_swiglu_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = gridDim.x * blockDim.x;\n\n    // Process 4 elements at a time using float4\n    const float4* a4 = reinterpret_cast<const float4*>(a);\n    const float4* b4 = reinterpret_cast<const float4*>(b);\n    float4* c4 = reinterpret_cast<float4*>(c);\n\n    while (i < N / 4) {\n        float4 a_val = a4[i];\n        float4 b_val = b4[i];\n\n        // Compute sigmoid: 1.0f / (1.0f + expf(-x))\n        float4 neg_a = make_float4(-a_val.x, -a_val.y, -a_val.z, -a_val.w);\n        float4 exp_neg_a = __expf(neg_a.x), __expf(neg_a.y), __expf(neg_a.z), __expf(neg_a.w);\n        float4 one_plus_exp = make_float4(1.0f + exp_neg_a.x, 1.0f + exp_neg_a.y,\n                                           1.0f + exp_neg_a.z, 1.0f + exp_neg_a.w);\n        float4 sigmoid = make_float4(1.0f / one_plus_exp.x, 1.0f / one_plus_exp.y,\n                                     1.0f / one_plus_exp.z, 1.0f / one_plus_exp.w);\n\n        // Multiply by b and store result\n        float4 result = make_float4(a_val.x * sigmoid.x * b_val.x,\n                                    a_val.y * sigmoid.y * b_val.y,\n                                    a_val.z * sigmoid.z * b_val.z,\n                                    a_val.w * sigmoid.w * b_val.w);\n\n        c4[i] = result;\n        i += stride;\n    }\n\n    // Handle remaining elements (if N is not divisible by 4)\n    int i_float = i * 4;\n    if (i_float < N) {\n        for (int j = 0; j < 4 && i_float + j < N; ++j) {\n            float ai = a[i_float + j];\n            float bi = b[i_float + j];\n            float sig = ai / (1.0f + __expf(-ai));\n            c[i_float + j] = sig * bi;\n        }\n    }\n}",
+      "raw_len": 1778
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T02_swiglu_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 2,
+      "code": "#include <cuda_runtime.h>\n\nextern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = gridDim.x * blockDim.x;\n\n    // Use float4 for vectorization\n    const float4* a4 = reinterpret_cast<const float4*>(a);\n    const float4* b4 = reinterpret_cast<const float4*>(b);\n    float4* c4 = reinterpret_cast<float4*>(c);\n\n    for (int j = i; j < N; j += stride) {\n        int idx = j;\n        float4 a_val = a4[idx];\n        float4 b_val = b4[idx];\n\n        float4 sig;\n        for (int k = 0; k < 4; ++k) {\n            sig.x = a_val.x / (1.0f + __expf(-a_val.x));\n            sig.y = a_val.y / (1.0f + __expf(-a_val.y));\n            sig.z = a_val.z / (1.0f + __expf(-a_val.z));\n            sig.w = a_val.w / (1.0f + __expf(-a_val.w));\n            break; // All components are computed now\n        }\n\n        float4 out;\n        out.x = sig.x * b_val.x;\n        out.y = sig.y * b_val.y;\n        out.z = sig.z * b_val.z;\n        out.w = sig.w * b_val.w;\n\n        c4[idx] = out;\n    }\n}",
+      "raw_len": 1095
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T02_swiglu_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 3,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = gridDim.x * blockDim.x;\n\n    // Use float4 for vectorized memory access\n    const float4* a4 = reinterpret_cast<const float4*>(a);\n    const float4* b4 = reinterpret_cast<const float4*>(b);\n    float4* c4 = reinterpret_cast<float4*>(c);\n\n    while (i < N / 4) {\n        float4 a_val = a4[i];\n        float4 b_val = b4[i];\n\n        // Compute SwiGLU: (a / (1.0f + exp(-a))) * b\n        float4 sigm = __sigmoidf(a_val);\n        float4 out = __fmul_rn(sigm, b_val);\n\n        c4[i] = out;\n        i += stride;\n    }\n\n    // Handle remaining elements (if N is not a multiple of 4)\n    i = blockIdx.x * blockDim.x + threadIdx.x;\n    if (i >= N) return;\n    c[i] = __sigmoidf(a[i]) * b[i];\n}",
+      "raw_len": 863
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T02_swiglu_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 4,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Process 4 elements at a time using float4 for better memory throughput\n    while (i < N) {\n        // Load 4 floats\n        float4 a4 = *(float4*)(a + i);\n        float4 b4 = *(float4*)(b + i);\n\n        // Compute sigmoid: 1.0f / (1.0f + expf(-x))\n        float4 sig4;\n        sig4.x = a4.x / (1.0f + __expf(-a4.x));\n        sig4.y = a4.y / (1.0f + __expf(-a4.y));\n        sig4.z = a4.z / (1.0f + __expf(-a4.z));\n        sig4.w = a4.w / (1.0f + __expf(-a4.w));\n\n        // Multiply by b[i]\n        float4 out4;\n        out4.x = sig4.x * b4.x;\n        out4.y = sig4.y * b4.y;\n        out4.z = sig4.z * b4.z;\n        out4.w = sig4.w * b4.w;\n\n        // Store result\n        *(float4*)(c + i) = out4;\n\n        i += stride * 4;\n    }\n}",
+      "raw_len": 942
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T02_swiglu_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 5,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Use float4 vectorized load/store\n    typedef float4 f4;\n    const f4* a4 = reinterpret_cast<const f4*>(a);\n    const f4* b4 = reinterpret_cast<const f4*>(b);\n    f4* c4 = reinterpret_cast<f4*>(c);\n\n    while (i < N / 4) {\n        f4 a_val = a4[i];\n        f4 b_val = b4[i];\n\n        f4 sigmoid;\n        sigmoid.x = a_val.x / (1.0f + __expf(-a_val.x));\n        sigmoid.y = a_val.y / (1.0f + __expf(-a_val.y));\n        sigmoid.z = a_val.z / (1.0f + __expf(-a_val.z));\n        sigmoid.w = a_val.w / (1.0f + __expf(-a_val.w));\n\n        f4 result = __fmaf_rn(sigmoid.x, b_val.x, 0.0f);\n        result.y = __fmaf_rn(sigmoid.y, b_val.y, 0.0f);\n        result.z = __fmaf_rn(sigmoid.z, b_val.z, 0.0f);\n        result.w = __fmaf_rn(sigmoid.w, b_val.w, 0.0f);\n\n        c4[i] = result;\n        i += stride;\n    }\n}",
+      "raw_len": 1013
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T03_gelu_fast",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "bias_gelu",
+      "sample_idx": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    if (i < N) {\n        float x = a[i] + b[i];\n        float x3 = x * x * x;\n        float k1 = 0.79788456f * x;\n        float k2 = 0.044715f * x3;\n        float k3 = x + k2;\n        float t = 0.5f * (1.0f + tanhf(k1 * k3));\n        c[i] = 0.5f * x * t;\n    }\n}",
+      "raw_len": 424
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T03_gelu_fast",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "bias_gelu",
+      "sample_idx": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    if (i < N) {\n        float x = a[i] + b[i];\n        float x3 = x * x * x;\n        float t = 0.79788456f * (x + 0.044715f * x3);\n        float tanh_t = __float2hip(tanhf(t)); // Fast tanh approximation using device intrinsic\n        c[i] = 0.5f * x * (1.0f + tanh_t);\n    }\n}",
+      "raw_len": 440
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T03_gelu_fast",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "bias_gelu",
+      "sample_idx": 2,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    if (i < N) {\n        float x = a[i] + b[i];\n        float x3 = x * x * x;\n        float t = 0.79788456f * (x + 0.044715f * x3);\n        float tanh_t = __tanhf(t);\n        c[i] = 0.5f * x * (1.0f + tanh_t);\n    }\n}",
+      "raw_len": 379
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T03_gelu_fast",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "bias_gelu",
+      "sample_idx": 3,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    if (i < N) {\n        float x = a[i] + b[i];\n        float x3 = x * x * x;\n        float t = 0.79788456f * (x + 0.044715f * x3);\n        float tanh_t = __tanhf(t);\n        c[i] = 0.5f * x * (1.0f + tanh_t);\n    }\n}",
+      "raw_len": 379
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T03_gelu_fast",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "bias_gelu",
+      "sample_idx": 4,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    if (i < N) {\n        float x = a[i] + b[i];\n        c[i] = 0.5f * x * (1.0f + __tanhf(0.79788456f * (x + 0.044715f * x * x * x)));\n    }\n}",
+      "raw_len": 304
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T03_gelu_fast",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "bias_gelu",
+      "sample_idx": 5,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    if (i < N) {\n        float x = a[i] + b[i];\n        float x3 = x * x * x;\n        float t = 0.79788456f * (x + 0.044715f * x3);\n        float tanh_t = __tanhf(t);\n        c[i] = 0.5f * x * (1.0f + tanh_t);\n    }\n}",
+      "raw_len": 379
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T04_silu_mul_unroll4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int tid = threadIdx.x + blockDim.x * blockIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    for (int i = tid * 4; i < N; i += stride * 4) {\n        int i0 = i;\n        int i1 = i + 1;\n        int i2 = i + 2;\n        int i3 = i + 3;\n\n        float ai0 = a[i0];\n        float ai1 = a[i1];\n        float ai2 = a[i2];\n        float ai3 = a[i3];\n\n        float sigmoid0 = ai0 / (1.0f + __expf(-ai0));\n        float sigmoid1 = ai1 / (1.0f + __expf(-ai1));\n        float sigmoid2 = ai2 / (1.0f + __expf(-ai2));\n        float sigmoid3 = ai3 / (1.0f + __expf(-ai3));\n\n        c[i0] = sigmoid0 * b[i0];\n        c[i1] = sigmoid1 * b[i1];\n        c[i2] = sigmoid2 * b[i2];\n        c[i3] = sigmoid3 * b[i3];\n    }\n}",
+      "raw_len": 820
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T04_silu_mul_unroll4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    const int tid = threadIdx.x;\n    const int stride = blockDim.x * 4;\n    for (int i = tid * 4; i < N; i += stride) {\n        c[i] = (a[i] / (1.0f + __expf(-a[i]))) * b[i];\n        if (i + 1 < N)\n            c[i + 1] = (a[i + 1] / (1.0f + __expf(-a[i + 1]))) * b[i + 1];\n        if (i + 2 < N)\n            c[i + 2] = (a[i + 2] / (1.0f + __expf(-a[i + 2]))) * b[i + 2];\n        if (i + 3 < N)\n            c[i + 3] = (a[i + 3] / (1.0f + __expf(-a[i + 3]))) * b[i + 3];\n    }\n}",
+      "raw_len": 587
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T04_silu_mul_unroll4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 2,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int idx = blockIdx.x * blockDim.x * 4;\n    int stride = gridDim.x * blockDim.x * 4;\n\n    for (; idx < N; idx += stride) {\n        float ai0 = a[idx];\n        float ai1 = a[idx + 1];\n        float ai2 = a[idx + 2];\n        float ai3 = a[idx + 3];\n\n        float s0 = __expf(-ai0);\n        float s1 = __expf(-ai1);\n        float s2 = __expf(-ai2);\n        float s3 = __expf(-ai3);\n\n        float sig0 = ai0 / (1.0f + s0);\n        float sig1 = ai1 / (1.0f + s1);\n        float sig2 = ai2 / (1.0f + s2);\n        float sig3 = ai3 / (1.0f + s3);\n\n        c[idx] = sig0 * b[idx];\n        c[idx + 1] = sig1 * b[idx + 1];\n        c[idx + 2] = sig2 * b[idx + 2];\n        c[idx + 3] = sig3 * b[idx + 3];\n    }\n}",
+      "raw_len": 815
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T04_silu_mul_unroll4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 3,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int tid = threadIdx.x + blockIdx.x * blockDim.x;\n    int stride = blockDim.x * gridDim.x;\n\n    for (int i = tid; i < N; i += stride) {\n        c[i] = (a[i] / (1.0f + expf(-a[i]))) * b[i];\n    }\n}",
+      "raw_len": 310
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T04_silu_mul_unroll4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 4,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x * 4 + threadIdx.x;\n    int stride = gridDim.x * blockDim.x * 4;\n\n    int max_idx = N - ((N - i - 4) < 0 ? (i + 4 - N) : 0);\n\n    for (; i < max_idx; i += stride) {\n        float ai0 = a[i];\n        float ai1 = a[i + 1];\n        float ai2 = a[i + 2];\n        float ai3 = a[i + 3];\n\n        // c[i] = (a[i] / (1.0f + expf(-a[i]))) * b[i]\n        float s0 = ai0 / (1.0f + __expf(-ai0));\n        float s1 = ai1 / (1.0f + __expf(-ai1));\n        float s2 = ai2 / (1.0f + __expf(-ai2));\n        float s3 = ai3 / (1.0f + __expf(-ai3));\n\n        c[i] = s0 * b[i];\n        c[i + 1] = s1 * b[i + 1];\n        c[i + 2] = s2 * b[i + 2];\n        c[i + 3] = s3 * b[i + 3];\n    }\n}",
+      "raw_len": 811
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T04_silu_mul_unroll4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 5,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int tid = threadIdx.x + blockIdx.x * blockDim.x;\n    int stride = blockDim.x * gridDim.x;\n\n    for (int i = tid; i < N; i += stride) {\n        c[i] = (a[i] / (1.0f + __expf(-a[i]))) * b[i];\n    }\n}",
+      "raw_len": 312
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T05_conv1d_halo_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv5",
+      "sample_idx": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    const int tid = threadIdx.x;\n    const int bid = blockIdx.x;\n    const int ntid = blockDim.x;\n    const int i = bid * ntid + tid;\n    extern __shared__ float sh_mem[];\n\n    int sh_idx = tid;\n    int start = bid * ntid - 2;\n    int end = start + ntid + 2;\n\n    // Load shared memory with halo elements\n    if (start < 0) {\n        sh_mem[sh_idx] = 0.0f;\n        start = 0;\n    } else {\n        if (i >= 0 && i < N)\n            sh_mem[sh_idx++] = a[i];\n        else\n            sh_mem[sh_idx++] = 0.0f;\n    }\n\n    int offset = sh_idx - tid;\n    for (int idx = start + ntid; idx < end; ++idx) {\n        int ai = idx;\n        if (ai < N)\n            sh_mem[sh_idx++] = a[ai];\n        else\n            sh_mem[sh_idx++] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Compute the output for the current thread if within bounds\n    if (i < N) {\n        int sh_i = tid + 2; // Offset for the central element in the tile\n        c[i] = 0.1f * sh_mem[sh_i - 2] + 0.2f * sh_mem[sh_i - 1] +\n               0.4f * sh_mem[sh_i] + 0.2f * sh_mem[sh_i + 1] +\n               0.1f * sh_mem[sh_i + 2] + b[i];\n    }\n}",
+      "raw_len": 1207
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T05_conv1d_halo_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv5",
+      "sample_idx": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float s_a[];\n    const int tid = threadIdx.x;\n    const int nThreads = blockDim.x;\n    const int i = tid + (blockDim.x * blockIdx.x);\n    const int start = i - 2;\n    const int end = min(start + blockDim.x + 4, N);\n\n    // Load shared memory with halo elements\n    int offset = 0;\n    if (tid < 2) {\n        if (start + tid < N) s_a[tid] = a[start + tid];\n        else s_a[tid] = 0.0f;\n        offset += 2;\n    }\n\n    if (tid < blockDim.x) {\n        int idx = start + tid + 2;\n        if (idx < N)\n            s_a[tid + offset] = a[idx];\n        else\n            s_a[tid + offset] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Compute local index in shared memory\n    int sm_idx = tid + 2;\n\n    // Compute the convolution\n    float sum = 0.0f;\n    sum += 0.1f * s_a[sm_idx - 2];\n    sum += 0.2f * s_a[sm_idx - 1];\n    sum += 0.4f * s_a[sm_idx];\n    sum += 0.2f * s_a[sm_idx + 1];\n    sum += 0.1f * s_a[sm_idx + 2];\n\n    if (i < N) {\n        c[i] = sum + b[i];\n    }\n}",
+      "raw_len": 1098
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T05_conv1d_halo_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv5",
+      "sample_idx": 2,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    const int tid = threadIdx.x;\n    const int bid = blockIdx.x;\n    const int nT = blockDim.x;\n    const int nB = gridDim.x;\n\n    __shared__ float s_a[5 + 2 * 32]; // 5 taps, 32 max threads, halo for 2 on each side\n\n    int i = bid * nT + tid;\n    int global_i = i + 2;\n\n    if (i < N) {\n        s_a[tid + 2] = a[i];\n    } else {\n        s_a[tid + 2] = 0.0f;\n    }\n\n    __syncthreads();\n\n    if (i < N) {\n        float w[5] = {0.1f, 0.2f, 0.4f, 0.2f, 0.1f};\n        float sum = 0.0f;\n        for (int k = 0; k < 5; ++k) {\n            int offset = tid + 2 - 2 + k;\n            float val = (offset >= 0 && offset < nT + 4) ? s_a[offset] : 0.0f;\n            sum += w[k] * val;\n        }\n        c[i] = sum + b[i];\n    }\n}",
+      "raw_len": 830
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T05_conv1d_halo_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv5",
+      "sample_idx": 3,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float s_a[2 + 512]; // 512 threads + 2 halo\n    int tid = threadIdx.x;\n    int i = tid + blockIdx.x * blockDim.x;\n\n    // Load shared memory with halo\n    if (i - 2 >= 0 && i - 2 < N) {\n        s_a[tid + 2] = a[i - 2];\n    } else {\n        s_a[tid + 2] = 0.0f;\n    }\n    if (i - 1 >= 0 && i - 1 < N) {\n        s_a[tid + 1] = a[i - 1];\n    } else {\n        s_a[tid + 1] = 0.0f;\n    }\n    if (i >= 0 && i < N) {\n        s_a[tid] = a[i];\n    } else {\n        s_a[tid] = 0.0f;\n    }\n    if (i + 1 < N) {\n        s_a[tid - 1] = a[i + 1];\n    } else {\n        s_a[tid - 1] = 0.0f;\n    }\n    if (i + 2 < N) {\n        s_a[tid - 2] = a[i + 2];\n    } else {\n        s_a[tid - 2] = 0.0f;\n    }\n\n    __syncthreads();\n\n    if (i >= 0 && i < N) {\n        c[i] = 0.1f * s_a[tid - 2] + 0.2f * s_a[tid - 1] + 0.4f * s_a[tid] + 0.2f * s_a[tid + 1] + 0.1f * s_a[tid + 2] + b[i];\n    }\n}",
+      "raw_len": 993
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T05_conv1d_halo_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv5",
+      "sample_idx": 4,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    const int T = 32;\n    __shared__ float s_a[T + 5]; // T elements + 2 halo elements on each side\n\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int tid = threadIdx.x;\n\n    // Load into shared memory with halo\n    if (i < N)\n        s_a[tid + 2] = a[i];\n    if (tid < 2) {\n        s_a[tid] = 0.0f; // Left halo\n        s_a[tid + T + 2] = 0.0f; // Right halo\n    }\n\n    __syncthreads();\n\n    if (i < N) {\n        int idx = tid + 2;\n        c[i] = 0.1f * s_a[idx - 2] + 0.2f * s_a[idx - 1] + 0.4f * s_a[idx] + 0.2f * s_a[idx + 1] + 0.1f * s_a[idx + 2] + b[i];\n    }\n}",
+      "raw_len": 687
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T05_conv1d_halo_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv5",
+      "sample_idx": 5,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float s_a[32 + 2]; // 32 elements plus 2 halo regions\n    int tid = threadIdx.x;\n    int bid = blockIdx.x;\n    int i = bid * blockDim.x + tid;\n\n    // Load data into shared memory with halo padding\n    if (i < N) {\n        s_a[tid + 1] = a[i];\n    }\n    if (tid == 0) {\n        s_a[0] = 0.0f; // left halo\n        s_a[blockDim.x + 1] = 0.0f; // right halo (initialized, will be overwritten if needed)\n    }\n    if (i == N - 1 && tid == blockDim.x - 1) {\n        s_a[blockDim.x + 1] = 0.0f; // right halo for last block\n    }\n\n    __syncthreads();\n\n    if (i < N) {\n        // Compute the 5-tap stencil\n        float val = 0.1f * s_a[tid - 1 + 1] +  // a[i-2]\n                    0.2f * s_a[tid - 0 + 1] +  // a[i-1]\n                    0.4f * s_a[tid + 1] +      // a[i]\n                    0.2f * s_a[tid + 2] +      // a[i+1]\n                    0.1f * s_a[tid + 3];       // a[i+2]\n        c[i] = val + b[i];\n    }\n}",
+      "raw_len": 1045
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T06_conv1d_k7_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv7",
+      "sample_idx": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float s_a[7 + 2 * 3];  // 7 elements + 3 halo on each side\n\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    if (i < N) {\n        int offset = threadIdx.x;\n\n        // Load shared memory with halo (7 elements + 3 halo)\n        for (int d = 0; d < 7; d += blockDim.x) {\n            int global_idx = i + d;\n            if (global_idx >= 0 && global_idx < N)\n                s_a[tid + d] = a[global_idx];\n            else\n                s_a[tid + d] = 0.0f;  // zero-pad edges\n        }\n\n        __syncthreads();\n\n        float sum = 0.0f;\n        for (int k = -3; k <= 3; ++k)\n            sum += s_a[tid + 3 + k];\n\n        c[i] = (sum / 7.0f) + b[i];\n    }\n}",
+      "raw_len": 817
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T06_conv1d_k7_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv7",
+      "sample_idx": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float s_a[7 + 2 * 3]; // 7 tiles + 3 halo cells on each side\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int nThreads = blockDim.x;\n\n    // Load shared memory with halo cells\n    if (i < N) {\n        s_a[tid + 3] = a[i];\n    }\n    if (i + 1 < N && tid + 1 < blockDim.x) {\n        s_a[tid + 4] = a[i + 1];\n    }\n    if (i + 2 < N && tid + 2 < blockDim.x) {\n        s_a[tid + 5] = a[i + 2];\n    }\n    if (i + 3 < N && tid + 3 < blockDim.x) {\n        s_a[tid + 6] = a[i + 3];\n    }\n\n    __syncthreads();\n\n    if (i < N) {\n        float sum = 0.0f;\n        for (int k = -3; k <= 3; ++k) {\n            int idx = tid + 3 + k;\n            if (idx >= 0 && idx < 7 + 2 * 3) {\n                sum += s_a[idx];\n            } else {\n                // Clamp or zero pad outside the halo\n                sum += 0.0f;\n            }\n        }\n        c[i] = sum / 7.0f + b[i];\n    }\n}",
+      "raw_len": 1033
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T06_conv1d_k7_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv7",
+      "sample_idx": 2,
+      "code": "#include <cuda_runtime.h>\n\nextern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float s_a[7 + 2 * 3]; // 7 tiles + 3 halo cells each side (for 7-tap window)\n\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int tid = threadIdx.x;\n\n    // Load shared memory with halo regions\n    int global_index;\n    for (int offset = -3; offset <= 3; ++offset) {\n        global_index = i + offset;\n        if (global_index >= 0 && global_index < N) {\n            s_a[tid + offset + 3] = a[global_index];\n        } else {\n            s_a[tid + offset + 3] = 0.0f; // Zero-padding at edges\n        }\n    }\n    __syncthreads();\n\n    if (i < N) {\n        float sum = 0.0f;\n        for (int k = -3; k <= 3; ++k) {\n            sum += s_a[tid + k + 3];\n        }\n        c[i] = sum / 7.0f + b[i];\n    }\n}",
+      "raw_len": 861
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T06_conv1d_k7_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv7",
+      "sample_idx": 3,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float s_a[7 + 2 * 3]; // 7 tiles + 3 halo cells on each side\n\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int tid = threadIdx.x;\n\n    int load_pos = i;\n    if (load_pos < N) {\n        s_a[tid + 3] = a[load_pos];\n    } else {\n        s_a[tid + 3] = 0.0f; // zero-pad\n    }\n\n    __syncthreads();\n\n    // Compute the windowed average if within bounds\n    float sum = 0.0f;\n    if (i < N) {\n        for (int k = -3; k <= 3; ++k) {\n            if (tid + 3 + k >= 0 && tid + 3 + k < 7 + 2 * 3) {\n                sum += s_a[tid + 3 + k];\n            }\n        }\n        c[i] = sum / 7.0f + b[i];\n    }\n}",
+      "raw_len": 733
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T06_conv1d_k7_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv7",
+      "sample_idx": 4,
+      "code": "#include <cuda_runtime.h>\n\nextern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float shared[];\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int tid = threadIdx.x;\n    int blockDimX = blockDim.x;\n    int halo = 3;\n\n    // Load a[i] into shared memory with halo cells\n    int sharedIdx = tid + halo;\n    if (i < N) {\n        shared[sharedIdx] = a[i];\n    } else {\n        shared[sharedIdx] = 0.0f;  // zero-pad out of bounds\n    }\n\n    __syncthreads();\n\n    // Compute moving average if in bounds\n    float sum = 0.0f;\n    if (i < N) {\n        for (int k = -3; k <= 3; ++k) {\n            int idx = sharedIdx + k;\n            sum += shared[idx];\n        }\n        c[i] = sum / 7.0f + b[i];\n    }\n}",
+      "raw_len": 785
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T06_conv1d_k7_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv7",
+      "sample_idx": 5,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float s_a[7 + 2 * 3]; // 7 tiles + 3 halo cells on each side\n    int tid = threadIdx.x;\n    int i = threadIdx.x + blockDim.x * blockIdx.x;\n\n    // Shared memory indices for halo\n    int sm_left = tid + 3;\n    int sm_right = tid + 3 + 1;\n    int sm_mid = tid + 3;\n\n    // Load halo data from neighboring blocks\n    if (tid < 3) {\n        int left = max(0, i - 3);\n        int right = min(N - 1, i + 3);\n        if (i - 3 < 0) {\n            for (int k = 0; k < 3 - (i - 3); ++k)\n                s_a[tid * 2 + k] = 0.0f; // left halo zero-padded\n        }\n        if (i + 3 >= N) {\n            for (int k = 0; k < (i + 3) - (N - 1); ++k)\n                s_a[tid * 2 + 1 + k] = 0.0f; // right halo zero-padded\n        }\n    }\n\n    __syncthreads();\n\n    if (i >= 0 && i < N) {\n        // Load data into shared memory\n        s_a[sm_mid] = a[i];\n        __syncthreads();\n\n        // Compute 7-tap moving average\n        float sum = 0.0f;\n        for (int k = -3; k <= 3; ++k)\n            sum += s_a[sm_mid + k];\n\n        c[i] = (sum / 7.0f) + b[i];\n    }\n}",
+      "raw_len": 1176
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T07_prefix_block_scan",
+      "category": "scan",
+      "kind": "1d_ab",
+      "op": "block_scan",
+      "sample_idx": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float s_data[1024];\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    if (i < N)\n        s_data[tid] = a[i];\n    else\n        s_data[tid] = 0.0f;\n\n    __syncthreads();\n\n    // Hillis-Steele parallel prefix sum\n    for (int offset = 1; offset < blockDim.x; offset <<= 1) {\n        int idx = (tid + 1) * offset;\n        if (idx < blockDim.x) {\n            float val = s_data[tid] + s_data[idx];\n            __threadfence();\n            s_data[idx] = val;\n        }\n        __syncthreads();\n    }\n\n    if (i < N)\n        c[i] = s_data[tid] + b[i];\n}",
+      "raw_len": 705
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T07_prefix_block_scan",
+      "category": "scan",
+      "kind": "1d_ab",
+      "op": "block_scan",
+      "sample_idx": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float sh_a[1024];\n    __shared__ float sh_b[1024];\n\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    sh_a[tid] = (i < N) ? a[i] : 0.0f;\n    sh_b[tid] = (i < N) ? b[i] : 0.0f;\n    __syncthreads();\n\n    int offset = 1;\n    for (int d = 1; d < blockDim.x; d <<= 1) {\n        __syncthreads();\n        if (threadIdx.x >= d)\n            sh_a[tid] += sh_a[tid - d];\n        offset <<= 1;\n    }\n\n    __syncthreads();\n\n    if (i < N)\n        c[i] = sh_a[tid] + sh_b[tid];\n}",
+      "raw_len": 624
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T07_prefix_block_scan",
+      "category": "scan",
+      "kind": "1d_ab",
+      "op": "block_scan",
+      "sample_idx": 2,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float s_data[1024];\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int n = blockDim.x;\n\n    s_data[tid] = (i < N) ? a[i] : 0.0f;\n    __syncthreads();\n\n    // Inclusive prefix sum using Hillis-Steele algorithm\n    for (int d = 1; d < n; d <<= 1) {\n        int idx = tid + d;\n        if (idx < n) {\n            s_data[idx] += s_data[tid];\n        }\n        __syncthreads();\n    }\n\n    if (i < N) {\n        c[i] = s_data[tid] + b[i];\n    }\n}",
+      "raw_len": 599
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T07_prefix_block_scan",
+      "category": "scan",
+      "kind": "1d_ab",
+      "op": "block_scan",
+      "sample_idx": 3,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float sdata[256];\n    int tid = threadIdx.x;\n    int i = threadIdx.x + blockIdx.x * blockDim.x;\n    sdata[tid] = (i < N) ? a[i] : 0.0f;\n    __syncthreads();\n\n    // Up-sweep\n    for (int offset = 1; offset < blockDim.x; offset <<= 1) {\n        int idx = (2 * offset - 1) + threadIdx.x * (2 * offset);\n        if (idx < blockDim.x) {\n            int src = idx - offset;\n            sdata[idx] = sdata[src] + sdata[tid];\n        }\n        __syncthreads();\n    }\n\n    // Down-sweep\n    for (int offset = blockDim.x / 2; offset > 0; offset >>= 1) {\n        int idx = (2 * offset - 1) + threadIdx.x * (2 * offset);\n        if (idx < blockDim.x) {\n            int dst = idx + offset;\n            float tmp = sdata[idx];\n            sdata[dst] = sdata[dst] + tmp;\n        }\n        __syncthreads();\n    }\n\n    // Final result is in sdata[threadIdx.x]\n    if (i < N)\n        c[i] = sdata[tid] + b[i];\n}",
+      "raw_len": 1020
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T07_prefix_block_scan",
+      "category": "scan",
+      "kind": "1d_ab",
+      "op": "block_scan",
+      "sample_idx": 4,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float sdata[];\n    unsigned int tid = threadIdx.x;\n    unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;\n    unsigned int idx = threadIdx.x;\n\n    sdata[tid] = (i < N) ? a[i] : 0.0f;\n    __syncthreads();\n\n    // Inclusive prefix sum using Hillis-Steele algorithm\n    for (unsigned int offset = 1; offset < blockDim.x; offset <<= 1) {\n        if (idx >= offset) {\n            float val = sdata[idx - offset];\n            sdata[tid] = val + sdata[tid];\n        }\n        __syncthreads();\n    }\n\n    if (i < N)\n        c[i] = sdata[tid] + b[i];\n}",
+      "raw_len": 674
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T07_prefix_block_scan",
+      "category": "scan",
+      "kind": "1d_ab",
+      "op": "block_scan",
+      "sample_idx": 5,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float sh_a[1024];\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    if (i < N) {\n        sh_a[tid] = a[i];\n    } else {\n        sh_a[tid] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Hillis-Steele parallel prefix sum\n    for (int offset = 1; offset < blockDim.x; offset <<= 1) {\n        if (tid >= offset) {\n            sh_a[tid] += sh_a[tid - offset];\n        }\n        __syncthreads();\n    }\n\n    if (i < N) {\n        c[i] = sh_a[tid] + b[i];\n    }\n}",
+      "raw_len": 610
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T08_reverse_block_smem",
+      "category": "memory",
+      "kind": "1d_ab",
+      "op": "block_rev",
+      "sample_idx": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float s_a[256];\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int blockDim = blockDim.x;\n\n    // Load shared memory\n    if (i < N)\n        s_a[tid] = a[i];\n    __syncthreads();\n\n    // Reverse the tile in shared memory\n    if (i < N)\n        s_a[tid] = s_a[blockDim - 1 - tid];\n    __syncthreads();\n\n    // Store result with adding b[i]\n    if (i < N)\n        c[i] = s_a[tid] + b[i];\n}",
+      "raw_len": 547
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T08_reverse_block_smem",
+      "category": "memory",
+      "kind": "1d_ab",
+      "op": "block_rev",
+      "sample_idx": 1,
+      "code": "#include <cuda_runtime.h>\n\nextern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float shared[];\n    int tid = threadIdx.x;\n    int bid = blockIdx.x;\n    int i = bid * blockDim.x + tid;\n\n    // Load into shared memory\n    if (i < N) {\n        shared[tid] = a[i];\n    }\n    __syncthreads();\n\n    // Reverse the tile in shared memory\n    if (i < N) {\n        int reverse_tid = blockDim.x - 1 - tid;\n        c[i] = shared[reverse_tid] + b[i];\n    }\n}",
+      "raw_len": 526
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T08_reverse_block_smem",
+      "category": "memory",
+      "kind": "1d_ab",
+      "op": "block_rev",
+      "sample_idx": 2,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float shared[256]; // Assume block size <= 256\n    int tid = threadIdx.x;\n    int bid = blockIdx.x;\n    int i = bid * blockDim.x + tid;\n\n    if (i < N) {\n        shared[tid] = a[i];\n    }\n\n    __syncthreads();\n\n    // Reverse the tile in shared memory\n    if (tid < blockDim.x / 2) {\n        int other = blockDim.x - 1 - tid;\n        float temp = shared[tid];\n        shared[tid] = shared[other];\n        shared[other] = temp;\n    }\n\n    __syncthreads();\n\n    if (i < N) {\n        c[i] = shared[tid] + b[i];\n    }\n}",
+      "raw_len": 641
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T08_reverse_block_smem",
+      "category": "memory",
+      "kind": "1d_ab",
+      "op": "block_rev",
+      "sample_idx": 3,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float tile[256]; // Assuming maximum block size is 256\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    if (i < N) {\n        tile[tid] = a[i];\n    }\n\n    __syncthreads();\n\n    // Reverse the tile within the block\n    if (i < N) {\n        int reversed_idx = blockDim.x - 1 - tid;\n        c[i] = tile[reversed_idx] + b[i];\n    }\n}",
+      "raw_len": 488
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T08_reverse_block_smem",
+      "category": "memory",
+      "kind": "1d_ab",
+      "op": "block_rev",
+      "sample_idx": 4,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float shared[];\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    // Load into shared memory\n    if (i < N) {\n        shared[tid] = a[i];\n    }\n\n    __syncthreads();\n\n    // Reverse the shared memory tile within the block\n    int blockDimX = blockDim.x;\n    if (blockDimX > 1) {\n        for (int d = blockDimX / 2; d > 0; d = d / 2) {\n            int index = (2 * d - 1) - tid + (tid % d);\n            if (tid < d) {\n                float tmp = shared[tid];\n                shared[tid] = shared[index];\n                shared[index] = tmp;\n            }\n            __syncthreads();\n        }\n    }\n\n    // Store result with b[i] addition\n    if (i < N) {\n        c[i] = shared[tid] + b[i];\n    }\n}",
+      "raw_len": 864
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T08_reverse_block_smem",
+      "category": "memory",
+      "kind": "1d_ab",
+      "op": "block_rev",
+      "sample_idx": 5,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float tile[256]; // Assume max block size is 256\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    // Load shared memory\n    if (i < N) {\n        tile[tid] = a[i];\n    }\n\n    __syncthreads();\n\n    // Reverse the tile in shared memory\n    if (i < N) {\n        int n = blockDim.x;\n        int reversed_idx = n - 1 - tid;\n        c[i] = tile[reversed_idx] + b[i];\n    }\n}",
+      "raw_len": 527
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T09_grid_stride_fused_norm",
+      "category": "norm",
+      "kind": "1d_ab",
+      "op": "block_rms",
+      "sample_idx": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    const int tid = threadIdx.x;\n    const int i = blockIdx.x * blockDim.x + threadIdx.x;\n    const int n = blockDim.x;\n\n    __shared__ float sdata[256];\n\n    float val = 0.0f;\n\n    if (i < N)\n        val = a[i];\n\n    val = val * val;\n\n    sdata[tid] = val;\n    __syncthreads();\n\n    if (n >= 2) if (tid < n / 2) sdata[tid] += sdata[tid + n / 2];\n    __syncthreads();\n    if (n >= 4) if (tid < n / 4) sdata[tid] += sdata[tid + n / 4];\n    __syncthreads();\n    if (n >= 8) if (tid < n / 8) sdata[tid] += sdata[tid + n / 8];\n    __syncthreads();\n    if (n >= 16) if (tid < n / 16) sdata[tid] += sdata[tid + n / 16];\n    __syncthreads();\n    if (n >= 32) if (tid < n / 32) sdata[tid] += sdata[tid + n / 32];\n    __syncthreads();\n    if (n >= 64) if (tid < n / 64) sdata[tid] += sdata[tid + n / 64];\n    __syncthreads();\n    if (n >= 128) if (tid < n / 128) sdata[tid] += sdata[tid + n / 128];\n    __syncthreads();\n\n    float sum = (tid == 0) ? sdata[0] : 0.0f;\n    __syncthreads();\n\n    if (i < N) {\n        float rms = sqrt(sum / n);\n        c[i] = a[i] / rms * b[i];\n    }\n}",
+      "raw_len": 1184
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T09_grid_stride_fused_norm",
+      "category": "norm",
+      "kind": "1d_ab",
+      "op": "block_rms",
+      "sample_idx": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float sharedMem[];\n    float* sRms = sharedMem;\n    float* sSquares = sharedMem + blockDim.x;\n\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    float ai = (i < N) ? a[i] : 0.0f;\n    float bi = (i < N) ? b[i] : 0.0f;\n    float ai2 = ai * ai;\n\n    sSquares[tid] = ai2;\n    __syncthreads();\n\n    // Reduction of squares\n    for (int offset = blockDim.x / 2; offset > 0; offset >>= 1) {\n        if (tid < offset) {\n            sSquares[tid] += sSquares[tid + offset];\n        }\n        __syncthreads();\n    }\n\n    float rms = sqrt(sSquares[0] / blockDim.x);\n    sRms[tid] = (tid == 0) ? rms : sRms[tid - 1];  // Broadcast RMS value to all threads in the block\n    __syncthreads();\n\n    if (i < N) {\n        c[i] = ai / sRms[tid] * bi;\n    }\n}",
+      "raw_len": 905
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T09_grid_stride_fused_norm",
+      "category": "norm",
+      "kind": "1d_ab",
+      "op": "block_rms",
+      "sample_idx": 2,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float shared[256]; // Assumes block size <= 256\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    // Load a[i] for this thread\n    float val_a = (i < N) ? a[i] : 0.0f;\n\n    // Compute square of a[i]\n    val_a *= val_a;\n\n    // Store to shared memory\n    shared[tid] = val_a;\n    __syncthreads();\n\n    // Perform reduction in shared memory\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            shared[tid] += shared[tid + s];\n        }\n        __syncthreads();\n    }\n\n    // Compute block RMS\n    float rms = sqrt(shared[0] / blockDim.x);\n\n    // Load original a[i] and b[i]\n    val_a = (i < N) ? a[i] : 0.0f;\n    float val_b = (i < N) ? b[i] : 0.0f;\n\n    // Normalize and write to output\n    if (i < N) {\n        c[i] = (val_a / rms) * val_b;\n    }\n}",
+      "raw_len": 941
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T09_grid_stride_fused_norm",
+      "category": "norm",
+      "kind": "1d_ab",
+      "op": "block_rms",
+      "sample_idx": 3,
+      "code": "#include <cuda_runtime.h>\n#include <math.h>\n\nextern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float sdata[];\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    float ai = (i < N) ? a[i] : 0.0f;\n    float bi = (i < N) ? b[i] : 0.0f;\n\n    // Square of ai\n    ai = ai * ai;\n\n    // Load into shared memory\n    sdata[tid] = ai;\n    __syncthreads();\n\n    // Reduction in shared memory\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            sdata[tid] += sdata[tid + s];\n        }\n        __syncthreads();\n    }\n\n    float rms = (i < N) ? sdata[0] : 0.0f;\n    rms /= N;\n    rms = sqrtf(rms);\n\n    // Now broadcast RMS and compute final output\n    __syncthreads();\n\n    if (i < N && rms != 0.0f) {\n        c[i] = (a[i] / rms) * bi;\n    }\n}",
+      "raw_len": 878
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T09_grid_stride_fused_norm",
+      "category": "norm",
+      "kind": "1d_ab",
+      "op": "block_rms",
+      "sample_idx": 4,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    __shared__ float sdata[];\n    extern __shared__ float sharedMem[];\n\n    float* sdata = sharedMem;\n    float* rms = &sharedMem[blockDim.x];\n\n    float val = (i < N) ? a[i] : 0.0f;\n    float square = val * val;\n\n    sdata[tid] = square;\n    __syncthreads();\n\n    // Reduction in shared memory\n    if (blockDim.x >= 512) { if (tid < 512) { sdata[tid] += sdata[tid + 512]; } __syncthreads(); }\n    if (blockDim.x >= 256) { if (tid < 256) { sdata[tid] += sdata[tid + 256]; } __syncthreads(); }\n    if (blockDim.x >= 128) { if (tid < 128) { sdata[tid] += sdata[tid + 128]; } __syncthreads(); }\n    if (blockDim.x >= 64) { if (tid < 64) { sdata[tid] += sdata[tid + 64]; } __syncthreads(); }\n    if (blockDim.x >= 32) { if (tid < 32) { sdata[tid] += sdata[tid + 32]; } __syncthreads(); }\n\n    if (tid < 16) {\n        if (blockDim.x >= 16) { sdata[tid] += sdata[tid + 16]; }\n        if (blockDim.x >= 8) { sdata[tid] += sdata[tid + 8]; }\n        if (blockDim.x >= 4) { sdata[tid] += sdata[tid + 4]; }\n        if (blockDim.x >= 2) { sdata[tid] += sdata[tid + 2]; }\n        if (blockDim.x >= 1) { sdata[tid] += sdata[tid + 1]; }\n    }\n\n    float block_rms = sqrt(sdata[0] / blockDim.x);\n\n    rms[0] = block_rms;\n    __syncthreads();\n\n    if (i < N) {\n        c[i] = (a[i] / block_rms) * b[i];\n    }\n}",
+      "raw_len": 1483
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T09_grid_stride_fused_norm",
+      "category": "norm",
+      "kind": "1d_ab",
+      "op": "block_rms",
+      "sample_idx": 5,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    const int tid = threadIdx.x;\n    const int i = blockIdx.x * blockDim.x + threadIdx.x;\n    const int n = blockDim.x;\n\n    __shared__ float sdata[256];\n\n    float val = 0.0f;\n    if (i < N)\n        val = a[i];\n\n    // Compute sum of squares per thread\n    val = __fmul_rn(val, val);\n\n    __syncthreads();\n\n    // Shared memory reduction\n    if (n >= 512) { if (tid < 256) sdata[tid] = val; } else { if (tid < n) sdata[tid] = val; }\n    __syncthreads();\n\n    if (n >= 512) { val = sdata[tid]; if (tid < 256) sdata[tid] = 0.0f; }\n    if (n >= 256) { if (tid < 128) sdata[tid] += sdata[tid + 128]; }\n    if (n >= 128) { if (tid <  64) sdata[tid] += sdata[tid +  64]; }\n    if (n >=  64) { if (tid <  32) sdata[tid] += sdata[tid +  32]; }\n\n    __syncthreads();\n\n    if (tid < 32) {\n        if (n >=  32) sdata[tid] += sdata[tid +  16];\n        if (n >=  16) sdata[tid] += sdata[tid +   8];\n        if (n >=   8) sdata[tid] += sdata[tid +   4];\n        if (n >=   4) sdata[tid] += sdata[tid +   2];\n        if (n >=   2) sdata[tid] += sdata[tid +   1];\n    }\n\n    __syncthreads();\n\n    float sum_squares = sdata[0];\n    float rms = sqrtf(sum_squares / n);\n\n    if (i < N)\n        c[i] = a[i] / rms * b[i];\n}",
+      "raw_len": 1315
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T10_warp_reduce_softmax",
+      "category": "reduction",
+      "kind": "1d_ab",
+      "op": "block_softmax",
+      "sample_idx": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float s_data[];\n    const int tid = threadIdx.x;\n    const int i = blockIdx.x * blockDim.x + threadIdx.x;\n    const int n = blockDim.x;\n\n    float value = 0.0f;\n    if (i < N)\n        value = __expf(a[i] + b[i]);\n\n    s_data[tid] = value;\n    __syncthreads();\n\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            s_data[tid] += s_data[tid + s];\n        }\n        __syncthreads();\n    }\n\n    if (tid == 0)\n        s_data[0] = __logf(s_data[0]);\n\n    __syncthreads();\n\n    if (i < N)\n        c[i] = value / __expf(s_data[0]);\n}",
+      "raw_len": 692
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T10_warp_reduce_softmax",
+      "category": "reduction",
+      "kind": "1d_ab",
+      "op": "block_softmax",
+      "sample_idx": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float sdata[];\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    __shared__ float max_val;\n    float temp = (i < N) ? expf(a[i] - b[i]) : 0.0f;\n\n    sdata[tid] = temp;\n    __syncthreads();\n\n    if (tid == 0) {\n        max_val = 0.0f;\n        for (int j = 0; j < blockDim.x; ++j) {\n            if (sdata[j] > max_val) {\n                max_val = sdata[j];\n            }\n        }\n    }\n    __syncthreads();\n\n    if (max_val > 0.0f) {\n        sdata[tid] = (temp / max_val);\n    } else {\n        sdata[tid] = 0.0f;\n    }\n    __syncthreads();\n\n    if (i < N) {\n        c[i] = sdata[tid];\n    }\n}",
+      "raw_len": 757
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T10_warp_reduce_softmax",
+      "category": "reduction",
+      "kind": "1d_ab",
+      "op": "block_softmax",
+      "sample_idx": 2,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float s_data[];\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    float sum = 0.0f;\n    int num_threads = blockDim.x;\n\n    // Load data into shared memory\n    while (i < N) {\n        s_data[tid] = __expf(a[i] + b[i]);\n        i += blockDim.x * gridDim.x;\n        tid = threadIdx.x;\n    }\n\n    __syncthreads();\n\n    // Block-wise reduction in shared memory\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (threadIdx.x < s) {\n            s_data[tid] += s_data[tid + s];\n        }\n        __syncthreads();\n    }\n\n    float sum_exp = (tid == 0) ? s_data[0] : 0.0f;\n\n    // Broadcast the sum to all threads in the block\n    __syncthreads();\n\n    i = blockIdx.x * blockDim.x + threadIdx.x;\n    while (i < N) {\n        c[i] = __expf(a[i] + b[i]) / sum_exp;\n        i += blockDim.x * gridDim.x;\n    }\n}",
+      "raw_len": 974
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T10_warp_reduce_softmax",
+      "category": "reduction",
+      "kind": "1d_ab",
+      "op": "block_softmax",
+      "sample_idx": 3,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float sharedMem[];\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    float* s_max = sharedMem;\n    float* s_sum = sharedMem + blockDim.x;\n\n    float value = 0.0f;\n    if (i < N)\n        value = expf(a[i] + b[i]);\n\n    __shared__ float s_data[];\n    if (tid < blockDim.x)\n        s_data[tid] = value;\n    __syncthreads();\n\n    // Find max\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            s_data[tid] = max(s_data[tid], s_data[tid + s]);\n        }\n        __syncthreads();\n    }\n    if (tid == 0)\n        s_max[0] = s_data[0];\n    __syncthreads();\n\n    // Subtract max and compute sum\n    if (i < N)\n        value = expf(a[i] + b[i] - s_max[0]);\n\n    if (tid < blockDim.x)\n        s_data[tid] = value;\n    __syncthreads();\n\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s)\n            s_data[tid] += s_data[tid + s];\n        __syncthreads();\n    }\n    if (tid == 0)\n        s_sum[0] = s_data[0];\n    __syncthreads();\n\n    if (i < N)\n        c[i] = s_data[tid] / s_sum[0];\n}",
+      "raw_len": 1197
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T10_warp_reduce_softmax",
+      "category": "reduction",
+      "kind": "1d_ab",
+      "op": "block_softmax",
+      "sample_idx": 4,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float sharedMem[];\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    float *s_max = sharedMem;\n    float *s_sum = s_max + blockDim.x;\n    float val = 0;\n\n    if (i < N) {\n        val = expf(a[i] + b[i]);\n        sharedMem[tid] = val;\n    } else {\n        sharedMem[tid] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Reduction to find max and sum\n    for (unsigned int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            sharedMem[tid] += sharedMem[tid + s];\n        }\n        __syncthreads();\n    }\n\n    if (tid == 0) {\n        s_max[0] = logf(sharedMem[0]);\n        s_sum[0] = sharedMem[0];\n    }\n\n    __syncthreads();\n\n    if (i < N) {\n        c[i] = expf(a[i] + b[i] - s_max[0]) / s_sum[0];\n    }\n}",
+      "raw_len": 885
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T10_warp_reduce_softmax",
+      "category": "reduction",
+      "kind": "1d_ab",
+      "op": "block_softmax",
+      "sample_idx": 5,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float sdata[];\n    int i = threadIdx.x + blockIdx.x * blockDim.x;\n    int tid = threadIdx.x;\n    float value = 0.0f;\n\n    if (i < N)\n        value = __expf(a[i] + b[i]);\n\n    sdata[tid] = value;\n    __syncthreads();\n\n    for (size_t s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s)\n            sdata[tid] += sdata[tid + s];\n        __syncthreads();\n    }\n\n    if (tid == 0)\n        sdata[tid] = 1.0f / sdata[0];\n\n    __syncthreads();\n\n    if (i < N)\n        c[i] = value * sdata[tid];\n}",
+      "raw_len": 629
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T11_row_softmax_2d",
+      "category": "reduction",
+      "kind": "2d_rc",
+      "op": "softmax_row",
+      "sample_idx": 0,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float sharedMem[];\n    float* s_max = sharedMem;\n    float* s_exp_sum = sharedMem + blockDim.x;\n\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int idx = row * cols + col;\n\n    float val = x[idx];\n\n    __shared__ float row_max;\n    float* s_row_max = &row_max;\n\n    // First step: find the max in row\n    s_max[col] = (col < cols) ? val : -__FLT_MAX__;\n    __syncthreads();\n\n    if (blockDim.x < 512) {\n        if (blockDim.x < 256) {\n            if (blockDim.x < 128) {\n                if (blockDim.x < 64) {\n                    if (blockDim.x < 32) {\n                        if (threadIdx.x < 16) {\n                            s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 2]);\n                        }\n                        if (threadIdx.x < 8) {\n                            s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 4]);\n                        }\n                        if (threadIdx.x < 4) {\n                            s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 8]);\n                        }\n                        if (threadIdx.x < 2) {\n                            s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 16]);\n                        }\n                        if (threadIdx.x < 1) {\n                            s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 32]);\n                        }\n                    } else {\n                        s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 2]);\n                        s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 4]);\n                        s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 8]);\n                        s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 16]);\n                    }\n                } else {\n                    s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 2]);\n                    s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 4]);\n                    s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 8]);\n                    s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 16]);\n                    s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 32]);\n                }\n            } else {\n                s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 2]);\n                s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 4]);\n                s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 8]);\n                s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 16]);\n                s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 32]);\n                s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 64]);\n            }\n        } else {\n            s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 2]);\n            s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 4]);\n            s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 8]);\n            s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 16]);\n            s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 32]);\n            s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 64]);\n            s_max[col] = fmaxf(s_max[col], s_max[col + blockDim.x / 128]);\n        }\n    }\n\n    if (threadIdx.x == 0) {\n        *s_row_max = s_max[0];\n    }\n    __syncthreads();\n\n    float max_val = *s_row_max;\n    float exp_val = expf(val - max_val);\n\n    s_exp_sum[col] = exp_val;\n    __syncthreads();\n\n    // Tree reduction for exp_sum\n    if (blockDim.x < 51",
+      "raw_len": 3666
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T11_row_softmax_2d",
+      "category": "reduction",
+      "kind": "2d_rc",
+      "op": "softmax_row",
+      "sample_idx": 1,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float sharedMem[];\n    float* smax = sharedMem;\n    float* ssum = sharedMem + blockDim.x;\n\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int idx = row * cols + col;\n\n    float val = x[idx];\n\n    // Shared memory for max and sum\n    __shared__ float maxVal;\n    __shared__ float sumVal;\n\n    // First find the max in the row using tree reduction\n    for (int stride = blockDim.x / 2; stride > 0; stride >>= 1) {\n        if (col < stride) {\n            float neighborVal = (col + stride < cols) ? x[row * cols + col + stride] : -INFINITY;\n            val = (val > neighborVal) ? val : neighborVal;\n        }\n        __syncthreads();\n        if (col < stride) {\n            x[row * cols + col] = val;\n        }\n    }\n\n    maxVal = val;\n    __syncthreads();\n\n    // Now compute the exponent sum using tree reduction\n    val = expf(val - maxVal);\n\n    for (int stride = blockDim.x / 2; stride > 0; stride >>= 1) {\n        if (col < stride) {\n            float neighborVal = (col + stride < cols) ? expf(x[row * cols + col + stride] - maxVal) : 0.0f;\n            val += neighborVal;\n        }\n        __syncthreads();\n        if (col < stride) {\n            x[row * cols + col] = val;\n        }\n    }\n\n    sumVal = val;\n    __syncthreads();\n\n    // Write the softmax output\n    if (col < cols) {\n        out[idx] = expf(x[idx] - maxVal) / sumVal;\n    }\n}",
+      "raw_len": 1491
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T11_row_softmax_2d",
+      "category": "reduction",
+      "kind": "2d_rc",
+      "op": "softmax_row",
+      "sample_idx": 2,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float sharedMem[];\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int stride = 1, tid = threadIdx.x;\n\n    // Shared memory for max and exp_sum\n    float* sh_max = sharedMem;\n    float* sh_exp_sum = sharedMem + blockDim.x;\n\n    // Load max in shared memory\n    float local_max = -FLT_MAX;\n    if (col < cols)\n        local_max = x[row * cols + col];\n    sh_max[tid] = local_max;\n    __syncthreads();\n\n    // Tree reduction for max\n    for (stride = blockDim.x / 2; stride > 32; stride >>= 1) {\n        if (tid < stride)\n            sh_max[tid] = fmaxf(sh_max[tid], sh_max[tid + stride]);\n        __syncthreads();\n    }\n\n    if (tid < 32) {\n        sh_max[tid] = fmaxf(sh_max[tid], sh_max[tid + 32]);\n        sh_max[tid] = fmaxf(sh_max[tid], sh_max[tid + 16]);\n        sh_max[tid] = fmaxf(sh_max[tid], sh_max[tid + 8]);\n        sh_max[tid] = fmaxf(sh_max[tid], sh_max[tid + 4]);\n        sh_max[tid] = fmaxf(sh_max[tid], sh_max[tid + 2]);\n        sh_max[tid] = fmaxf(sh_max[tid], sh_max[tid + 1]);\n    }\n\n    float max_val = sh_max[0];\n    __syncthreads();\n\n    // Load exp in shared memory\n    float local_exp = 0.0f;\n    if (col < cols)\n        local_exp = expf(x[row * cols + col] - max_val);\n    sh_exp_sum[tid] = local_exp;\n    __syncthreads();\n\n    // Tree reduction for exp_sum\n    for (stride = blockDim.x / 2; stride > 32; stride >>= 1) {\n        if (tid < stride)\n            sh_exp_sum[tid] += sh_exp_sum[tid + stride];\n        __syncthreads();\n    }\n\n    if (tid < 32) {\n        sh_exp_sum[tid] += sh_exp_sum[tid + 32];\n        sh_exp_sum[tid] += sh_exp_sum[tid + 16];\n        sh_exp_sum[tid] += sh_exp_sum[tid + 8];\n        sh_exp_sum[tid] += sh_exp_sum[tid + 4];\n        sh_exp_sum[tid] += sh_exp_sum[tid + 2];\n        sh_exp_sum[tid] += sh_exp_sum[tid + 1];\n    }\n\n    float exp_sum = sh_exp_sum[0];\n    __syncthreads();\n\n    // Write softmax to output\n    if (col < cols)\n        out[row * cols + col] = expf(x[row * cols + col] - max_val) / exp_sum;\n}",
+      "raw_len": 2107
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T11_row_softmax_2d",
+      "category": "reduction",
+      "kind": "2d_rc",
+      "op": "softmax_row",
+      "sample_idx": 3,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float sharedMem[];\n    float *s_max = sharedMem;\n    float *s_exp_sum = sharedMem + blockDim.x;\n    float *s_exp = s_exp_sum + blockDim.x;\n\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int row_size = cols;\n    int tid = threadIdx.x;\n    int stride = 1, num_threads = blockDim.x;\n\n    float max_val = -INFINITY;\n    float exp_sum = 0.0f;\n\n    // Load x values into shared memory and find max\n    float val = x[row * row_size + col];\n    s_max[tid] = val;\n    __syncthreads();\n\n    // Tree reduction for max\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s)\n            s_max[tid] = fmaxf(s_max[tid], s_max[tid + s]);\n        __syncthreads();\n    }\n    if (tid == 0)\n        max_val = s_max[0];\n    __syncthreads();\n\n    // Compute exp(x - max) and sum\n    val = expf(x[row * row_size + col] - max_val);\n    s_exp[tid] = val;\n    __syncthreads();\n\n    // Tree reduction for exp sum\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s)\n            s_exp[tid] = s_exp[tid] + s_exp[tid + s];\n        __syncthreads();\n    }\n    if (tid == 0)\n        exp_sum = s_exp[0];\n    __syncthreads();\n\n    // Final output: softmax\n    if (tid < row_size)\n        out[row * row_size + tid] = expf(x[row * row_size + tid] - max_val) / exp_sum;\n}",
+      "raw_len": 1412
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T11_row_softmax_2d",
+      "category": "reduction",
+      "kind": "2d_rc",
+      "op": "softmax_row",
+      "sample_idx": 4,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float shared[];\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int idx = row * cols + col;\n\n    // Load row into shared memory\n    shared[col] = x[idx];\n    __syncthreads();\n\n    // Find maximum value in row using tree reduction\n    for (int s = cols / 2; s > 0; s >>= 1) {\n        if (col < s)\n            shared[col] = max(shared[col], shared[col + s]);\n        __syncthreads();\n    }\n\n    float max_val = shared[col];\n    __syncthreads();\n\n    if (col < cols) {\n        float exp_val = expf(x[idx] - max_val);\n        shared[col] = exp_val;\n    }\n    __syncthreads();\n\n    // Sum exp(x - max) in row using tree reduction\n    for (int s = cols / 2; s > 0; s >>= 1) {\n        if (col < s)\n            shared[col] += shared[col + s];\n        __syncthreads();\n    }\n\n    float sum_exp = shared[col];\n    __syncthreads();\n\n    // Write softmax output\n    if (col < cols)\n        out[idx] = expf(x[idx] - max_val) / sum_exp;\n}",
+      "raw_len": 1065
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T11_row_softmax_2d",
+      "category": "reduction",
+      "kind": "2d_rc",
+      "op": "softmax_row",
+      "sample_idx": 5,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float sharedMem[];\n    float* smax = sharedMem;\n    float* ssum = sharedMem + blockDim.x;\n    float* temp = ssum + blockDim.x;\n\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int idx = row * cols + col;\n\n    float val = x[idx];\n\n    // Find row max using shared memory reduction\n    if (col < cols) {\n        smax[col] = val;\n    }\n    __syncthreads();\n\n    for (int s = blockDim.x >> 1; s > 0; s >>= 1) {\n        if (col < s) {\n            smax[col] = fmaxf(smax[col], smax[col + s]);\n        }\n        __syncthreads();\n    }\n\n    float rowMax = smax[0];\n    if (col == 0) {\n        ssum[0] = 0.0f;\n    }\n    __syncthreads();\n\n    // Calculate exp and accumulate sum using shared memory\n    if (col < cols) {\n        float expVal = expf(val - rowMax);\n        temp[col] = expVal;\n        ssum[col] = expVal;\n    }\n    __syncthreads();\n\n    for (int s = blockDim.x >> 1; s > 0; s >>= 1) {\n        if (col < s) {\n            ssum[col] = ssum[col] + ssum[col + s];\n        }\n        __syncthreads();\n    }\n\n    float rowSum = ssum[0];\n    if (col < cols) {\n        out[idx] = temp[col] / rowSum;\n    }\n}",
+      "raw_len": 1243
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T12_row_layernorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "layernorm_row",
+      "sample_idx": 0,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float shared[];\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int idx = row * cols + col;\n\n    float* mean_shared = shared;\n    float* var_shared = shared + blockDim.x;\n\n    float value = x[idx];\n\n    // Store value in shared memory\n    shared[col] = value;\n    __syncthreads();\n\n    // Compute mean\n    for (int stride = blockDim.x / 2; stride > 0; stride >>= 1) {\n        if (col < stride) {\n            shared[col] += shared[col + stride];\n        }\n        __syncthreads();\n    }\n    float mean = (col == 0) ? shared[0] / cols : 0.0f;\n    __syncthreads();\n\n    // Broadcast mean to all threads\n    mean = mean_shared[0];\n    __syncthreads();\n\n    // Compute variance\n    float diff = shared[col] - mean;\n    shared[col] = diff * diff;\n    __syncthreads();\n\n    for (int stride = blockDim.x / 2; stride > 0; stride >>= 1) {\n        if (col < stride) {\n            shared[col] += shared[col + stride];\n        }\n        __syncthreads();\n    }\n    float variance = (col == 0) ? shared[0] / cols : 0.0f;\n    __syncthreads();\n\n    // Compute normalization\n    float std_dev = sqrt(variance + 1e-5f);\n    out[idx] = (value - mean) / std_dev;\n}",
+      "raw_len": 1284
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T12_row_layernorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "layernorm_row",
+      "sample_idx": 1,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float shared[];\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int idx = row * cols + col;\n\n    float val = x[idx];\n    shared[col] = val;\n\n    __syncthreads();\n\n    // Compute mean\n    float mean = 0.0f;\n    for (int i = 0; i < cols; i++) {\n        mean += shared[i];\n    }\n    __syncthreads();\n    if (col == 0) {\n        mean /= cols;\n    }\n    __syncthreads();\n    float thread_mean = mean;\n\n    // Compute variance\n    float var = 0.0f;\n    for (int i = 0; i < cols; i++) {\n        float diff = shared[i] - thread_mean;\n        var += diff * diff;\n    }\n    __syncthreads();\n    if (col == 0) {\n        var = sqrt(var / cols + 1e-5f);\n    }\n    __syncthreads();\n    float thread_var = var;\n\n    // Normalize\n    out[idx] = (shared[col] - thread_mean) / thread_var;\n}",
+      "raw_len": 913
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T12_row_layernorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "layernorm_row",
+      "sample_idx": 2,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n  extern __shared__ float shared_mem[];\n  float* s_data = shared_mem;\n  float* s_sums = s_data + blockDim.x;\n\n  int row = blockIdx.x;\n  int tid = threadIdx.x;\n  int idx = row * cols + tid;\n\n  float val = 0.0f;\n  if (tid < cols) {\n    val = x[idx];\n    s_data[tid] = val;\n  } else {\n    s_data[tid] = 0.0f;\n  }\n\n  __syncthreads();\n\n  // Compute mean\n  for (int offset = blockDim.x >> 1; offset > 0; offset >>= 1) {\n    if (tid < offset) {\n      s_data[tid] += s_data[tid + offset];\n    }\n    __syncthreads();\n  }\n\n  float mean = s_data[0] / (float)cols;\n  s_sums[tid] = 0.0f;\n\n  if (tid < cols) {\n    float diff = s_data[tid] - mean;\n    s_sums[tid] = diff * diff;\n  }\n\n  __syncthreads();\n\n  // Compute variance\n  for (int offset = blockDim.x >> 1; offset > 0; offset >>= 1) {\n    if (tid < offset) {\n      s_sums[tid] += s_sums[tid + offset];\n    }\n    __syncthreads();\n  }\n\n  float variance = s_sums[0] / (float)cols;\n  float std_dev = sqrt(variance + 1e-5f);\n\n  if (tid < cols) {\n    float diff = s_data[tid] - mean;\n    out[idx] = diff / std_dev;\n  }\n}",
+      "raw_len": 1165
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T12_row_layernorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "layernorm_row",
+      "sample_idx": 3,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols)\n{\n    __shared__ float shared[256]; // Assume cols <= 256\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int idx = row * cols + tid;\n\n    float val = x[idx];\n\n    shared[tid] = val;\n    __syncthreads();\n\n    // Compute mean\n    for (int s = cols / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            shared[tid] += shared[tid + s];\n        }\n        __syncthreads();\n    }\n\n    float mean = shared[0] / cols;\n\n    // Subtract mean\n    if (tid < cols) {\n        shared[tid] = x[row * cols + tid] - mean;\n    }\n    __syncthreads();\n\n    // Compute variance\n    for (int s = cols / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            shared[tid] += shared[tid + s];\n        }\n        __syncthreads();\n    }\n\n    float variance = shared[0] / cols;\n    float inv_std = 1.0f / sqrtf(variance + 1e-5f);\n\n    // Normalize and write result\n    if (tid < cols) {\n        out[row * cols + tid] = (x[row * cols + tid] - mean) * inv_std;\n    }\n}",
+      "raw_len": 1058
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T12_row_layernorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "layernorm_row",
+      "sample_idx": 4,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float shared_mem[];\n    float* sdata = shared_mem;\n    float* ssum = sdata + blockDim.x;\n    float* ssum_sq = ssum + blockDim.x;\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int stride = gridDim.x * blockDim.x;\n    float x_val = 0.0f;\n    float x_sq = 0.0f;\n    float sum = 0.0f;\n    float sum_sq = 0.0f;\n\n    for (int col = tid; col < cols; col += blockDim.x) {\n        int idx = row * cols + col;\n        float val = x[idx];\n        x_val += val;\n        x_sq += val * val;\n    }\n\n    // Reduce sum across threads\n    for (unsigned int s = 1; s < blockDim.x; s *= 2) {\n        if (tid >= s) {\n            x_val += sdata[tid - s];\n            x_sq += sdata[tid - s];\n        }\n        __syncthreads();\n        if (tid >= s) {\n            sdata[tid] = x_val;\n            sdata[tid + blockDim.x] = x_sq;\n        }\n    }\n\n    if (tid == 0) {\n        ssum[0] = x_val;\n        ssum_sq[0] = x_sq;\n    }\n\n    __syncthreads();\n\n    float mean = ssum[0] / cols;\n    float var = ssum_sq[0] / cols - mean * mean;\n    float eps = 1e-5f;\n    float inv_std = 1.0f / sqrtf(var + eps);\n\n    for (int col = tid; col < cols; col += blockDim.x) {\n        int idx = row * cols + col;\n        float val = x[idx];\n        float norm = (val - mean) * inv_std;\n        out[idx] = norm;\n    }\n}",
+      "raw_len": 1414
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T12_row_layernorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "layernorm_row",
+      "sample_idx": 5,
+      "code": "#include <cuda_runtime.h>\n\nextern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float s_data[];\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int stride = blockDim.x;\n    int idx = row * cols + col;\n    float sum = 0.0f;\n    float sum_sq = 0.0f;\n\n    s_data[col] = 0.0f;\n    s_data[cols + col] = 0.0f;\n\n    for (int i = col; i < cols; i += stride) {\n        float val = x[row * cols + i];\n        s_data[col] += val;\n        s_data[cols + col] += val * val;\n    }\n\n    __syncthreads();\n\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (col < s) {\n            s_data[col] += s_data[col + s];\n            s_data[cols + col] += s_data[cols + col + s];\n        }\n        __syncthreads();\n    }\n\n    float mean = s_data[0];\n    float variance = s_data[cols] - (mean * mean) / cols;\n    float std = __frsqrt_rn(variance + 1e-5f);  // 1 / sqrt(var + eps)\n\n    for (int i = col; i < cols; i += stride) {\n        float val = x[row * cols + i];\n        out[row * cols + i] = (val - mean) * std;\n    }\n}",
+      "raw_len": 1096
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T13_row_rmsnorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "rmsnorm_row",
+      "sample_idx": 0,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float sharedMem[];\n    float* s = sharedMem;\n    int tid = threadIdx.x;\n    int bid = blockIdx.x;\n    int rid = bid * cols + tid;\n    int col = tid;\n\n    float* s_rms = s;\n    float* s_sq = s + blockDim.x;\n\n    float x_val = x[rid];\n    float x_sq = x_val * x_val;\n    s_sq[col] = x_sq;\n    __syncthreads();\n\n    for (int offset = blockDim.x >> 1; offset > 0; offset >>= 1) {\n        if (col < offset) {\n            s_sq[col] += s_sq[col + offset];\n        }\n        __syncthreads();\n    }\n\n    float sum = s_sq[0];\n    float eps = 1e-5f;\n    float scale = 1.0f / sqrt(sum + eps);\n\n    out[rid] = x_val * scale;\n}",
+      "raw_len": 745
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T13_row_rmsnorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "rmsnorm_row",
+      "sample_idx": 1,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float sdata[];\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int idx = row * cols + tid;\n    float value = x[idx];\n    sdata[tid] = value;\n    __syncthreads();\n\n    for (int s = cols / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            sdata[tid] += sdata[tid + s];\n        }\n        __syncthreads();\n    }\n\n    if (tid == 0) {\n        float norm = sqrt(sdata[0] + 1e-5f);\n        for (int i = 0; i < cols; ++i) {\n            sdata[i] = x[row * cols + i] / norm;\n        }\n    }\n\n    __syncthreads();\n\n    out[idx] = sdata[tid];\n}",
+      "raw_len": 678
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T13_row_rmsnorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "rmsnorm_row",
+      "sample_idx": 2,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    const int row = blockIdx.x;\n    const int col = threadIdx.x;\n    const int row_stride = cols;\n\n    __shared__ float shared_x[1024];  // assumes cols <= 1024\n    __shared__ float sum_sq[1024];\n\n    float val = x[row * row_stride + col];\n    shared_x[col] = val;\n    __syncthreads();\n\n    float sum = 0.0f;\n    for (int offset = 0; offset < cols; offset += 1024) {\n        if (col + offset < cols) {\n            sum += shared_x[col + offset] * shared_x[col + offset];\n        }\n    }\n    __syncthrows();\n\n    if (col < cols) {\n        sum_sq[col] = sum;\n    }\n    __syncthreads();\n\n    if (col == 0) {\n        float eps = 1e-5f;\n        for (int i = 0; i < cols; ++i) {\n            sum += sum_sq[i];\n        }\n        sum = sqrt(sum / cols + eps);\n    }\n    __syncthreads();\n\n    float rms = sum_sq[0];\n    out[row * row_stride + col] = shared_x[col] / rms;\n}",
+      "raw_len": 971
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T13_row_rmsnorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "rmsnorm_row",
+      "sample_idx": 3,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float s_data[];\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int stride = blockDim.x;\n    int idx = row * cols + col;\n    float sum_sq = 0.0f;\n\n    // Load data into shared memory\n    while (col < cols) {\n        s_data[col] = x[idx];\n        col += stride;\n        idx += stride;\n    }\n\n    __syncthreads();\n\n    // Compute sum of squares\n    col = threadIdx.x;\n    idx = row * cols + col;\n    while (col < cols) {\n        sum_sq += x[idx] * x[idx];\n        col += stride;\n        idx += stride;\n    }\n\n    __syncthreads();\n\n    // Reduce sum of squares\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (threadIdx.x < s) {\n            sum_sq += s_data[threadIdx.x + s];\n        }\n        __syncthreads();\n    }\n\n    // Normalize and write output\n    float rms = sqrt(sum_sq / cols + 1e-5f);\n    col = threadIdx.x;\n    idx = row * cols + col;\n    while (col < cols) {\n        out[idx] = s_data[col] / rms;\n        col += stride;\n        idx += stride;\n    }\n}",
+      "raw_len": 1116
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T13_row_rmsnorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "rmsnorm_row",
+      "sample_idx": 4,
+      "code": "#include <cuda_runtime.h>\n#include <math.h>\n\nextern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int stride = blockDim.x;\n    int tid = threadIdx.x;\n    __shared__ float sdata[1024]; // Assume cols <= 1024\n\n    float sum_squares = 0.0f;\n    int N = cols;\n\n    // Load and square elements\n    for (int i = col; i < N; i += stride) {\n        float val = x[row * cols + i];\n        sum_squares += val * val;\n    }\n\n    sdata[tid] = sum_squares;\n    __syncthreads();\n\n    // Reduction in shared memory\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s)\n            sdata[tid] += sdata[tid + s];\n        __syncthreads();\n    }\n\n    float norm = sqrtf(sdata[0] / N + 1e-5f);\n\n    // Normalize output\n    for (int i = col; i < N; i += stride) {\n        out[row * cols + i] = x[row * cols + i] / norm;\n    }\n}",
+      "raw_len": 937
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T13_row_rmsnorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "rmsnorm_row",
+      "sample_idx": 5,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float s_data[];\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int stride = blockDim.x;\n    int idx = row * cols + col;\n    float sum_sq = 0.0f;\n\n    // Load values into shared memory\n    while (col < cols) {\n        s_data[col] = x[idx];\n        col += stride;\n    }\n\n    __syncthreads();\n\n    // Compute sum of squares\n    col = threadIdx.x;\n    while (col < cols) {\n        float val = s_data[col];\n        sum_sq += val * val;\n        col += stride;\n    }\n\n    __syncthreads();\n\n    // Shared memory reduction\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (threadIdx.x < s) {\n            sum_sq += s_data[threadIdx.x + s];\n        }\n        __syncthreads();\n    }\n\n    if (threadIdx.x == 0) {\n        s_data[0] = sum_sq;\n    }\n    __syncthreads();\n\n    // Normalize and write output\n    sum_sq = s_data[0];\n    float norm = sqrt(sum_sq + 1e-5f);\n    col = threadIdx.x;\n    while (col < cols) {\n        out[idx] = s_data[col] / norm;\n        col += stride;\n    }\n}",
+      "raw_len": 1125
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T14_transpose_smem_2d",
+      "category": "memory",
+      "kind": "2d_tile",
+      "op": "transpose",
+      "sample_idx": 0,
+      "code": "#include <cuda_runtime.h>\n\nextern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[32][32 + 1]; // 32x32 tile with padding to avoid bank conflicts\n\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n\n    int row = by * 32 + ty;\n    int col = bx * 32 + tx;\n\n    // Load 32x32 tile from global memory to shared memory (transposed)\n    if (row < rows && col < cols) {\n        tile[tx][ty] = x[row * cols + col];\n    } else {\n        tile[tx][ty] = 0.0f; // padding\n    }\n\n    __syncthreads();\n\n    // Write transposed tile back to global memory\n    row = bx * 32 + tx;\n    col = by * 32 + ty;\n\n    if (row < cols && col < rows) {\n        out[row * rows + col] = tile[ty][tx];\n    }\n}",
+      "raw_len": 811
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T14_transpose_smem_2d",
+      "category": "memory",
+      "kind": "2d_tile",
+      "op": "transpose",
+      "sample_idx": 1,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[32][32 + 1]; // 32x32 tile with padding to avoid bank conflicts\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n\n    int row = blockIdx.y * 32 + ty;\n    int col = blockIdx.x * 32 + tx;\n\n    // Load 32x32 tile into shared memory\n    if (row < rows && col < cols) {\n        tile[ty][tx] = x[col + row * cols];\n    } else {\n        tile[ty][tx] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Transpose and write to global memory\n    row = blockIdx.x * 32 + ty;\n    col = blockIdx.y * 32 + tx;\n\n    if (row < cols && col < rows) {\n        out[row + col * cols] = tile[tx][ty];\n    }\n}",
+      "raw_len": 718
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T14_transpose_smem_2d",
+      "category": "memory",
+      "kind": "2d_tile",
+      "op": "transpose",
+      "sample_idx": 2,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[32][33]; // 32x32 tile + 1 padding to avoid bank conflicts\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n\n    int row = by * 32 + ty;\n    int col = bx * 32 + tx;\n\n    // Load the tile into shared memory\n    if (row < rows && col < cols) {\n        tile[ty][tx] = x[col + row * cols];\n    } else {\n        tile[ty][tx] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Transpose the tile and write it to global memory\n    if (ty < rows && tx < cols) {\n        out[tx + ty * cols] = tile[tx][ty];\n    }\n}",
+      "raw_len": 688
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T14_transpose_smem_2d",
+      "category": "memory",
+      "kind": "2d_tile",
+      "op": "transpose",
+      "sample_idx": 3,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols)\n{\n    __shared__ float tile[32][33]; // 32x33 to avoid bank conflicts when transposed\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n\n    int row = by * 32 + ty;\n    int col = bx * 32 + tx;\n\n    if (row < rows && col < cols) {\n        int idx = row * cols + col;\n        tile[ty][tx] = x[idx];\n    } else {\n        tile[ty][tx] = 0.0f;\n    }\n\n    __syncthreads();\n\n    row = bx * 32 + tx;\n    col = by * 32 + ty;\n\n    if (row < rows && col < cols) {\n        int idx = col * rows + row;\n        out[idx] = tile[ty][tx];\n    }\n}",
+      "raw_len": 690
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T14_transpose_smem_2d",
+      "category": "memory",
+      "kind": "2d_tile",
+      "op": "transpose",
+      "sample_idx": 4,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[32][33]; // 32x32 tile + 1 padding to avoid bank conflicts\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n\n    int row = by * 32 + ty;\n    int col = bx * 32 + tx;\n\n    if (row < rows && col < cols) {\n        int src_idx = row * cols + col;\n        tile[ty][tx] = x[src_idx];\n    } else {\n        tile[ty][tx] = 0.0f;\n    }\n\n    __syncthreads();\n\n    row = bx * 32 + ty;\n    col = by * 32 + tx;\n\n    if (row < cols && col < rows) {\n        int dst_idx = row * rows + col;\n        out[dst_idx] = tile[tx][ty];\n    }\n}",
+      "raw_len": 707
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T14_transpose_smem_2d",
+      "category": "memory",
+      "kind": "2d_tile",
+      "op": "transpose",
+      "sample_idx": 5,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[33 * 32]; // 32x32 tile + 1 row for padding to avoid bank conflicts\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n\n    int col = blockIdx.x * 32 + tx;\n    int row = blockIdx.y * 32 + ty;\n\n    // Load 32x32 tile from global memory into shared memory (transposed)\n    if (col < cols && row < rows) {\n        int index_in = row * cols + col;\n        tile[(tx * 33) + ty] = x[index_in];\n    }\n\n    __syncthreads();\n\n    // Write transposed tile from shared memory to global memory\n    col = blockIdx.y * 32 + ty;\n    row = blockIdx.x * 32 + tx;\n\n    if (col < cols && row < rows) {\n        int index_out = col * rows + row;\n        out[index_out] = tile[(ty * 33) + tx];\n    }\n}",
+      "raw_len": 817
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T15_row_cumsum_2d",
+      "category": "scan",
+      "kind": "2d_rc",
+      "op": "cumsum_row",
+      "sample_idx": 0,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float s_data[];\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int tid = threadIdx.x;\n    int n = cols;\n\n    // Load data into shared memory\n    if (col < n) {\n        s_data[col] = x[row * cols + col];\n    } else {\n        s_data[col] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Inclusive scan\n    for (int stride = 1; stride < n; stride <<= 1) {\n        int idx = (tid + 1) * stride * 2;\n        if (idx < n) {\n            float val = s_data[idx] + s_data[tid];\n            s_data[idx] = val;\n        }\n        __syncthreads();\n    }\n\n    // Write result back to global memory\n    if (col < n) {\n        out[row * cols + col] = s_data[col];\n    }\n}",
+      "raw_len": 792
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T15_row_cumsum_2d",
+      "category": "scan",
+      "kind": "2d_rc",
+      "op": "cumsum_row",
+      "sample_idx": 1,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float sh_mem[256 + 1]; // +1 for up to 256 elements + 1 for up-scan\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int idx = row * cols + tid;\n\n    // Load data into shared memory\n    if (tid < cols) {\n        sh_mem[tid] = x[idx];\n    }\n\n    __syncthreads();\n\n    // Inclusive scan using up-sweep\n    for (int offset = 1; offset < cols; offset <<= 1) {\n        if (tid >= offset && tid < cols) {\n            int prev_idx = tid - offset;\n            sh_mem[tid] += sh_mem[prev_idx];\n        }\n        __syncthreads();\n    }\n\n    // Write result to global memory\n    if (tid < cols) {\n        out[row * cols + tid] = sh_mem[tid];\n    }\n}",
+      "raw_len": 771
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T15_row_cumsum_2d",
+      "category": "scan",
+      "kind": "2d_rc",
+      "op": "cumsum_row",
+      "sample_idx": 2,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float shared[];\n\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int col = threadIdx.x;\n\n    int row_stride = cols;\n\n    float* scan = shared;\n\n    // Load data into shared memory\n    if (col < cols) {\n        scan[col] = x[row * row_stride + col];\n    }\n\n    __syncthreads();\n\n    // Compute inclusive scan\n    for (int offset = 1; offset < cols; offset *= 2) {\n        if (col >= offset && col < cols) {\n            scan[col] += scan[col - offset];\n        }\n        __syncthreads();\n    }\n\n    if (col < cols) {\n        out[row * row_stride + col] = scan[col];\n    }\n}",
+      "raw_len": 712
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T15_row_cumsum_2d",
+      "category": "scan",
+      "kind": "2d_rc",
+      "op": "cumsum_row",
+      "sample_idx": 3,
+      "code": "#include <cuda_runtime.h>\n\nextern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float shmem[256 + 1]; // Shared memory for scan and one extra for carry\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int i = row * cols + tid;\n\n    // Load data into shared memory\n    shmem[tid + 1] = x[i];\n    shmem[tid] = 0.0f; // Extra element for carry-in\n\n    __syncthreads();\n\n    // Up sweep (build segment tree)\n    for (int stride = 1; stride < cols; stride *= 2) {\n        int idx = (tid + 1) * (stride * 2);\n        if (idx - 1 < cols) {\n            shmem[idx - 1 + stride] += shmem[idx - 1];\n        }\n        __syncthreads();\n    }\n\n    // Down sweep and combine (compute prefix sum)\n    for (int stride = cols / 2; stride > 0; stride /= 2) {\n        __syncthreads();\n        if (tid + 1 < stride + 1) {\n            int idx = (tid + 1) * (stride * 2) - stride;\n            if (idx + stride - 1 < cols) {\n                shmem[idx + stride - 1] += shmem[idx - 1];\n            }\n        }\n    }\n\n    // Write result\n    out[i] = shmem[tid + 1];\n}",
+      "raw_len": 1121
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T15_row_cumsum_2d",
+      "category": "scan",
+      "kind": "2d_rc",
+      "op": "cumsum_row",
+      "sample_idx": 4,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float sh_mem[];\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int i = row * cols + tid;\n\n    sh_mem[tid] = x[i];\n    __syncthreads();\n\n    // Inclusive scan\n    for (int s = 1; s < cols; s <<= 1) {\n        if (tid >= s) {\n            int idx = tid + s;\n            if (idx < cols) {\n                sh_mem[idx] += sh_mem[tid];\n            }\n        }\n        __syncthreads();\n    }\n\n    out[i] = sh_mem[tid];\n}",
+      "raw_len": 553
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T15_row_cumsum_2d",
+      "category": "scan",
+      "kind": "2d_rc",
+      "op": "cumsum_row",
+      "sample_idx": 5,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float sdata[cols + 1]; // +1 for upsweep\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int idx = row * cols + tid;\n\n    // Load into shared memory\n    if (tid < cols) {\n        sdata[tid] = x[idx];\n    }\n    __syncthreads();\n\n    // Inclusive scan using upsweep\n    for (int offset = 1; offset < cols; offset <<= 1) {\n        if (tid >= offset && tid < cols) {\n            int prev = tid - offset;\n            sdata[tid] += sdata[prev];\n        }\n        __syncthreads();\n    }\n\n    // Store result\n    if (tid < cols) {\n        out[idx] = sdata[tid];\n    }\n}",
+      "raw_len": 695
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T16_tiled_gemm_square",
+      "category": "gemm",
+      "kind": "gemm_sq",
+      "op": "gemm",
+      "sample_idx": 0,
+      "code": "extern \"C\" __global__ void k(const float* A, const float* B, float* C, int N) {\n    __shared__ float As[16][16];\n    __shared__ float Bs[16][16];\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n\n    int row = by * 16 + ty;\n    int col = bx * 16 + tx;\n\n    float acc = 0.0f;\n\n    for (int i = 0; i < (N + 15) / 16; i++) {\n        if (row < N && i * 16 + tx < N)\n            As[ty][tx] = A[row * N + i * 16 + tx];\n        else\n            As[ty][tx] = 0.0f;\n\n        if (col < N && i * 16 + ty < N)\n            Bs[ty][tx] = B[(i * 16 + ty) * N + col];\n        else\n            Bs[ty][tx] = 0.0f;\n\n        __syncthreads();\n\n        for (int k = 0; k < 16; ++k) {\n            acc += As[ty][k] * Bs[k][tx];\n        }\n\n        __syncthreads();\n    }\n\n    if (row < N && col < N) {\n        C[row * N + col] = acc;\n    }\n}",
+      "raw_len": 900
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T16_tiled_gemm_square",
+      "category": "gemm",
+      "kind": "gemm_sq",
+      "op": "gemm",
+      "sample_idx": 1,
+      "code": "extern \"C\" __global__ void k(const float* A, const float* B, float* C, int N)\n{\n    __shared__ float As[16][16];\n    __shared__ float Bs[16][16];\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int row = blockIdx.y * 16 + ty;\n    int col = blockIdx.x * 16 + tx;\n    float value = 0.0f;\n\n    for (int i = 0; i < (N + 15) / 16; ++i) {\n        if (i * 16 + tx < N && row < N)\n            As[ty][tx] = A[row * N + i * 16 + tx];\n        else\n            As[ty][tx] = 0.0f;\n\n        if (i * 16 + ty < N && col < N)\n            Bs[ty][tx] = B[(i * 16 + ty) * N + col];\n        else\n            Bs[ty][tx] = 0.0f;\n\n        __syncthreads();\n\n        for (int k = 0; k < 16; ++k) {\n            value += As[ty][k] * Bs[k][tx];\n        }\n\n        __syncthreads();\n    }\n\n    if (row < N && col < N)\n        C[row * N + col] = value;\n}",
+      "raw_len": 862
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T16_tiled_gemm_square",
+      "category": "gemm",
+      "kind": "gemm_sq",
+      "op": "gemm",
+      "sample_idx": 2,
+      "code": "extern \"C\" __global__ void k(const float* A, const float* B, float* C, int N) {\n    __shared__ float As[16][16];\n    __shared__ float Bs[16][16];\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int row = blockIdx.y * 16 + ty;\n    int col = blockIdx.x * 16 + tx;\n    float value = 0.0f;\n\n    for (int i = 0; i < N / 16 + (N % 16 != 0); ++i) {\n        int a_row = row;\n        int a_col = i * 16 + tx;\n        int b_row = i * 16 + ty;\n        int b_col = col;\n\n        if (a_row < N && a_col < N)\n            As[ty][tx] = A[a_row * N + a_col];\n        else\n            As[ty][tx] = 0.0f;\n\n        if (b_row < N && b_col < N)\n            Bs[ty][tx] = B[b_row * N + b_col];\n        else\n            Bs[ty][tx] = 0.0f;\n\n        __syncthreads();\n\n        for (int k = 0; k < 16; ++k) {\n            value += As[k][tx] * Bs[ty][k];\n        }\n\n        __syncthreads();\n    }\n\n    if (row < N && col < N)\n        C[row * N + col] = value;\n}",
+      "raw_len": 970
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T16_tiled_gemm_square",
+      "category": "gemm",
+      "kind": "gemm_sq",
+      "op": "gemm",
+      "sample_idx": 3,
+      "code": "extern \"C\" __global__ void k(const float* A, const float* B, float* C, int N) {\n    __shared__ float sA[16][16];\n    __shared__ float sB[16][16];\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n\n    int row = by * 16 + ty;\n    int col = bx * 16 + tx;\n\n    float acc = 0.0f;\n\n    for (int i = 0; i < (N + 15) / 16; ++i) {\n        if (row < N && i * 16 + tx < N)\n            sA[ty][tx] = A[row * N + i * 16 + tx];\n        else\n            sA[ty][tx] = 0.0f;\n\n        if (col < N && i * 16 + ty < N)\n            sB[ty][tx] = B[(i * 16 + ty) * N + col];\n        else\n            sB[ty][tx] = 0.0f;\n\n        __syncthreads();\n\n        for (int k = 0; k < 16; ++k) {\n            acc += sA[ty][k] * sB[k][tx];\n        }\n\n        __syncthreads();\n    }\n\n    if (row < N && col < N)\n        C[row * N + col] = acc;\n}",
+      "raw_len": 892
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T16_tiled_gemm_square",
+      "category": "gemm",
+      "kind": "gemm_sq",
+      "op": "gemm",
+      "sample_idx": 4,
+      "code": "extern \"C\" __global__ void k(const float* A, const float* B, float* C, int N)\n{\n    __shared__ float sA[16][16];\n    __shared__ float sB[16][16];\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n\n    int row = by * 16 + ty;\n    int col = bx * 16 + tx;\n\n    float acc = 0.0f;\n\n    for (int i = 0; i < (N + 15) / 16; ++i) {\n        if (row < N && i * 16 + tx < N)\n            sA[ty][tx] = A[row * N + i * 16 + tx];\n        else\n            sA[ty][tx] = 0.0f;\n\n        if (col < N && i * 16 + ty < N)\n            sB[ty][tx] = B[(i * 16 + ty) * N + col];\n        else\n            sB[ty][tx] = 0.0f;\n\n        __syncthreads();\n\n        for (int k = 0; k < 16; ++k) {\n            acc += sA[ty][k] * sB[k][tx];\n        }\n\n        __syncthreads();\n    }\n\n    if (row < N && col < N)\n        C[row * N + col] = acc;\n}",
+      "raw_len": 892
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T16_tiled_gemm_square",
+      "category": "gemm",
+      "kind": "gemm_sq",
+      "op": "gemm",
+      "sample_idx": 5,
+      "code": "extern \"C\" __global__ void k(const float* A, const float* B, float* C, int N) {\n    __shared__ float As[16][16];\n    __shared__ float Bs[16][16];\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int row = blockIdx.y * 16 + ty;\n    int col = blockIdx.x * 16 + tx;\n    float acc = 0.0f;\n\n    for (int i = 0; i < (N + 15) / 16; ++i) {\n        if (i * 16 + tx < N && row < N)\n            As[ty][tx] = A[row * N + i * 16 + tx];\n        else\n            As[ty][tx] = 0.0f;\n\n        if (i * 16 + ty < N && col < N)\n            Bs[ty][tx] = B[(i * 16 + ty) * N + col];\n        else\n            Bs[ty][tx] = 0.0f;\n\n        __syncthreads();\n\n        for (int k = 0; k < 16; ++k)\n            acc += As[ty][k] * Bs[k][tx];\n\n        __syncthreads();\n    }\n\n    if (row < N && col < N)\n        C[row * N + col] = acc;\n}",
+      "raw_len": 844
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T17_box_blur_2d",
+      "category": "conv",
+      "kind": "2d_tile16",
+      "op": "blur2d",
+      "sample_idx": 0,
+      "code": "#include <cuda_runtime.h>\n\nextern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[16 + 2][16 + 2]; // 16x16 tile with 1-pixel halo = 18x18\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n\n    int row_start = by * 16;\n    int col_start = bx * 16;\n\n    // Load tile into shared memory\n    for (int i = 0; i < 16 + 2; ++i) {\n        for (int j = 0; j < 16 + 2; ++j) {\n            int global_row = row_start + i - 1;\n            int global_col = col_start + j - 1;\n            if (global_row >= 0 && global_row < rows && global_col >= 0 && global_col < cols) {\n                tile[i][j] = x[global_row * cols + global_col];\n            } else {\n                tile[i][j] = 0.0f; // Out of bounds = 0\n            }\n        }\n    }\n\n    __syncthreads();\n\n    // Compute blurred output for this thread's pixel\n    int global_row = row_start + ty;\n    int global_col = col_start + tx;\n    if (global_row < rows && global_col < cols) {\n        float sum = 0.0f;\n        for (int i = -1; i <= 1; ++i) {\n            for (int j = -1; j <= 1; ++j) {\n                sum += tile[ty + i + 1][tx + j + 1];\n            }\n        }\n        out[global_row * cols + global_col] = sum / 9.0f;\n    }\n}",
+      "raw_len": 1316
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T17_box_blur_2d",
+      "category": "conv",
+      "kind": "2d_tile16",
+      "op": "blur2d",
+      "sample_idx": 1,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[16 + 2][16 + 2];\n\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n\n    int x_start = bx * 16;\n    int y_start = by * 16;\n\n    // Load tile into shared memory with halo\n    for (int i = -1; i < 17 + 1; ++i) {\n        int global_row = y_start + i;\n        int global_col = x_start + threadIdx.x;\n\n        if (global_row >= 0 && global_row < rows && global_col >= 0 && global_col < cols) {\n            tile[threadIdx.y + i + 1][threadIdx.x + 1] = x[global_row * cols + global_col];\n        } else {\n            tile[threadIdx.y + i + 1][threadIdx.x + 1] = 0.0f;\n        }\n    }\n\n    __syncthreads();\n\n    // Compute blurred value for each thread\n    if (y_start + ty < rows && x_start + tx < cols) {\n        int global_idx = (y_start + ty) * cols + (x_start + tx);\n        float sum = 0.0f;\n        for (int dy = -1; dy <= 1; ++dy) {\n            for (int dx = -1; dx <= 1; ++dx) {\n                sum += tile[ty + dy + 1][tx + dx + 1];\n            }\n        }\n        out[global_idx] = sum / 9.0f;\n    }\n}",
+      "raw_len": 1192
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T17_box_blur_2d",
+      "category": "conv",
+      "kind": "2d_tile16",
+      "op": "blur2d",
+      "sample_idx": 2,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[16 + 2][16 + 2];\n\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n\n    int row_start = by * 16;\n    int col_start = bx * 16;\n\n    // Load the tile into shared memory with halo\n    int x_idx = row_start + ty;\n    int y_idx = col_start + tx;\n    if (x_idx < rows && y_idx < cols) {\n        tile[ty + 1][tx + 1] = x[x_idx * cols + y_idx];\n    }\n\n    // Load top and bottom halo rows\n    if (x_idx - 1 >= 0 && y_idx < cols) {\n        tile[ty][tx + 1] = x[(x_idx - 1) * cols + y_idx];\n    }\n\n    if (x_idx + 1 < rows && y_idx < cols) {\n        tile[ty + 2][tx + 1] = x[(x_idx + 1) * cols + y_idx];\n    }\n\n    // Load left and right halo columns\n    if (x_idx >= 0 && x_idx < rows) {\n        if (y_idx - 1 >= 0) {\n            tile[ty + 1][tx] = x[x_idx * cols + y_idx - 1];\n        }\n\n        if (y_idx + 1 < cols) {\n            tile[ty + 1][tx + 2] = x[x_idx * cols + y_idx + 1];\n        }\n    }\n\n    __syncthreads();\n\n    // Compute the 3x3 box blur for each tile element\n    if (row_start + ty < rows && col_start + tx < cols) {\n        float sum = 0.0f;\n        for (int i = -1; i <= 1; ++i) {\n            for (int j = -1; j <= 1; ++j) {\n                sum += tile[ty + 1 + i][tx + 1 + j];\n            }\n        }\n        out[(row_start + ty) * cols + col_start + tx] = sum / 9.0f;\n    }\n}",
+      "raw_len": 1478
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T17_box_blur_2d",
+      "category": "conv",
+      "kind": "2d_tile16",
+      "op": "blur2d",
+      "sample_idx": 3,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[16 + 2][16 + 2];\n\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int row = by * 16 + ty;\n    int col = bx * 16 + tx;\n\n    // Load data into shared memory with halo\n    int global_index;\n    for (int i = -1; i < 17; i++) {\n        for (int j = -1; j < 17; j++) {\n            if (row + i >= 0 && row + i < rows && col + j >= 0 && col + j < cols) {\n                global_index = (row + i) * cols + (col + j);\n                tile[i + 1][j + 1] = x[global_index];\n            } else {\n                tile[i + 1][j + 1] = 0.0f;\n            }\n        }\n    }\n    __syncthreads();\n\n    // Compute box blur\n    float sum = 0.0f;\n    for (int i = 0; i < 3; i++) {\n        for (int j = 0; j < 3; j++) {\n            sum += tile[ty + i + 1][tx + j + 1];\n        }\n    }\n    if (row < rows && col < cols) {\n        out[row * cols + col] = sum / 9.0f;\n    }\n}",
+      "raw_len": 1042
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T17_box_blur_2d",
+      "category": "conv",
+      "kind": "2d_tile16",
+      "op": "blur2d",
+      "sample_idx": 4,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[16 + 2][16 + 2];\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n\n    int col_start = bx * 16;\n    int row_start = by * 16;\n\n    // Load tile with halo\n    for (int i = -1; i < 16 + 1; i++) {\n        for (int j = -1; j < 16 + 1; j++) {\n            int global_col = col_start + j;\n            int global_row = row_start + i;\n            if (global_col >= 0 && global_col < cols && global_row >= 0 && global_row < rows) {\n                int idx = global_row * cols + global_col;\n                tile[i + 1][j + 1] = x[idx];\n            } else {\n                tile[i + 1][j + 1] = 0.0f;\n            }\n        }\n    }\n    __syncthreads();\n\n    // Compute output for this thread's position in the tile\n    int out_col = tx;\n    int out_row = ty;\n    int out_global_col = col_start + tx;\n    int out_global_row = row_start + ty;\n\n    if (out_global_col < cols && out_global_row < rows) {\n        int base_idx = out_global_row * cols + out_global_col;\n        float sum = 0.0f;\n        for (int i = -1; i <= 1; i++) {\n            for (int j = -1; j <= 1; j++) {\n                sum += tile[ty + i + 1][tx + j + 1];\n            }\n        }\n        out[base_idx] = sum / 9.0f;\n    }\n}",
+      "raw_len": 1368
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T17_box_blur_2d",
+      "category": "conv",
+      "kind": "2d_tile16",
+      "op": "blur2d",
+      "sample_idx": 5,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[16 + 2][16 + 2]; // 16x16 tile with 1-pixel halo (total 18x18)\n\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n\n    int row = by * 16 + ty;\n    int col = bx * 16 + tx;\n    int idx = row * cols + col;\n\n    // Load data into shared memory with halo\n    if (row >= rows || col >= cols) return; // Out of bounds\n\n    tile[ty + 1][tx + 1] = x[idx];\n\n    // Also load the halo values if in bounds\n    if (tx == 0) {\n        if (col > 0 && row >= 0 && row < rows)\n            tile[ty + 1][0] = x[idx - 1];\n        if (col > 0 && row - 1 >= 0 && row - 1 < rows)\n            tile[ty][0] = x[idx - 1 - cols];\n        if (col > 0 && row + 1 < rows)\n            tile[ty + 2][0] = x[idx - 1 + cols];\n    }\n\n    if (tx == 15) {\n        if (col + 1 < cols && row >= 0 && row < rows)\n            tile[ty + 1][16 + 1] = x[idx + 1];\n        if (col + 1 < cols && row - 1 >= 0 && row - 1 < rows)\n            tile[ty][16 + 1] = x[idx + 1 - cols];\n        if (col + 1 < cols && row + 1 < rows)\n            tile[ty + 2][16 + 1] = x[idx + 1 + cols];\n    }\n\n    if (ty == 0) {\n        if (row > 0 && col >= 0 && col < cols)\n            tile[0][tx + 1] = x[idx - cols];\n        if (row > 0 && col - 1 >= 0 && col - 1 < cols)\n            tile[0][tx] = x[idx - cols - 1];\n        if (row > 0 && col + 1 < cols)\n            tile[0][tx + 2] = x[idx - cols + 1];\n    }\n\n    if (ty == 15) {\n        if (row + 1 < rows && col >= 0 && col < cols)\n            tile[16 + 1][tx + 1] = x[idx + cols];\n        if (row + 1 < rows && col - 1 >= 0 && col - 1 < cols)\n            tile[16 + 1][tx] = x[idx + cols - 1];\n        if (row + 1 < rows && col + 1 < cols)\n            tile[16 + 1][tx + 2] = x[idx + cols + 1];\n    }\n\n    __syncthreads();\n\n    // Perform box blur using 3x3 kernel\n    float sum = 0.0f;\n    for (int dy = -1; dy <= 1; ++dy) {\n        for (int dx = -1; dx <= 1; ++dx) {\n            sum += tile[ty + 1 + dy][tx + 1 + dx];\n        }\n    }\n\n    if (row < rows && col < cols) {\n        out[idx] = sum / 9.0f;\n    }\n}",
+      "raw_len": 2183
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T18_fused_dropout_residual_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "res_relu",
+      "sample_idx": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = gridDim.x * blockDim.x;\n\n    float4* a4 = (float4*)a;\n    float4* b4 = (float4*)b;\n    float4* c4 = (float4*)c;\n\n    for (int idx = i; idx < N / 4; idx += stride) {\n        float4 va = a4[idx];\n        float4 vb = b4[idx];\n        float4 vr;\n        vr.x = fmaxf(va.x + vb.x, 0.0f) * 1.25f;\n        vr.y = fmaxf(va.y + vb.y, 0.0f) * 1.25f;\n        vr.z = fmaxf(va.z + vb.z, 0.0f) * 1.25f;\n        vr.w = fmaxf(va.w + vb.w, 0.0f) * 1.25f;\n        c4[idx] = vr;\n    }\n\n    // Handle leftover elements (non-divisible by 4)\n    for (int idx = i; idx < N; idx += stride) {\n        c[idx] = fmaxf(a[idx] + b[idx], 0.0f) * 1.25f;\n    }\n}",
+      "raw_len": 809
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T18_fused_dropout_residual_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "res_relu",
+      "sample_idx": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = gridDim.x * blockDim.x;\n\n    for (int idx = i; idx < N; idx += stride) {\n        float4 a4 = *(float4*)&a[idx];\n        float4 b4 = *(float4*)&b[idx];\n        float4 sum4 = make_float4(\n            a4.x + b4.x, a4.y + b4.y, a4.z + b4.z, a4.w + b4.w\n        );\n        float4 relu4 = make_float4(\n            fmaxf(sum4.x, 0.0f), fmaxf(sum4.y, 0.0f),\n            fmaxf(sum4.z, 0.0f), fmaxf(sum4.w, 0.0f)\n        );\n        float4 scaled4 = make_float4(\n            relu4.x * 1.25f, relu4.y * 1.25f,\n            relu4.z * 1.25f, relu4.w * 1.25f\n        );\n        *(float4*)&c[idx] = scaled4;\n    }\n}",
+      "raw_len": 777
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T18_fused_dropout_residual_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "res_relu",
+      "sample_idx": 2,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = gridDim.x * blockDim.x;\n\n    const float4* a4 = (const float4*)a;\n    const float4* b4 = (const float4*)b;\n    float4* c4 = (float4*)c;\n\n    for (int idx = i; idx < N / 4; idx += stride) {\n        float4 x = a4[idx];\n        float4 y = b4[idx];\n        float4 sum = x + y;\n        float4 zero = make_float4(0.0f, 0.0f, 0.0f, 0.0f);\n        float4 max = __maxf(sum, zero);\n        c4[idx] = max * make_float4(1.25f, 1.25f, 1.25f, 1.25f);\n    }\n\n    // Handle remaining elements not covered by float4\n    if (N % 4 != 0) {\n        i = (blockIdx.x * blockDim.x + threadIdx.x) + (N / 4) * 4;\n        stride = gridDim.x * blockDim.x;\n        for (int idx = i; idx < N; idx += stride) {\n            float x = a[idx];\n            float y = b[idx];\n            float sum = x + y;\n            c[idx] = fmaxf(sum, 0.0f) * 1.25f;\n        }\n    }\n}",
+      "raw_len": 1015
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T18_fused_dropout_residual_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "res_relu",
+      "sample_idx": 3,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = gridDim.x * blockDim.x;\n\n    while (i < N) {\n        float4 a4 = *reinterpret_cast<const float4*>(a + i);\n        float4 b4 = *reinterpret_cast<const float4*>(b + i);\n        float4 c4;\n        c4.x = fmaxf(a4.x + b4.x, 0.0f) * 1.25f;\n        c4.y = fmaxf(a4.y + b4.y, 0.0f) * 1.25f;\n        c4.z = fmaxf(a4.z + b4.z, 0.0f) * 1.25f;\n        c4.w = fmaxf(a4.w + b4.w, 0.0f) * 1.25f;\n        *reinterpret_cast<float4*>(c + i) = c4;\n        i += stride;\n    }\n}",
+      "raw_len": 637
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T18_fused_dropout_residual_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "res_relu",
+      "sample_idx": 4,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    for (int idx = i; idx < N; idx += stride) {\n        float4 a4 = *reinterpret_cast<const float4*>(&a[idx * 4]);\n        float4 b4 = *reinterpret_cast<const float4*>(&b[idx * 4]);\n        float4 sum4 = a4 + b4;\n        sum4.x = fmaxf(sum4.x, 0.0f);\n        sum4.y = fmaxf(sum4.y, 0.0f);\n        sum4.z = fmaxf(sum4.z, 0.0f);\n        sum4.w = fmaxf(sum4.w, 0.0f);\n        sum4 *= 1.25f;\n        *reinterpret_cast<float4*>(&c[idx * 4]) = sum4;\n    }\n}",
+      "raw_len": 655
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T18_fused_dropout_residual_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "res_relu",
+      "sample_idx": 5,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    float4* a4 = (float4*)a;\n    float4* b4 = (float4*)b;\n    float4* c4 = (float4*)c;\n\n    for (int idx = i; idx < N / 4; idx += stride) {\n        float4 va = a4[idx];\n        float4 vb = b4[idx];\n        float4 vr;\n        vr.x = fmaxf(va.x + vb.x, 0.0f) * 1.25f;\n        vr.y = fmaxf(va.y + vb.y, 0.0f) * 1.25f;\n        vr.z = fmaxf(va.z + vb.z, 0.0f) * 1.25f;\n        vr.w = fmaxf(va.w + vb.w, 0.0f) * 1.25f;\n        c4[idx] = vr;\n    }\n\n    // Handle remaining elements\n    if (N % 4 != 0) {\n        i = (blockDim.x * gridDim.x) * ((N / 4) + 1) + threadIdx.x;\n        if (i < N) {\n            c[i] = fmaxf(a[i] + b[i], 0.0f) * 1.25f;\n        }\n    }\n}",
+      "raw_len": 860
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T19_l2_normalize_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "l2norm_row",
+      "sample_idx": 0,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float sdata[1024]; // Assume cols <= 1024\n\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int stride = gridDim.x * blockDim.x;\n    int idx = row * cols + col;\n    float val = (col < cols) ? x[idx] : 0.0f;\n\n    sdata[col] = val * val;\n    __syncthreads();\n\n    // Reduction in shared memory\n    for (unsigned int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (col < s)\n            sdata[col] += sdata[col + s];\n        __syncthreads();\n    }\n\n    float sum = sdata[col];\n    __syncthreads();\n\n    if (col < cols) {\n        float norm = sqrt(sum + 1e-6f);\n        out[idx] = x[idx] / norm;\n    }\n}",
+      "raw_len": 733
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T19_l2_normalize_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "l2norm_row",
+      "sample_idx": 1,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float sdata[256];\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int tid = threadIdx.x;\n    int stride = blockDim.x;\n    int idx = row * cols + col;\n    float val = x[idx];\n    float sum = 0.0f;\n\n    sdata[tid] = val * val;\n    __syncthreads();\n\n    for (int offset = blockDim.x >> 1; offset > 0; offset >>= 1) {\n        if (tid < offset) {\n            sdata[tid] += sdata[tid + offset];\n        }\n        __syncthreads();\n    }\n\n    if (col == 0) {\n        sum = sdata[0];\n    }\n\n    __syncthreads();\n\n    if (col == 0) {\n        sum = sqrtf(sum + 1e-6f);\n    }\n\n    __syncthreads();\n\n    if (sum != 0.0f) {\n        val = val / sum;\n    }\n\n    out[idx] = val;\n}",
+      "raw_len": 797
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T19_l2_normalize_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "l2norm_row",
+      "sample_idx": 2,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float sdata[];\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int col = threadIdx.x;\n    int stride = gridDim.x;\n\n    float* s = sdata;\n    float sum = 0.0f;\n\n    const float eps = 1e-6f;\n    const float* row_ptr = x + row * cols;\n    float* out_ptr = out + row * cols;\n\n    // Load data into shared memory and square\n    if (col < cols) {\n        float val = row_ptr[col];\n        s[col] = val * val;\n    }\n\n    __syncthreads();\n\n    // Perform reduction in shared memory\n    for (int s = cols / 2; s > 0; s >>= 1) {\n        if (col < s)\n            s[col] += s[col + s];\n        __syncthreads();\n    }\n\n    if (tid == 0)\n        sum = s[0] + eps;\n\n    __syncthreads();\n\n    // Load and normalize\n    if (col < cols) {\n        float val = row_ptr[col];\n        out_ptr[col] = val / sqrtf(sum);\n    }\n}",
+      "raw_len": 944
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T19_l2_normalize_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "l2norm_row",
+      "sample_idx": 3,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float sdata[];\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int stride = gridDim.x;\n    int idx = row * cols + col;\n\n    float val = 0.0f;\n    if (col < cols) {\n        val = x[idx];\n    }\n    sdata[col] = val * val;\n    __syncthreads();\n\n    // Reduction in shared memory\n    for (int s = cols >> 1; s > 0; s >>= 1) {\n        if (col < s) {\n            sdata[col] += sdata[col + s];\n        }\n        __syncthreads();\n    }\n\n    float norm = (col == 0) ? sqrtf(sdata[0] + 1e-6f) : 0.0f;\n    __syncthreads();\n\n    if (col < cols) {\n        out[idx] = val / norm;\n    }\n}",
+      "raw_len": 714
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T19_l2_normalize_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "l2norm_row",
+      "sample_idx": 4,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float sdata[];\n\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int stride = gridDim.x * blockDim.x;\n\n    const float eps = 1e-6f;\n\n    float sum = 0.0f;\n    for (int i = row; i < rows * cols; i += stride) {\n        float val = x[i];\n        sum += val * val;\n    }\n\n    sdata[tid] = sum;\n    __syncthreads();\n\n    // Reduction in shared memory\n    for (unsigned int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            sdata[tid] += sdata[tid + s];\n        }\n        __syncthreads();\n    }\n\n    if (tid == 0) {\n        float norm = sqrtf(sdata[0] + eps);\n        for (int i = row; i < rows * cols; i += stride) {\n            out[i] = x[i] / norm;\n        }\n    } else {\n        for (int i = row + tid * rows; i < rows * cols; i += stride * rows) {\n            out[i] = x[i] / sqrtf(sdata[0] + eps);\n        }\n    }\n}",
+      "raw_len": 978
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T19_l2_normalize_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "l2norm_row",
+      "sample_idx": 5,
+      "code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float sharedMem[];\n    float* sdata = sharedMem;\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int stride = gridDim.x;\n\n    // Load row into shared memory\n    float val = x[row * cols + col];\n    sdata[col] = val;\n    __syncthreads();\n\n    // Compute row L2 norm squared using warp shuffle and shared memory reduction\n    for (unsigned int s = 1; s < cols; s <<= 1) {\n        if (col < cols - s) {\n            sdata[col] += sdata[col + s];\n        }\n        __syncthreads();\n    }\n\n    float norm2 = sdata[0];\n    if (col == 0) {\n        norm2 = sqrtf(norm2 + 1e-6f);\n    }\n\n    __syncthreads(); // Wait for norm2 to be computed\n\n    // Broadcast the norm and normalize each element\n    float norm = __shfl_sync(0xFFFFFFFF, norm2, 0);\n    if (col < cols) {\n        out[row * cols + col] = val / norm;\n    }\n}",
+      "raw_len": 951
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T20_leaky_relu_strided_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "leaky_add",
+      "sample_idx": 0,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    if (i >= N) return;\n\n    int float4_N = N / 4;\n    if (i < float4_N) {\n        float4 a_val = *(float4*)(a + i * 4);\n        float4 b_val = *(float4*)(b + i * 4);\n        float4 c_val;\n\n        c_val.x = (a_val.x > 0.0f ? a_val.x : 0.01f * a_val.x) + b_val.x;\n        c_val.y = (a_val.y > 0.0f ? a_val.y : 0.01f * a_val.y) + b_val.y;\n        c_val.z = (a_val.z > 0.0f ? a_val.z : 0.01f * a_val.z) + b_val.z;\n        c_val.w = (a_val.w > 0.0f ? a_val.w : 0.01f * a_val.w) + b_val.w;\n\n        *(float4*)(c + i * 4) = c_val;\n    } else if (i * 4 + 3 < N) {\n        float4 a_val = *(float4*)(a + i * 4);\n        float4 b_val = *(float4*)(b + i * 4);\n        float4 c_val;\n\n        c_val.x = (a_val.x > 0.0f ? a_val.x : 0.01f * a_val.x) + b_val.x;\n        c_val.y = (a_val.y > 0.0f ? a_val.y : 0.01f * a_val.y) + b_val.y;\n        c_val.z = (a_val.z > 0.0f ? a_val.z : 0.01f * a_val.z) + b_val.z;\n        c_val.w = (a_val.w > 0.0f ? a_val.w : 0.01f * a_val.w) + b_val.w;\n\n        *(float4*)(c + i * 4) = c_val;\n    } else {\n        int remaining = N - i * 4;\n        for (int j = 0; j < remaining; ++j) {\n            float ai = a[i * 4 + j];\n            c[i * 4 + j] = (ai > 0.0f ? ai : 0.01f * ai) + b[i * 4 + j];\n        }\n    }\n}",
+      "raw_len": 1392
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T20_leaky_relu_strided_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "leaky_add",
+      "sample_idx": 1,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = gridDim.x * blockDim.x;\n\n    while (i < N) {\n        float ai = a[i];\n        float bi = b[i];\n        float ci = (ai > 0.0f) ? ai : 0.01f * ai;\n        ci += bi;\n        c[i] = ci;\n        i += stride;\n    }\n}",
+      "raw_len": 389
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T20_leaky_relu_strided_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "leaky_add",
+      "sample_idx": 2,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    while (i < N) {\n        float4 a4 = *(float4*)(a + i);\n        float4 b4 = *(float4*)(b + i);\n        float4 c4;\n\n        c4.x = (a4.x > 0.0f ? a4.x : 0.01f * a4.x) + b4.x;\n        c4.y = (a4.y > 0.0f ? a4.y : 0.01f * a4.y) + b4.y;\n        c4.z = (a4.z > 0.0f ? a4.z : 0.01f * a4.z) + b4.z;\n        c4.w = (a4.w > 0.0f ? a4.w : 0.01f * a4.w) + b4.w;\n\n        *(float4*)(c + i) = c4;\n        i += stride * 4;\n    }\n}",
+      "raw_len": 623
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T20_leaky_relu_strided_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "leaky_add",
+      "sample_idx": 3,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = gridDim.x * blockDim.x;\n\n    while (i < N) {\n        float ai = a[i];\n        float bi = b[i];\n        c[i] = (ai > 0.0f ? ai : 0.01f * ai) + bi;\n        i += stride;\n    }\n}",
+      "raw_len": 353
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T20_leaky_relu_strided_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "leaky_add",
+      "sample_idx": 4,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Process 4 elements per iteration using float4 for vectorization\n    for (int idx = i; idx < N; idx += stride) {\n        float4 a4 = *(float4*)(a + idx);\n        float4 b4 = *(float4*)(b + idx);\n\n        float4 c4;\n        c4.x = (a4.x > 0.0f ? a4.x : 0.01f * a4.x) + b4.x;\n        c4.y = (a4.y > 0.0f ? a4.y : 0.01f * a4.y) + b4.y;\n        c4.z = (a4.z > 0.0f ? a4.z : 0.01f * a4.z) + b4.z;\n        c4.w = (a4.w > 0.0f ? a4.w : 0.01f * a4.w) + b4.w;\n\n        *(float4*)(c + idx) = c4;\n    }\n}",
+      "raw_len": 703
+    },
+    {
+      "model": "Qwen3-32B-AWQ",
+      "task_id": "T20_leaky_relu_strided_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "leaky_add",
+      "sample_idx": 5,
+      "code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    while (i < N) {\n        float4 ai = reinterpret_cast<const float4*>(a)[i / 4];\n        float4 bi = reinterpret_cast<const float4*>(b)[i / 4];\n        float4 ci;\n\n        ci.x = (ai.x > 0.0f) ? ai.x : 0.01f * ai.x + bi.x;\n        ci.y = (ai.y > 0.0f) ? ai.y : 0.01f * ai.y + bi.y;\n        ci.z = (ai.z > 0.0f) ? ai.z : 0.01f * ai.z + bi.z;\n        ci.w = (ai.w > 0.0f) ? ai.w : 0.01f * ai.w + bi.w;\n\n        reinterpret_cast<float4*>(c)[i / 4] = ci;\n        i += stride * 4;\n    }\n}",
+      "raw_len": 689
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T01_vec_add_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "add",
+      "sample_idx": 0,
+      "code": null,
+      "raw_len": 1598
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T01_vec_add_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "add",
+      "sample_idx": 1,
+      "code": null,
+      "raw_len": 1511
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T01_vec_add_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "add",
+      "sample_idx": 2,
+      "code": null,
+      "raw_len": 1649
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T01_vec_add_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "add",
+      "sample_idx": 3,
+      "code": null,
+      "raw_len": 2897
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T01_vec_add_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "add",
+      "sample_idx": 4,
+      "code": null,
+      "raw_len": 1555
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T01_vec_add_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "add",
+      "sample_idx": 5,
+      "code": null,
+      "raw_len": 1595
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T02_swiglu_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 0,
+      "code": null,
+      "raw_len": 2083
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T02_swiglu_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 1,
+      "code": null,
+      "raw_len": 2137
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T02_swiglu_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 2,
+      "code": null,
+      "raw_len": 1696
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T02_swiglu_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 3,
+      "code": null,
+      "raw_len": 2030
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T02_swiglu_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 4,
+      "code": null,
+      "raw_len": 2092
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T02_swiglu_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 5,
+      "code": null,
+      "raw_len": 3058
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T03_gelu_fast",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "bias_gelu",
+      "sample_idx": 0,
+      "code": null,
+      "raw_len": 2000
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T03_gelu_fast",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "bias_gelu",
+      "sample_idx": 1,
+      "code": null,
+      "raw_len": 1847
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T03_gelu_fast",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "bias_gelu",
+      "sample_idx": 2,
+      "code": null,
+      "raw_len": 1964
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T03_gelu_fast",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "bias_gelu",
+      "sample_idx": 3,
+      "code": null,
+      "raw_len": 1937
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T03_gelu_fast",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "bias_gelu",
+      "sample_idx": 4,
+      "code": null,
+      "raw_len": 1994
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T03_gelu_fast",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "bias_gelu",
+      "sample_idx": 5,
+      "code": null,
+      "raw_len": 2184
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T04_silu_mul_unroll4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 0,
+      "code": null,
+      "raw_len": 1616
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T04_silu_mul_unroll4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 1,
+      "code": null,
+      "raw_len": 1726
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T04_silu_mul_unroll4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 2,
+      "code": null,
+      "raw_len": 1792
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T04_silu_mul_unroll4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 3,
+      "code": null,
+      "raw_len": 3194
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T04_silu_mul_unroll4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 4,
+      "code": null,
+      "raw_len": 2373
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T04_silu_mul_unroll4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "swiglu",
+      "sample_idx": 5,
+      "code": null,
+      "raw_len": 1770
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T05_conv1d_halo_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv5",
+      "sample_idx": 0,
+      "code": null,
+      "raw_len": 2709
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T05_conv1d_halo_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv5",
+      "sample_idx": 1,
+      "code": null,
+      "raw_len": 2622
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T05_conv1d_halo_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv5",
+      "sample_idx": 2,
+      "code": null,
+      "raw_len": 2688
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T05_conv1d_halo_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv5",
+      "sample_idx": 3,
+      "code": null,
+      "raw_len": 2882
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T05_conv1d_halo_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv5",
+      "sample_idx": 4,
+      "code": null,
+      "raw_len": 2723
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T05_conv1d_halo_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv5",
+      "sample_idx": 5,
+      "code": null,
+      "raw_len": 2726
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T06_conv1d_k7_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv7",
+      "sample_idx": 0,
+      "code": null,
+      "raw_len": 2628
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T06_conv1d_k7_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv7",
+      "sample_idx": 1,
+      "code": null,
+      "raw_len": 2766
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T06_conv1d_k7_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv7",
+      "sample_idx": 2,
+      "code": null,
+      "raw_len": 2583
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T06_conv1d_k7_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv7",
+      "sample_idx": 3,
+      "code": null,
+      "raw_len": 2911
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T06_conv1d_k7_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv7",
+      "sample_idx": 4,
+      "code": null,
+      "raw_len": 2555
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T06_conv1d_k7_smem",
+      "category": "conv",
+      "kind": "1d_ab",
+      "op": "conv7",
+      "sample_idx": 5,
+      "code": null,
+      "raw_len": 2617
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T07_prefix_block_scan",
+      "category": "scan",
+      "kind": "1d_ab",
+      "op": "block_scan",
+      "sample_idx": 0,
+      "code": null,
+      "raw_len": 2946
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T07_prefix_block_scan",
+      "category": "scan",
+      "kind": "1d_ab",
+      "op": "block_scan",
+      "sample_idx": 1,
+      "code": null,
+      "raw_len": 3012
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T07_prefix_block_scan",
+      "category": "scan",
+      "kind": "1d_ab",
+      "op": "block_scan",
+      "sample_idx": 2,
+      "code": null,
+      "raw_len": 3192
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T07_prefix_block_scan",
+      "category": "scan",
+      "kind": "1d_ab",
+      "op": "block_scan",
+      "sample_idx": 3,
+      "code": null,
+      "raw_len": 2342
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T07_prefix_block_scan",
+      "category": "scan",
+      "kind": "1d_ab",
+      "op": "block_scan",
+      "sample_idx": 4,
+      "code": null,
+      "raw_len": 1635
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T07_prefix_block_scan",
+      "category": "scan",
+      "kind": "1d_ab",
+      "op": "block_scan",
+      "sample_idx": 5,
+      "code": null,
+      "raw_len": 2313
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T08_reverse_block_smem",
+      "category": "memory",
+      "kind": "1d_ab",
+      "op": "block_rev",
+      "sample_idx": 0,
+      "code": null,
+      "raw_len": 1668
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T08_reverse_block_smem",
+      "category": "memory",
+      "kind": "1d_ab",
+      "op": "block_rev",
+      "sample_idx": 1,
+      "code": null,
+      "raw_len": 1816
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T08_reverse_block_smem",
+      "category": "memory",
+      "kind": "1d_ab",
+      "op": "block_rev",
+      "sample_idx": 2,
+      "code": null,
+      "raw_len": 2970
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T08_reverse_block_smem",
+      "category": "memory",
+      "kind": "1d_ab",
+      "op": "block_rev",
+      "sample_idx": 3,
+      "code": null,
+      "raw_len": 1893
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T08_reverse_block_smem",
+      "category": "memory",
+      "kind": "1d_ab",
+      "op": "block_rev",
+      "sample_idx": 4,
+      "code": null,
+      "raw_len": 2068
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T08_reverse_block_smem",
+      "category": "memory",
+      "kind": "1d_ab",
+      "op": "block_rev",
+      "sample_idx": 5,
+      "code": null,
+      "raw_len": 3046
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T09_grid_stride_fused_norm",
+      "category": "norm",
+      "kind": "1d_ab",
+      "op": "block_rms",
+      "sample_idx": 0,
+      "code": null,
+      "raw_len": 3115
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T09_grid_stride_fused_norm",
+      "category": "norm",
+      "kind": "1d_ab",
+      "op": "block_rms",
+      "sample_idx": 1,
+      "code": null,
+      "raw_len": 2899
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T09_grid_stride_fused_norm",
+      "category": "norm",
+      "kind": "1d_ab",
+      "op": "block_rms",
+      "sample_idx": 2,
+      "code": null,
+      "raw_len": 2403
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T09_grid_stride_fused_norm",
+      "category": "norm",
+      "kind": "1d_ab",
+      "op": "block_rms",
+      "sample_idx": 3,
+      "code": null,
+      "raw_len": 2709
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T09_grid_stride_fused_norm",
+      "category": "norm",
+      "kind": "1d_ab",
+      "op": "block_rms",
+      "sample_idx": 4,
+      "code": null,
+      "raw_len": 2843
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T09_grid_stride_fused_norm",
+      "category": "norm",
+      "kind": "1d_ab",
+      "op": "block_rms",
+      "sample_idx": 5,
+      "code": null,
+      "raw_len": 2864
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T10_warp_reduce_softmax",
+      "category": "reduction",
+      "kind": "1d_ab",
+      "op": "block_softmax",
+      "sample_idx": 0,
+      "code": null,
+      "raw_len": 2920
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T10_warp_reduce_softmax",
+      "category": "reduction",
+      "kind": "1d_ab",
+      "op": "block_softmax",
+      "sample_idx": 1,
+      "code": null,
+      "raw_len": 2252
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T10_warp_reduce_softmax",
+      "category": "reduction",
+      "kind": "1d_ab",
+      "op": "block_softmax",
+      "sample_idx": 2,
+      "code": null,
+      "raw_len": 2447
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T10_warp_reduce_softmax",
+      "category": "reduction",
+      "kind": "1d_ab",
+      "op": "block_softmax",
+      "sample_idx": 3,
+      "code": null,
+      "raw_len": 3014
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T10_warp_reduce_softmax",
+      "category": "reduction",
+      "kind": "1d_ab",
+      "op": "block_softmax",
+      "sample_idx": 4,
+      "code": null,
+      "raw_len": 2262
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T10_warp_reduce_softmax",
+      "category": "reduction",
+      "kind": "1d_ab",
+      "op": "block_softmax",
+      "sample_idx": 5,
+      "code": null,
+      "raw_len": 2699
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T11_row_softmax_2d",
+      "category": "reduction",
+      "kind": "2d_rc",
+      "op": "softmax_row",
+      "sample_idx": 0,
+      "code": null,
+      "raw_len": 3109
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T11_row_softmax_2d",
+      "category": "reduction",
+      "kind": "2d_rc",
+      "op": "softmax_row",
+      "sample_idx": 1,
+      "code": null,
+      "raw_len": 2278
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T11_row_softmax_2d",
+      "category": "reduction",
+      "kind": "2d_rc",
+      "op": "softmax_row",
+      "sample_idx": 2,
+      "code": null,
+      "raw_len": 3006
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T11_row_softmax_2d",
+      "category": "reduction",
+      "kind": "2d_rc",
+      "op": "softmax_row",
+      "sample_idx": 3,
+      "code": null,
+      "raw_len": 2078
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T11_row_softmax_2d",
+      "category": "reduction",
+      "kind": "2d_rc",
+      "op": "softmax_row",
+      "sample_idx": 4,
+      "code": null,
+      "raw_len": 2847
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T11_row_softmax_2d",
+      "category": "reduction",
+      "kind": "2d_rc",
+      "op": "softmax_row",
+      "sample_idx": 5,
+      "code": null,
+      "raw_len": 2252
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T12_row_layernorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "layernorm_row",
+      "sample_idx": 0,
+      "code": null,
+      "raw_len": 2852
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T12_row_layernorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "layernorm_row",
+      "sample_idx": 1,
+      "code": null,
+      "raw_len": 2541
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T12_row_layernorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "layernorm_row",
+      "sample_idx": 2,
+      "code": null,
+      "raw_len": 2879
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T12_row_layernorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "layernorm_row",
+      "sample_idx": 3,
+      "code": null,
+      "raw_len": 2647
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T12_row_layernorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "layernorm_row",
+      "sample_idx": 4,
+      "code": null,
+      "raw_len": 2861
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T12_row_layernorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "layernorm_row",
+      "sample_idx": 5,
+      "code": null,
+      "raw_len": 2769
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T13_row_rmsnorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "rmsnorm_row",
+      "sample_idx": 0,
+      "code": null,
+      "raw_len": 3078
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T13_row_rmsnorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "rmsnorm_row",
+      "sample_idx": 1,
+      "code": null,
+      "raw_len": 2569
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T13_row_rmsnorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "rmsnorm_row",
+      "sample_idx": 2,
+      "code": null,
+      "raw_len": 2423
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T13_row_rmsnorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "rmsnorm_row",
+      "sample_idx": 3,
+      "code": null,
+      "raw_len": 2834
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T13_row_rmsnorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "rmsnorm_row",
+      "sample_idx": 4,
+      "code": null,
+      "raw_len": 2675
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T13_row_rmsnorm_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "rmsnorm_row",
+      "sample_idx": 5,
+      "code": null,
+      "raw_len": 2950
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T14_transpose_smem_2d",
+      "category": "memory",
+      "kind": "2d_tile",
+      "op": "transpose",
+      "sample_idx": 0,
+      "code": null,
+      "raw_len": 3110
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T14_transpose_smem_2d",
+      "category": "memory",
+      "kind": "2d_tile",
+      "op": "transpose",
+      "sample_idx": 1,
+      "code": null,
+      "raw_len": 2247
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T14_transpose_smem_2d",
+      "category": "memory",
+      "kind": "2d_tile",
+      "op": "transpose",
+      "sample_idx": 2,
+      "code": null,
+      "raw_len": 3023
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T14_transpose_smem_2d",
+      "category": "memory",
+      "kind": "2d_tile",
+      "op": "transpose",
+      "sample_idx": 3,
+      "code": null,
+      "raw_len": 2014
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T14_transpose_smem_2d",
+      "category": "memory",
+      "kind": "2d_tile",
+      "op": "transpose",
+      "sample_idx": 4,
+      "code": null,
+      "raw_len": 2200
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T14_transpose_smem_2d",
+      "category": "memory",
+      "kind": "2d_tile",
+      "op": "transpose",
+      "sample_idx": 5,
+      "code": null,
+      "raw_len": 2014
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T15_row_cumsum_2d",
+      "category": "scan",
+      "kind": "2d_rc",
+      "op": "cumsum_row",
+      "sample_idx": 0,
+      "code": null,
+      "raw_len": 1716
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T15_row_cumsum_2d",
+      "category": "scan",
+      "kind": "2d_rc",
+      "op": "cumsum_row",
+      "sample_idx": 1,
+      "code": null,
+      "raw_len": 2664
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T15_row_cumsum_2d",
+      "category": "scan",
+      "kind": "2d_rc",
+      "op": "cumsum_row",
+      "sample_idx": 2,
+      "code": null,
+      "raw_len": 1801
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T15_row_cumsum_2d",
+      "category": "scan",
+      "kind": "2d_rc",
+      "op": "cumsum_row",
+      "sample_idx": 3,
+      "code": null,
+      "raw_len": 2855
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T15_row_cumsum_2d",
+      "category": "scan",
+      "kind": "2d_rc",
+      "op": "cumsum_row",
+      "sample_idx": 4,
+      "code": null,
+      "raw_len": 1523
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T15_row_cumsum_2d",
+      "category": "scan",
+      "kind": "2d_rc",
+      "op": "cumsum_row",
+      "sample_idx": 5,
+      "code": null,
+      "raw_len": 2713
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T16_tiled_gemm_square",
+      "category": "gemm",
+      "kind": "gemm_sq",
+      "op": "gemm",
+      "sample_idx": 0,
+      "code": null,
+      "raw_len": 2238
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T16_tiled_gemm_square",
+      "category": "gemm",
+      "kind": "gemm_sq",
+      "op": "gemm",
+      "sample_idx": 1,
+      "code": null,
+      "raw_len": 2935
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T16_tiled_gemm_square",
+      "category": "gemm",
+      "kind": "gemm_sq",
+      "op": "gemm",
+      "sample_idx": 2,
+      "code": null,
+      "raw_len": 3106
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T16_tiled_gemm_square",
+      "category": "gemm",
+      "kind": "gemm_sq",
+      "op": "gemm",
+      "sample_idx": 3,
+      "code": null,
+      "raw_len": 2883
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T16_tiled_gemm_square",
+      "category": "gemm",
+      "kind": "gemm_sq",
+      "op": "gemm",
+      "sample_idx": 4,
+      "code": null,
+      "raw_len": 2433
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T16_tiled_gemm_square",
+      "category": "gemm",
+      "kind": "gemm_sq",
+      "op": "gemm",
+      "sample_idx": 5,
+      "code": null,
+      "raw_len": 2979
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T17_box_blur_2d",
+      "category": "conv",
+      "kind": "2d_tile16",
+      "op": "blur2d",
+      "sample_idx": 0,
+      "code": null,
+      "raw_len": 3567
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T17_box_blur_2d",
+      "category": "conv",
+      "kind": "2d_tile16",
+      "op": "blur2d",
+      "sample_idx": 1,
+      "code": null,
+      "raw_len": 2777
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T17_box_blur_2d",
+      "category": "conv",
+      "kind": "2d_tile16",
+      "op": "blur2d",
+      "sample_idx": 2,
+      "code": null,
+      "raw_len": 2749
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T17_box_blur_2d",
+      "category": "conv",
+      "kind": "2d_tile16",
+      "op": "blur2d",
+      "sample_idx": 3,
+      "code": null,
+      "raw_len": 2742
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T17_box_blur_2d",
+      "category": "conv",
+      "kind": "2d_tile16",
+      "op": "blur2d",
+      "sample_idx": 4,
+      "code": null,
+      "raw_len": 2722
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T17_box_blur_2d",
+      "category": "conv",
+      "kind": "2d_tile16",
+      "op": "blur2d",
+      "sample_idx": 5,
+      "code": null,
+      "raw_len": 2694
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T18_fused_dropout_residual_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "res_relu",
+      "sample_idx": 0,
+      "code": null,
+      "raw_len": 2414
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T18_fused_dropout_residual_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "res_relu",
+      "sample_idx": 1,
+      "code": null,
+      "raw_len": 2814
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T18_fused_dropout_residual_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "res_relu",
+      "sample_idx": 2,
+      "code": null,
+      "raw_len": 3136
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T18_fused_dropout_residual_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "res_relu",
+      "sample_idx": 3,
+      "code": null,
+      "raw_len": 3133
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T18_fused_dropout_residual_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "res_relu",
+      "sample_idx": 4,
+      "code": null,
+      "raw_len": 2963
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T18_fused_dropout_residual_vec4",
+      "category": "elementwise",
+      "kind": "1d_ab",
+      "op": "res_relu",
+      "sample_idx": 5,
+      "code": null,
+      "raw_len": 2162
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T19_l2_normalize_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "l2norm_row",
+      "sample_idx": 0,
+      "code": null,
+      "raw_len": 2975
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T19_l2_normalize_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "l2norm_row",
+      "sample_idx": 1,
+      "code": null,
+      "raw_len": 2707
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T19_l2_normalize_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "l2norm_row",
+      "sample_idx": 2,
+      "code": null,
+      "raw_len": 2180
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T19_l2_normalize_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "l2norm_row",
+      "sample_idx": 3,
+      "code": null,
+      "raw_len": 2208
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T19_l2_normalize_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "l2norm_row",
+      "sample_idx": 4,
+      "code": null,
+      "raw_len": 2059
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T19_l2_normalize_2d",
+      "category": "norm",
+      "kind": "2d_rc",
+      "op": "l2norm_row",
+      "sample_idx": 5,
+      "code": null,
+      "raw_len": 3035
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T20_leaky_relu_strided_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "leaky_add",
+      "sample_idx": 0,
+      "code": null,
+      "raw_len": 1872
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T20_leaky_relu_strided_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "leaky_add",
+      "sample_idx": 1,
+      "code": null,
+      "raw_len": 1939
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T20_leaky_relu_strided_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "leaky_add",
+      "sample_idx": 2,
+      "code": null,
+      "raw_len": 1947
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T20_leaky_relu_strided_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "leaky_add",
+      "sample_idx": 3,
+      "code": null,
+      "raw_len": 1908
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T20_leaky_relu_strided_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "leaky_add",
+      "sample_idx": 4,
+      "code": null,
+      "raw_len": 1841
+    },
+    {
+      "model": "KernelLLM-8B",
+      "task_id": "T20_leaky_relu_strided_vec4",
+      "category": "activation",
+      "kind": "1d_ab",
+      "op": "leaky_add",
+      "sample_idx": 5,
+      "code": null,
+      "raw_len": 2271
+    }
+  ]
+}

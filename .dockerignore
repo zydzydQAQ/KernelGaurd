@@ -1,0 +1,13 @@
+build/
+build_dev/
+build_cpu/
+results/
+results_backup_pre_atc27_fix/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+python/kernelguard/_kernelguard_cpp*.so
+.git/
+third_party/KernelBench/.git/
+third_party/TritonBench/.git/

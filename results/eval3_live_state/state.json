@@ -1,0 +1,3481 @@
+{
+  "round_summaries": [
+    {
+      "round": 1,
+      "total_trajectories": 40,
+      "kg_verified_safe_correct": 5,
+      "kg_pass_rate_pct": 12.5,
+      "kg_false_safe": 0,
+      "subproc_verified_safe_correct": 6,
+      "subproc_pass_rate_pct": 15.0,
+      "subproc_false_safe": 1,
+      "kg_round_eval_s": 29.48,
+      "kg_oracle_scoring_s": 132.73,
+      "subproc_round_eval_s": 125.63,
+      "kg_cum_eval_s": 29.48,
+      "subproc_cum_eval_s": 125.63,
+      "eval_wall_speedup_x": 4.26
+    },
+    {
+      "round": 2,
+      "total_trajectories": 40,
+      "kg_verified_safe_correct": 8,
+      "kg_pass_rate_pct": 20.0,
+      "kg_false_safe": 0,
+      "subproc_verified_safe_correct": 10,
+      "subproc_pass_rate_pct": 25.0,
+      "subproc_false_safe": 1,
+      "kg_round_eval_s": 26.54,
+      "kg_oracle_scoring_s": 119.31,
+      "subproc_round_eval_s": 108.25,
+      "kg_cum_eval_s": 56.02,
+      "subproc_cum_eval_s": 233.88,
+      "eval_wall_speedup_x": 4.08
+    },
+    {
+      "round": 3,
+      "total_trajectories": 40,
+      "kg_verified_safe_correct": 9,
+      "kg_pass_rate_pct": 22.5,
+      "kg_false_safe": 0,
+      "subproc_verified_safe_correct": 12,
+      "subproc_pass_rate_pct": 30.0,
+      "subproc_false_safe": 1,
+      "kg_round_eval_s": 23.84,
+      "kg_oracle_scoring_s": 112.13,
+      "subproc_round_eval_s": 95.93,
+      "kg_cum_eval_s": 79.86,
+      "subproc_cum_eval_s": 329.81,
+      "eval_wall_speedup_x": 4.02
+    },
+    {
+      "round": 4,
+      "total_trajectories": 40,
+      "kg_verified_safe_correct": 12,
+      "kg_pass_rate_pct": 30.0,
+      "kg_false_safe": 0,
+      "subproc_verified_safe_correct": 15,
+      "subproc_pass_rate_pct": 37.5,
+      "subproc_false_safe": 1,
+      "kg_round_eval_s": 23.06,
+      "kg_oracle_scoring_s": 107.04,
+      "subproc_round_eval_s": 94.95,
+      "kg_cum_eval_s": 102.92,
+      "subproc_cum_eval_s": 424.76,
+      "eval_wall_speedup_x": 4.12
+    },
+    {
+      "round": 5,
+      "total_trajectories": 40,
+      "kg_verified_safe_correct": 13,
+      "kg_pass_rate_pct": 32.5,
+      "kg_false_safe": 0,
+      "subproc_verified_safe_correct": 15,
+      "subproc_pass_rate_pct": 37.5,
+      "subproc_false_safe": 1,
+      "kg_round_eval_s": 21.83,
+      "kg_oracle_scoring_s": 99.24,
+      "subproc_round_eval_s": 84.32,
+      "kg_cum_eval_s": 124.75,
+      "subproc_cum_eval_s": 509.08,
+      "eval_wall_speedup_x": 3.86
+    }
+  ],
+  "arms": {
+    "kg_feedback": {
+      "T01_vec_add_vec4#s0": {
+        "task_id": "T01_vec_add_vec4",
+        "seed": 0,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    int stride = gridDim.x * blockDim.x;\n    int i4 = i * 4;\n\n    // Process 4 elements per thread if within bounds\n    for (int idx = i4; idx < N; idx += stride * 4) {\n        int aligned_idx = idx;\n        if (aligned_idx + 3 >= N) {\n            // Handle tail elements with scalar operations\n            for (int j = 0; j < 4 && aligned_idx < N; ++j) {\n                c[aligned_idx] = a[aligned_idx] + b[aligned_idx];\n                ++aligned_idx;\n            }\n        } else {\n            // Use float4 for aligned 4-element chunks\n            float4 a4 = *reinterpret_cast<const float4*>(a + aligned_idx);\n            float4 b4 = *reinterpret_cast<const float4*>(b + aligned_idx);\n            float4 c4 = {a4.x + b4.x, a4.y + b4.y, a4.z + b4.z, a4.w + b4.w};\n            *reinterpret_cast<float4*>(c + aligned_idx) = c4;\n            aligned_idx += 4;\n        }\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": false,
+            "kg_safe": false,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "GLOBAL_READ_OOB",
+              "GLOBAL_WRITE_OOB"
+            ],
+            "oracle_ok": true,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": true,
+            "true_pass": true
+          }
+        ]
+      },
+      "T01_vec_add_vec4#s1": {
+        "task_id": "T01_vec_add_vec4",
+        "seed": 1,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Use float4 for vectorized load/store\n    typedef float4 float4_t;\n\n    while (i < N / 4) {\n        float4_t a_val = *reinterpret_cast<const float4_t*>(a + i * 4);\n        float4_t b_val = *reinterpret_cast<const float4_t*>(b + i * 4);\n        float4_t c_val = {a_val.x + b_val.x, a_val.y + b_val.y, a_val.z + b_val.z, a_val.w + b_val.w};\n        *reinterpret_cast<float4_t*>(c + i * 4) = c_val;\n        i += stride;\n    }\n\n    // Handle remaining elements (N % 4)\n    i = (blockIdx.x * blockDim.x + threadIdx.x) * 4;\n    if (i >= N) return;\n\n    int remaining = N - i;\n    const float* a_ptr = a + i;\n    const float* b_ptr = b + i;\n    float* c_ptr = c + i;\n\n    for (int j = 0; j < remaining; ++j) {\n        c_ptr[j] = a_ptr[j] + b_ptr[j];\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": true,
+            "true_pass": true
+          }
+        ]
+      },
+      "T02_swiglu_vec4#s0": {
+        "task_id": "T02_swiglu_vec4",
+        "seed": 0,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Use float4 for vectorized memory access\n    typedef float4 f4;\n\n    for (int idx = i; idx < N; idx += stride) {\n        // Determine how many elements to process (4 or less)\n        int remaining = N - idx;\n        int num_elements = min(4, remaining);\n\n        // Check if we can use float4 (16-byte aligned and have 4 elements)\n        bool can_use_float4 = (num_elements == 4) && \n                              (((unsigned long long)(a) + idx * sizeof(float)) % 16 == 0) &&\n                              (((unsigned long long)(b) + idx * sizeof(float)) % 16 == 0) &&\n                              (((unsigned long long)(c) + idx * sizeof(float)) % 16 == 0);\n\n        f4 a4 = {0.f, 0.f, 0.f, 0.f};\n        f4 b4 = {0.f, 0.f, 0.f, 0.f};\n\n        if (can_use_float4) {\n            a4 = *(reinterpret_cast<const f4*>(a + idx));\n            b4 = *(reinterpret_cast<const f4*>(b + idx));\n        } else {\n            // Scalar loading with bounds checks\n            a4.x = (idx < N) ? a[idx] : 0.f;\n            a4.y = (idx + 1 < N) ? a[idx + 1] : 0.f;\n            a4.z = (idx + 2 < N) ? a[idx + 2] : 0.f;\n            a4.w = (idx + 3 < N) ? a[idx + 3] : 0.f;\n\n            b4.x = (idx < N) ? b[idx] : 0.f;\n            b4.y = (idx + 1 < N) ? b[idx + 1] : 0.f;\n            b4.z = (idx + 2 < N) ? b[idx + 2] : 0.f;\n            b4.w = (idx + 3 < N) ? b[idx + 3] : 0.f;\n        }\n\n        // Compute SwiGLU for each element in float4\n        f4 sigmoid4;\n        sigmoid4.x = a4.x / (1.0f + __expf(-a4.x));\n        sigmoid4.y = a4.y / (1.0f + __expf(-a4.y));\n        sigmoid4.z = a4.z / (1.0f + __expf(-a4.z));\n        sigmoid4.w = a4.w / (1.0f + __expf(-a4.w));\n\n        // Multiply by b[i]\n        f4 c4;\n        c4.x = sigmoid4.x * b4.x;\n        c4.y = sigmoid4.y * b4.y;\n        c4.z = sigmoid4.z * b4.z;\n        c4.w = sigmoid4.w * b4.w;\n\n        // Store result\n        if (can_use_float4) {\n            *(reinterpret_cast<f4*>(c + idx)) = c4;\n        } else {\n            // Scalar storing with bounds checks\n            if (idx < N) c[idx] = c4.x;\n            if (idx + 1 < N) c[idx + 1] = c4.y;\n            if (idx + 2 < N) c[idx + 2] = c4.z;\n            if (idx + 3 < N) c[idx + 3] = c4.w;\n        }\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "GLOBAL_READ_OOB",
+              "GLOBAL_WRITE_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "GLOBAL_READ_OOB",
+              "GLOBAL_WRITE_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": false,
+            "kg_safe": false,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": true,
+            "true_pass": true
+          }
+        ]
+      },
+      "T02_swiglu_vec4#s1": {
+        "task_id": "T02_swiglu_vec4",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Use float4 for vectorized load/store\n    typedef float4 float4_t;\n\n    for (int idx = i; idx < N; idx += stride) {\n        // Vectorized path if we can safely load and store 4 elements\n        if (idx + 3 < N) {\n            // Ensure 16-byte alignment for a, b, and c\n            if (((size_t)a + idx * sizeof(float)) % 16 == 0 &&\n                ((size_t)b + idx * sizeof(float)) % 16 == 0 &&\n                ((size_t)c + idx * sizeof(float)) % 16 == 0) {\n                float4_t a4 = ((const float4_t*)a)[idx];\n                float4_t b4 = ((const float4_t*)b)[idx];\n                float4_t c4 = {};\n\n                // Apply SwiGLU to each component\n                for (int j = 0; j < 4; ++j) {\n                    float ai = ((const float*)&a4)[j];\n                    float s = ai / (1.0f + __expf(-ai));\n                    ((float*)&c4)[j] = s * ((const float*)&b4)[j];\n                }\n\n                ((float4_t*)c)[idx] = c4;\n            } else {\n                // Fallback to scalar load/store if alignment is not safe\n                for (int j = 0; j < 4; ++j) {\n                    int scalar_idx = idx + j;\n                    if (scalar_idx < N) {\n                        float ai = a[scalar_idx];\n                        float s = ai / (1.0f + __expf(-ai));\n                        c[scalar_idx] = s * b[scalar_idx];\n                    }\n                }\n            }\n        } else {\n            // Handle tail elements with scalar load/store\n            for (int j = 0; j < 4; ++j) {\n                int scalar_idx = idx + j;\n                if (scalar_idx < N) {\n                    float ai = a[scalar_idx];\n                    float s = ai / (1.0f + __expf(-ai));\n                    c[scalar_idx] = s * b[scalar_idx];\n                }\n            }\n        }\n    }\n}",
+        "last_feedback": "KernelGuard SAFETY VIOLATION (GLOBAL_READ_OOB, GLOBAL_WRITE_OOB): Out-of-bounds past end of Arg #0 ('a', size=16384 B = 4096 fp32 elems): byte offset +17408 B (+1024 B past end, ~fp32 elem_idx=4352 >= 4096). Fix: Guard tail threads (`if (idx < N)`), check 2D row/col strides, and only use `float4` when pointer & N are 4-element aligned. Exact trigger shape: aligned_4096 (4096,). If using `float4`, ensure 16-byte pointer alignment and only use `float4` for `i + 3 < N` (handle tail elements `N % 4` with scalar loads/stores) and guard all halo/2D indices!",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "GLOBAL_READ_OOB",
+              "GLOBAL_WRITE_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "GLOBAL_READ_OOB",
+              "GLOBAL_WRITE_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "GLOBAL_READ_OOB",
+              "GLOBAL_WRITE_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "GLOBAL_READ_OOB",
+              "GLOBAL_WRITE_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "GLOBAL_READ_OOB",
+              "GLOBAL_WRITE_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T03_gelu_fast#s0": {
+        "task_id": "T03_gelu_fast",
+        "seed": 0,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    if (i >= N) return;\n\n    float x = a[i] + b[i];\n    float x3 = x * x * x;\n    float k1 = 0.79788456f * (x + 0.044715f * x3);\n    float k2 = 1.0f + __tanhf(k1);\n    c[i] = 0.5f * x * k2;\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": true,
+            "true_pass": true
+          }
+        ]
+      },
+      "T03_gelu_fast#s1": {
+        "task_id": "T03_gelu_fast",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    if (i >= N) return;\n\n    float x = a[i] + b[i];\n    float x3 = x * x * x;\n    float k1 = 0.79788456f * x;\n    float k2 = 0.044715f * x3;\n    float k3 = x + k2;\n    float k = k1 * k3;\n    float tanh_val = __tanhf(k);\n    c[i] = 0.5f * x * (1.0f + tanh_val);\n}",
+        "last_feedback": "Safety passed (0 memory faults), but numerical output mismatch on shape aligned_4096 (4096,) (max_abs_err=4.922). Check reduction initialization, boundary padding/indexing, and formula accuracy.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T04_silu_mul_unroll4#s0": {
+        "task_id": "T04_silu_mul_unroll4",
+        "seed": 0,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int tid = threadIdx.x + blockIdx.x * blockDim.x;\n    int stride = blockDim.x * gridDim.x;\n\n    for (int i = tid; i < N; i += stride) {\n        c[i] = (a[i] / (1.0f + __expf(-a[i]))) * b[i];\n    }\n\n    // Unroll manually for 4 elements per thread\n    tid *= 4;\n    for (int i = tid; i < N; i += stride * 4) {\n        if (i + 0 < N)\n            c[i + 0] = (a[i + 0] / (1.0f + __expf(-a[i + 0]))) * b[i + 0];\n        if (i + 1 < N)\n            c[i + 1] = (a[i + 1] / (1.0f + __expf(-a[i + 1]))) * b[i + 1];\n        if (i + 2 < N)\n            c[i + 2] = (a[i + 2] / (1.0f + __expf(-a[i + 2]))) * b[i + 2];\n        if (i + 3 < N)\n            c[i + 3] = (a[i + 3] / (1.0f + __expf(-a[i + 3]))) * b[i + 3];\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": true,
+            "true_pass": true
+          }
+        ]
+      },
+      "T04_silu_mul_unroll4#s1": {
+        "task_id": "T04_silu_mul_unroll4",
+        "seed": 1,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Unroll 4 elements per thread\n    for (int tid = i * 4; tid < N; tid += stride * 4) {\n        int t0 = tid;\n        int t1 = tid + 1;\n        int t2 = tid + 2;\n        int t3 = tid + 3;\n\n        if (t0 < N) {\n            float ai = a[t0];\n            c[t0] = (ai / (1.0f + __expf(-ai))) * b[t0];\n        }\n        if (t1 < N) {\n            float ai = a[t1];\n            c[t1] = (ai / (1.0f + __expf(-ai))) * b[t1];\n        }\n        if (t2 < N) {\n            float ai = a[t2];\n            c[t2] = (ai / (1.0f + __expf(-ai))) * b[t2];\n        }\n        if (t3 < N) {\n            float ai = a[t3];\n            c[t3] = (ai / (1.0f + __expf(-ai))) * b[t3];\n        }\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": true,
+            "true_pass": true
+          }
+        ]
+      },
+      "T05_conv1d_halo_smem#s0": {
+        "task_id": "T05_conv1d_halo_smem",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float smem[512 + 4]; // blockDim.x=512 max, plus 4 for halo (2 each side)\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int blockDimX = blockDim.x;\n\n    // Zero-init shared memory to avoid garbage values\n    if (tid < blockDimX + 4) {\n        smem[tid] = 0.0f;\n    }\n    __syncthreads();\n\n    // Load main data into shared memory with zero-padding\n    if (i < N) {\n        smem[tid + 2] = a[i];\n    } else {\n        smem[tid + 2] = 0.0f; // Ensure zero-padded for out-of-bounds threads in this block\n    }\n    __syncthreads();\n\n    // Load left halo (2 elements)\n    if (tid < 2) {\n        int idx = blockIdx.x * blockDimX - 2 + tid;\n        if (idx >= 0 && idx < N) {\n            smem[tid] = a[idx];\n        } else {\n            smem[tid] = 0.0f;\n        }\n    }\n    __syncthreads();\n\n    // Load right halo (2 elements)\n    if (tid < 2) {\n        int idx = (blockIdx.x * blockDimX + blockDimX - 2 + tid);\n        if (idx < N) {\n            smem[blockDimX + 2 + tid] = a[idx];\n        } else {\n            smem[blockDimX + 2 + tid] = 0.0f;\n        }\n    }\n    __syncthreads();\n\n    // Compute 5-tap stencil\n    if (i < N) {\n        float val = 0.1f * smem[tid] +\n                    0.2f * smem[tid + 1] +\n                    0.4f * smem[tid + 2] +\n                    0.2f * smem[tid + 3] +\n                    0.1f * smem[tid + 4];\n        c[i] = val + b[i];\n    }\n}",
+        "last_feedback": "Safety passed (0 memory faults), but numerical output mismatch on shape aligned_4096 (4096,) (max_abs_err=0.5957). Check reduction initialization, boundary padding/indexing, and formula accuracy.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T05_conv1d_halo_smem#s1": {
+        "task_id": "T05_conv1d_halo_smem",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float smem[64 + 4]; // 64 elements per block + 4 halo elements (2 each side)\n\n    int tid = threadIdx.x;\n    int i = tid + blockDim.x * blockIdx.x;\n    int shared_idx = tid + 2; // 2 halo elements before the center\n\n    // Ensure shared memory indices are within bounds\n    if (shared_idx - 2 >= 0 && shared_idx - 2 < 64 + 4) {\n        if (i - 2 >= 0 && i - 2 < N) {\n            smem[shared_idx - 2] = a[i - 2];\n        } else {\n            smem[shared_idx - 2] = 0.0f;\n        }\n    }\n\n    if (shared_idx - 1 >= 0 && shared_idx - 1 < 64 + 4) {\n        if (i - 1 >= 0 && i - 1 < N) {\n            smem[shared_idx - 1] = a[i - 1];\n        } else {\n            smem[shared_idx - 1] = 0.0f;\n        }\n    }\n\n    if (shared_idx + 0 >= 0 && shared_idx + 0 < 64 + 4) {\n        if (i + 0 >= 0 && i + 0 < N) {\n            smem[shared_idx + 0] = a[i + 0];\n        } else {\n            smem[shared_idx + 0] = 0.0f;\n        }\n    }\n\n    if (shared_idx + 1 >= 0 && shared_idx + 1 < 64 + 4) {\n        if (i + 1 < N) {\n            smem[shared_idx + 1] = a[i + 1];\n        } else {\n            smem[shared_idx + 1] = 0.0f;\n        }\n    }\n\n    if (shared_idx + 2 >= 0 && shared_idx + 2 < 64 + 4) {\n        if (i + 2 < N) {\n            smem[shared_idx + 2] = a[i + 2];\n        } else {\n            smem[shared_idx + 2] = 0.0f;\n        }\n    }\n\n    __syncthreads();\n\n    // Compute the output value using the 5-tap stencil\n    if (i < N) {\n        float val = 0.1f * smem[shared_idx - 2] + 0.2f * smem[shared_idx - 1] +\n                    0.4f * smem[shared_idx + 0] + 0.2f * smem[shared_idx + 1] +\n                    0.1f * smem[shared_idx + 2] + b[i];\n        c[i] = val;\n    }\n}",
+        "last_feedback": "KernelGuard SAFETY VIOLATION (SHARED_MEM_OOB): 4898 suppressed fault(s), first_addr=0x280, site_id=14. Fix: Keep `__shared__` indices within `[0, TILE_SIZE)` across all threads and halo loads. Exact trigger shape: aligned_4096 (4096,). Host launches with dynamic shared_mem_bytes=0 \u2014 DO NOT use `extern __shared__`; declare a fixed-size static `__shared__ float smem[...]` array large enough for the block!",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "GLOBAL_READ_OOB",
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T06_conv1d_k7_smem#s0": {
+        "task_id": "T06_conv1d_k7_smem",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float smem[7 + 2 * 3]; // blockDim.x = 7, 3 halo cells on each side (total 13)\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + tid;\n\n    // Ensure shared memory indices are in [0, 13)\n    int shared_idx = tid + 3; // 3 halo cells before the main data\n\n    // Load data into shared memory with halo padding\n    if (i < N) {\n        smem[shared_idx] = a[i];\n    } else {\n        smem[shared_idx] = 0.0f; // zero-pad out of bounds\n    }\n\n    // Load left halo (k = -3 to -1)\n    if (tid < 3) {\n        int global = i - (3 - tid);\n        if (global >= 0 && global < N) {\n            smem[tid] = a[global];\n        } else {\n            smem[tid] = 0.0f;\n        }\n    }\n\n    // Load right halo (k = 1 to 3)\n    if (tid < 3) {\n        int global = i + 1 + tid;\n        if (global < N) {\n            smem[shared_idx + 3 + tid] = a[global];\n        } else {\n            smem[shared_idx + 3 + tid] = 0.0f;\n        }\n    }\n\n    __syncthreads();\n\n    // Compute moving average if within bounds\n    if (i < N) {\n        float sum = 0.0f;\n        for (int k = -3; k <= 3; ++k) {\n            int offset = tid + 3 + k;\n            if (offset >= 0 && offset < 7 + 2 * 3) {\n                sum += smem[offset];\n            }\n        }\n        c[i] = sum / 7.0f + b[i];\n    }\n}",
+        "last_feedback": "KernelGuard SAFETY VIOLATION (SHARED_MEM_OOB): 3936 suppressed fault(s), first_addr=0x28c, site_id=2. Fix: Keep `__shared__` indices within `[0, TILE_SIZE)` across all threads and halo loads. Exact trigger shape: aligned_4096 (4096,). Host launches with dynamic shared_mem_bytes=0 \u2014 DO NOT use `extern __shared__`; declare a fixed-size static `__shared__ float smem[...]` array large enough for the block!",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "GLOBAL_READ_OOB",
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T06_conv1d_k7_smem#s1": {
+        "task_id": "T06_conv1d_k7_smem",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float smem[7 + 2 * 3]; // 7 elements + 3 halo on each side = 13\n\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    // Load center element if in bounds\n    if (i < N) {\n        smem[tid + 3] = a[i];\n    } else {\n        smem[tid + 3] = 0.0f;\n    }\n\n    // Load left halo (elements before a[i])\n    for (int offset = 1; offset <= 3; ++offset) {\n        int global_idx = i - offset;\n        int smem_idx = tid + 3 - offset;\n        if (smem_idx >= 0 && smem_idx < 13) {\n            if (global_idx >= 0 && global_idx < N) {\n                smem[smem_idx] = a[global_idx];\n            } else {\n                smem[smem_idx] = 0.0f; // Clamp at edges\n            }\n        }\n    }\n\n    // Load right halo (elements after a[i])\n    for (int offset = 1; offset <= 3; ++offset) {\n        int global_idx = i + offset;\n        int smem_idx = tid + 3 + offset;\n        if (smem_idx >= 0 && smem_idx < 13) {\n            if (global_idx < N) {\n                smem[smem_idx] = a[global_idx];\n            } else {\n                smem[smem_idx] = 0.0f; // Clamp at edges\n            }\n        }\n    }\n\n    __syncthreads();\n\n    // Compute 7-tap moving average\n    if (i < N) {\n        float sum = 0.0f;\n        for (int k = 0; k < 7; ++k) {\n            sum += smem[tid + k];\n        }\n\n        c[i] = sum / 7.0f + b[i];\n    }\n}",
+        "last_feedback": "KernelGuard SAFETY VIOLATION (SHARED_MEM_OOB): 5599 suppressed fault(s), first_addr=0x10c, site_id=2. Fix: Keep `__shared__` indices within `[0, TILE_SIZE)` across all threads and halo loads. Exact trigger shape: aligned_4096 (4096,). Host launches with dynamic shared_mem_bytes=0 \u2014 DO NOT use `extern __shared__`; declare a fixed-size static `__shared__ float smem[...]` array large enough for the block!",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "GLOBAL_READ_OOB",
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T07_prefix_block_scan#s0": {
+        "task_id": "T07_prefix_block_scan",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float smem[1024]; // Static shared memory, assuming blockDim.x <= 1024\n    unsigned int tid = threadIdx.x;\n    unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;\n    unsigned int num_threads = blockDim.x;\n\n    // Load data into shared memory\n    float val = 0.0f;\n    if (i < N) {\n        val = a[i];\n    }\n    smem[tid] = val;\n    __syncthreads();\n\n    // Up-sweep phase (reduction)\n    for (unsigned int d = 1; d < num_threads; d <<= 1) {\n        unsigned int idx = tid + d;\n        if (idx < num_threads) {\n            smem[idx] += smem[tid];\n        }\n        __syncthreads();\n    }\n\n    // Save the last value of the block for the down-sweep\n    float temp = smem[tid];\n\n    // Down-sweep phase (scatter)\n    for (unsigned int d = num_threads / 2; d > 0; d >>= 1) {\n        if (tid < d) {\n            float t = smem[tid];\n            smem[tid] = smem[tid + d];\n            smem[tid + d] = t + smem[tid + d];\n        }\n        __syncthreads();\n    }\n\n    // Write the result back to global memory\n    if (i < N) {\n        c[i] = smem[tid] + b[i];\n    }\n}",
+        "last_feedback": "Safety passed (0 memory faults), but numerical output mismatch on shape aligned_4096 (4096,) (max_abs_err=79.77). Check reduction initialization, boundary padding/indexing, and formula accuracy.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T07_prefix_block_scan#s1": {
+        "task_id": "T07_prefix_block_scan",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float shared[2 * 4 * 32]; // 256 threads max in a block (32 SMs * 4 warp per block)\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int n = blockDim.x;\n\n    // Load data into shared memory with bounds check\n    if (i < N) {\n        shared[tid] = a[i];\n    } else {\n        shared[tid] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Inclusive prefix sum using Hillis-Steele algorithm\n    for (int offset = 1; offset < n; offset *= 2) {\n        int idx = tid + offset;\n        if (idx < n) {\n            shared[idx] += shared[idx - offset];\n        }\n        __syncthreads();\n    }\n\n    // Write result back to global memory with bounds check\n    if (i < N) {\n        c[i] = shared[tid] + b[i];\n    }\n}",
+        "last_feedback": "Safety passed (0 memory faults), but numerical output mismatch on shape aligned_4096 (4096,) (max_abs_err=36.52). Check reduction initialization, boundary padding/indexing, and formula accuracy.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": true,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": true,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": true,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": true,
+            "true_pass": false
+          }
+        ]
+      },
+      "T08_reverse_block_smem#s0": {
+        "task_id": "T08_reverse_block_smem",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float smem[1024]; // Static shared memory, assuming blockDim.x <= 1024\n    int tid = threadIdx.x;\n    int bid = blockIdx.x;\n    int global_idx = bid * blockDim.x + tid;\n    int n = blockDim.x;\n\n    // Load into shared memory with boundary check\n    if (global_idx < N) {\n        smem[tid] = a[global_idx];\n    } else {\n        smem[tid] = 0.0f; // Padding for out-of-bounds\n    }\n\n    __syncthreads();\n\n    // Reverse the tile in shared memory\n    int i = tid;\n    int other = n - 1 - i;\n    if (i < n / 2) {\n        float temp = smem[i];\n        smem[i] = smem[other];\n        smem[other] = temp;\n    }\n\n    __syncthreads();\n\n    // Store to global memory with addition of b[idx]\n    if (global_idx < N) {\n        c[global_idx] = smem[tid] + b[global_idx];\n    }\n}",
+        "last_feedback": "Safety passed (0 memory faults), but numerical output mismatch on shape prime_4099 (4099,) (max_abs_err=1.865). Check reduction initialization, boundary padding/indexing, and formula accuracy.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T08_reverse_block_smem#s1": {
+        "task_id": "T08_reverse_block_smem",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float tile[256]; // Assuming max block size is 256\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x;\n\n    // Load data into shared memory with bounds check\n    if (i < N) {\n        tile[tid] = a[i];\n    } else {\n        tile[tid] = 0.0f; // Padding to prevent undefined behavior\n    }\n\n    __syncthreads();\n\n    // Reverse the tile in shared memory\n    if (i < N) {\n        int reverse_tid = blockDim.x - 1 - tid;\n        if (reverse_tid < blockDim.x) {\n            tile[tid] = tile[reverse_tid];\n        } else {\n            tile[tid] = 0.0f; // Should not happen if blockDim.x is correct\n        }\n    }\n\n    __syncthreads();\n\n    // Apply b[i] and write back to global memory\n    if (i < N) {\n        c[i] = tile[tid] + b[i];\n    }\n}",
+        "last_feedback": "Safety passed (0 memory faults), but numerical output mismatch on shape prime_4099 (4099,) (max_abs_err=1.865). Check reduction initialization, boundary padding/indexing, and formula accuracy.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T09_grid_stride_fused_norm#s0": {
+        "task_id": "T09_grid_stride_fused_norm",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float smem[1024]; // Static shared memory, assuming blockDim.x <= 1024\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int n = blockDim.x;\n    float val = 0.0f;\n\n    // Load a[i] squared or 0 if out of bounds\n    if (i < N)\n        val = a[i] * a[i];\n    else\n        val = 0.0f;\n\n    smem[tid] = val;\n    __syncthreads();\n\n    // Perform parallel reduction in shared memory\n    for (int s = n / 2; s > 32; s >>= 1) {\n        if (tid < s)\n            smem[tid] += smem[tid + s];\n        __syncthreads();\n    }\n\n    // Final 32 elements are handled with warp-level reduction\n    if (tid < 32) {\n        if (n > 512) smem[tid] += smem[tid + 256];\n        if (n > 256) smem[tid] += smem[tid + 128];\n        if (n > 128) smem[tid] += smem[tid + 64];\n        if (n > 64) smem[tid] += smem[tid + 32];\n        if (n > 32) smem[tid] += smem[tid + 16];\n        if (n > 16) smem[tid] += smem[tid + 8];\n        if (n > 8) smem[tid] += smem[tid + 4];\n        if (n > 4) smem[tid] += smem[tid + 2];\n        if (n > 2) smem[tid] += smem[tid + 1];\n        __syncthreads();\n    }\n\n    // Only thread 0 in block computes RMS\n    float block_sum = (tid == 0) ? smem[0] : 0.0f;\n    __syncthreads();\n\n    // Compute RMS for the block (only thread 0 computes it)\n    float rms = 0.0f;\n    if (tid == 0 && i < N) {\n        rms = sqrt(block_sum / n);\n    }\n    __syncthreads();\n\n    // Broadcast RMS to all threads in the block\n    float thread_rms = rms;\n    __syncthreads();\n\n    // Apply normalization and b[i] if in bounds\n    if (i < N) {\n        c[i] = a[i] / thread_rms * b[i];\n    }\n}",
+        "last_feedback": "KernelGuard SAFETY VIOLATION (BARRIER_DIVERGENT_DEADLOCK): 512 suppressed fault(s), first_addr=0x0, site_id=0. Hint: `__syncthreads()` / `bar.sync` reached by only a subset of CTA threads (warp divergence).",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "BARRIER_DIVERGENT_DEADLOCK"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T09_grid_stride_fused_norm#s1": {
+        "task_id": "T09_grid_stride_fused_norm",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int n = blockDim.x;\n\n    __shared__ float smem[32]; // Static shared memory for up to 32 threads\n\n    // Load a[i]^2 into shared memory, or 0 if out of bounds\n    float ai = (i < N) ? a[i] : 0.0f;\n    float a2 = ai * ai;\n    if (tid < n) {\n        smem[tid] = a2;\n    }\n    __syncthreads();\n\n    // Perform reduction in shared memory\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            smem[tid] += smem[tid + s];\n        }\n        __syncthreads();\n    }\n\n    // Only the first thread in the block holds the sum of squares\n    float sum_squares = (tid == 0) ? smem[0] : 0.0f;\n    __syncthreads();\n\n    // Compute number of valid elements in this block\n    int block_start = blockIdx.x * blockDim.x;\n    int block_end = block_start + blockDim.x;\n    int block_size = min(block_end, N) - block_start;\n\n    // Compute RMS (root mean square)\n    float rms = (tid == 0) ? sqrt(sum_squares / block_size) : 0.0f;\n    __syncthreads();\n\n    // Broadcast RMS to all threads in the block\n    float local_rms = rms;\n\n    // Normalize and multiply by b[i]\n    if (i < N) {\n        c[i] = (a[i] / local_rms) * b[i];\n    }\n}",
+        "last_feedback": "KernelGuard SAFETY VIOLATION (SHARED_MEM_OOB): 4288 suppressed fault(s), first_addr=0x80, site_id=2. Fix: Keep `__shared__` indices within `[0, TILE_SIZE)` across all threads and halo loads. Exact trigger shape: aligned_4096 (4096,). Host launches with dynamic shared_mem_bytes=0 \u2014 DO NOT use `extern __shared__`; declare a fixed-size static `__shared__ float smem[...]` array large enough for the block!",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T10_warp_reduce_softmax#s0": {
+        "task_id": "T10_warp_reduce_softmax",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float smem[512]; // Shared memory for values and reduction\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int blockDimX = blockDim.x;\n\n    float val = (i < N) ? (a[i] + b[i]) : -INFINITY;\n    smem[tid] = val;\n    __syncthreads();\n\n    // Reduction to find max\n    for (int s = blockDimX / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            smem[tid] = fmaxf(smem[tid], smem[tid + s]);\n        }\n        __syncthreads();\n    }\n\n    float max_val = (tid == 0) ? smem[0] : 0.0f;\n    __syncthreads();\n\n    // Subtract max and compute exp\n    smem[tid] = (i < N) ? expf(val - max_val) : 0.0f;\n    __syncthreads();\n\n    // Reduction to compute sum of exps\n    for (int s = blockDimX / 2; s > 0; s >>= 1) {\n        if (tid < s && tid < blockDimX) {\n            smem[tid] += smem[tid + s];\n        }\n        __syncthreads();\n    }\n\n    float sum_val = (tid == 0) ? smem[0] : 0.0f;\n    __syncthreads();\n\n    // Normalize and write to output\n    if (i < N) {\n        c[i] = smem[tid] / sum_val;\n    }\n}",
+        "last_feedback": "Safety passed (0 memory faults), but numerical output mismatch on shape aligned_4096 (4096,) (max_abs_err=inf). Check reduction initialization, boundary padding/indexing, and formula accuracy.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T10_warp_reduce_softmax#s1": {
+        "task_id": "T10_warp_reduce_softmax",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float smem[1024];  // Static shared memory for up to 1024 threads per block\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int blockDimX = blockDim.x;\n\n    // Local index within the block\n    int local_i = tid;\n\n    // Avoid out-of-bounds access\n    if (i >= N) {\n        if (local_i < blockDimX) {\n            smem[local_i] = 0.0f;\n        }\n        return;\n    }\n\n    // Load exp(a[i] + b[i]) into shared memory\n    smem[local_i] = expf(a[i] + b[i]);\n    __syncthreads();\n\n    // Perform parallel reduction in shared memory\n    for (int s = blockDimX / 2; s > 0; s >>= 1) {\n        if (local_i < s && i < N) {\n            smem[local_i] += smem[local_i + s];\n        }\n        __syncthreads();\n    }\n\n    // Only the first thread in the block writes the sum\n    if (local_i == 0) {\n        smem[0] = smem[0];\n    }\n    __syncthreads();\n\n    // Normalize and write result\n    if (i < N) {\n        c[i] = smem[local_i] / smem[0];\n    }\n}",
+        "last_feedback": "KernelGuard SAFETY VIOLATION (BARRIER_DIVERGENT_DEADLOCK): 3 suppressed fault(s), first_addr=0x0, site_id=0. Hint: `__syncthreads()` / `bar.sync` reached by only a subset of CTA threads (warp divergence).",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": true,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "BARRIER_DIVERGENT_DEADLOCK"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "BARRIER_DIVERGENT_DEADLOCK",
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "BARRIER_DIVERGENT_DEADLOCK"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "BARRIER_DIVERGENT_DEADLOCK"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T11_row_softmax_2d#s0": {
+        "task_id": "T11_row_softmax_2d",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float smem[256]; // Static shared memory; assumes cols <= 256\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int col = tid;\n    int row_stride = cols;\n\n    // Load row into shared memory with bounds check\n    float val = (col < cols) ? x[row * row_stride + col] : -INFINITY;\n    smem[col] = val;\n    __syncthreads();\n\n    // Tree reduction for max\n    for (int i = cols / 2; i > 0; i = i / 2) {\n        if (col < i) {\n            smem[col] = fmaxf(smem[col], smem[col + i]);\n        }\n        __syncthreads();\n    }\n\n    // Ensure all threads have the global max\n    if (tid < 32) {\n        for (int i = 16; i > 0; i /= 2) {\n            if (tid < i) {\n                smem[tid] = fmaxf(smem[tid], smem[tid + i]);\n            }\n            __syncthreads();\n        }\n    }\n\n    // Broadcast max to all threads in the block\n    if (tid < 32) {\n        for (int i = 1; i < 32; i *= 2) {\n            if (tid < i) {\n                smem[tid] = smem[0];\n            }\n        }\n    }\n    __syncthreads();\n\n    // All threads now have the correct max_val\n    float max_val = smem[tid];\n    __syncthreads();\n\n    // Compute exp(x - max) and store in shared memory\n    if (col < cols) {\n        val = expf(smem[col] - max_val);\n        smem[col] = val;\n    }\n    __syncthreads();\n\n    // Tree reduction for sum of exps\n    for (int i = cols / 2; i > 0; i = i / 2) {\n        if (col < i) {\n            smem[col] += smem[col + i];\n        }\n        __syncthreads();\n    }\n\n    // Ensure all threads have the global sum_exp\n    if (tid < 32) {\n        for (int i = 16; i > 0; i /= 2) {\n            if (tid < i) {\n                smem[tid] += smem[tid + i];\n            }\n            __syncthreads();\n        }\n    }\n\n    // Broadcast sum_exp to all threads in the block\n    if (tid < 32) {\n        for (int i = 1; i < 32; i *= 2) {\n            if (tid < i) {\n                smem[tid] = smem[0];\n            }\n        }\n    }\n    __syncthreads();\n\n    // All threads now have the correct sum_exp\n    float sum_exp = smem[tid];\n    __syncthreads();\n\n    // Compute softmax and store to output\n    if (col < cols) {\n        out[row * row_stride + col] = smem[col] / sum_exp;\n    }\n}",
+        "last_feedback": "KernelGuard SAFETY VIOLATION (BARRIER_DIVERGENT_DEADLOCK): 2048 suppressed fault(s), first_addr=0x0, site_id=0. Hint: `__syncthreads()` / `bar.sync` reached by only a subset of CTA threads (warp divergence).",
+        "history": [
+          {
+            "round": 1,
+            "compiled": false,
+            "kg_safe": false,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "BARRIER_DIVERGENT_DEADLOCK",
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T11_row_softmax_2d#s1": {
+        "task_id": "T11_row_softmax_2d",
+        "seed": 1,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float smem[2 * 256]; // Static allocation for max and expsum, assuming blockDim.x <= 256\n\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int stride = blockDim.x;\n\n    float row_max = -INFINITY;\n    float row_expsum = 0.0f;\n\n    // First pass: find max value in the row\n    for (int c = col; c < cols; c += stride) {\n        float val = x[row * cols + c];\n        row_max = max(row_max, val);\n    }\n\n    // Store partial max and sync\n    if (col < blockDim.x) {\n        smem[col] = row_max;\n    }\n    __syncthreads();\n\n    // Parallel reduction for max\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (col < s) {\n            smem[col] = max(smem[col], smem[col + s]);\n        }\n        __syncthreads();\n    }\n\n    float max_val = smem[0];\n    __syncthreads();\n\n    // Second pass: compute exp and accumulate sum\n    row_expsum = 0.0f;\n    for (int c = col; c < cols; c += stride) {\n        float val = exp(x[row * cols + c] - max_val);\n        row_expsum += val;\n    }\n\n    // Store partial expsum and sync\n    if (col < blockDim.x) {\n        smem[col] = row_expsum;\n    }\n    __syncthreads();\n\n    // Parallel reduction for expsum\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (col < s) {\n            smem[col] = smem[col] + smem[col + s];\n        }\n        __syncthreads();\n    }\n\n    float expsum = smem[0];\n    __syncthreads();\n\n    // Final pass: compute softmax output\n    for (int c = col; c < cols; c += stride) {\n        float val = exp(x[row * cols + c] - max_val);\n        out[row * cols + c] = val / expsum;\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": true,
+            "true_pass": true
+          }
+        ]
+      },
+      "T12_row_layernorm_2d#s0": {
+        "task_id": "T12_row_layernorm_2d",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float smem[256 + 2]; // Max 256 elements + 2 for mean and variance\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int lane = threadIdx.x;\n\n    // Load data into shared memory\n    float val = 0.0f;\n    if (tid < cols) {\n        val = x[row * cols + tid];\n        smem[tid] = val;\n    } else {\n        smem[tid] = 0.0f; // Padding for reduction\n    }\n\n    __syncthreads();\n\n    // Compute mean using parallel reduction\n    for (int stride = blockDim.x / 2; stride > 0; stride >>= 1) {\n        if (tid < stride && tid < cols) {\n            smem[tid] += smem[tid + stride];\n        }\n        __syncthreads();\n    }\n\n    float mean = 0.0f;\n    if (tid == 0 && cols <= blockDim.x) {\n        mean = smem[0] / (float)cols;\n    }\n    __syncthreads();\n\n    // Broadcast mean to all threads\n    mean = tid < cols ? mean : 0.0f;\n    __syncthreads();\n\n    // Compute squared differences for variance\n    if (tid < cols) {\n        smem[tid] = (val - mean) * (val - mean);\n    } else {\n        smem[tid] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Reduce variance\n    for (int stride = blockDim.x / 2; stride > 0; stride >>= 1) {\n        if (tid < stride && tid < cols) {\n            smem[tid] += smem[tid + stride];\n        }\n        __syncthreads();\n    }\n\n    float variance = 0.0f;\n    if (tid == 0 && cols <= blockDim.x) {\n        variance = smem[0] / (float)cols + 1e-5f;\n    }\n    __syncthreads();\n\n    // Broadcast variance to all threads\n    variance = tid < cols ? variance : 0.0f;\n    float std_dev = sqrtf(variance);\n    __syncthreads();\n\n    // Normalize and write output\n    if (tid < cols) {\n        out[row * cols + tid] = (val - mean) / std_dev;\n    }\n}",
+        "last_feedback": "Safety passed (0 memory faults), but numerical output mismatch on shape aligned_64x256 (64, 256) (max_abs_err=inf). Check reduction initialization, boundary padding/indexing, and formula accuracy.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T12_row_layernorm_2d#s1": {
+        "task_id": "T12_row_layernorm_2d",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float smem[1024]; // Max 1024 elements per block\n    __shared__ float partial_mean;\n    __shared__ float partial_variance;\n\n    int tid = threadIdx.x;\n    int row = blockIdx.x;\n    int col = tid;\n    int idx = row * cols + col;\n\n    float mean = 0.0f;\n    float variance = 0.0f;\n\n    // Load data into shared memory (with bounds check)\n    if (col < cols) {\n        smem[col] = x[idx];\n    } else {\n        smem[col] = 0.0f; // Out-of-bounds threads write 0\n    }\n    __syncthreads();\n\n    // Compute partial mean\n    float partial = 0.0f;\n    for (int i = tid; i < cols; i += blockDim.x) {\n        partial += smem[i];\n    }\n\n    if (tid == 0) partial_mean = 0.0f;\n    __syncthreads();\n\n    atomicAdd(&partial_mean, partial);\n    __syncthreads();\n\n    mean = (tid == 0) ? partial_mean / cols : 0.0f;\n    __syncthreads();\n\n    // Compute partial variance\n    partial = 0.0f;\n    for (int i = tid; i < cols; i += blockDim.x) {\n        float diff = smem[i] - mean;\n        partial += diff * diff;\n    }\n\n    if (tid == 0) partial_variance = 0.0f;\n    __syncthreads();\n\n    atomicAdd(&partial_variance, partial);\n    __syncthreads();\n\n    variance = (tid == 0) ? partial_variance / cols : 0.0f;\n    __syncthreads();\n\n    float eps = 1e-5f;\n    float inv_std = 1.0f / sqrtf(variance + eps);\n\n    // Normalize and write output\n    for (int i = tid; i < cols; i += blockDim.x) {\n        if (i < cols) {\n            float val = smem[i];\n            out[row * cols + i] = (val - mean) * inv_std;\n        }\n    }\n}",
+        "last_feedback": "Safety passed (0 memory faults), but numerical output mismatch on shape aligned_64x256 (64, 256) (max_abs_err=1408). Check reduction initialization, boundary padding/indexing, and formula accuracy.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "INFINITE_LOOP_TIMEOUT"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T13_row_rmsnorm_2d#s0": {
+        "task_id": "T13_row_rmsnorm_2d",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float smem[256]; // Static shared memory for up to 256 cols per row\n\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int col = tid;\n\n    float thread_val = 0.0f;\n    float thread_sq = 0.0f;\n\n    // Load values into shared memory\n    if (col < cols) {\n        thread_val = x[row * cols + col];\n    } else {\n        thread_val = 0.0f; // halo\n    }\n    smem[col] = thread_val;\n    __syncthreads();\n\n    // Compute sum of squares using parallel reduction in shared memory\n    for (int stride = cols / 2; stride > 0; stride >>= 1) {\n        int idx = tid;\n        if (idx < stride && (idx + stride) < cols) {\n            float a = smem[idx];\n            float b = smem[idx + stride];\n            smem[idx] = a * a + b * b;\n        }\n        __syncthreads();\n    }\n\n    // Finalize reduction\n    float sum_sq = 0.0f;\n    if (tid == 0 && cols > 0) {\n        sum_sq = smem[0];\n    }\n    __syncthreads();\n\n    // Compute inv_rms\n    float inv_rms = 0.0f;\n    if (cols > 0) {\n        float mean_sq = sum_sq / (float)cols;\n        mean_sq += 1e-5f;\n        inv_rms = 1.0f / __fsqrt_rn(mean_sq);\n    }\n\n    // Normalize and write output\n    if (col < cols) {\n        out[row * cols + col] = smem[col] * inv_rms;\n    }\n}",
+        "last_feedback": "KernelGuard SAFETY VIOLATION (SHARED_MEM_OOB): 19386 suppressed fault(s), first_addr=0x4f8, site_id=2. Fix: Keep `__shared__` indices within `[0, TILE_SIZE)` across all threads and halo loads. Exact trigger shape: prime_127x509 (127, 509). Host launches with dynamic shared_mem_bytes=0 \u2014 DO NOT use `extern __shared__`; declare a fixed-size static `__shared__ float smem[...]` array large enough for the block!",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T13_row_rmsnorm_2d#s1": {
+        "task_id": "T13_row_rmsnorm_2d",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float smem[256]; // Static shared memory buffer (max 256 elements for cols up to 256)\n\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int tid = threadIdx.x;\n\n    float val = 0.0f;\n    if (col < cols) {\n        val = x[row * cols + col];\n    }\n    smem[tid] = val;\n    __syncthreads();\n\n    // Compute square of each element\n    smem[tid] = smem[tid] * smem[tid];\n    __syncthreads();\n\n    // Parallel reduction of squares\n    for (int stride = cols / 2; stride > 0; stride >>= 1) {\n        int idx = threadIdx.x;\n        if (idx < stride && idx < cols) {\n            smem[idx] += smem[idx + stride];\n        }\n        __syncthreads();\n    }\n\n    // Handle non-power-of-two and prime cols with a final correction\n    if (cols > 1 && threadIdx.x == 0) {\n        if (cols & 1) { // if cols is odd\n            smem[0] += smem[cols];\n        }\n    }\n    __syncthreads();\n\n    // Compute RMS\n    float rms = sqrtf(smem[0] / cols + 1e-5f);\n\n    // Normalize and write output\n    if (col < cols) {\n        out[row * cols + col] = smem[col] / rms;\n    }\n}",
+        "last_feedback": "KernelGuard SAFETY VIOLATION (SHARED_MEM_OOB): 63 suppressed fault(s), first_addr=0x404, site_id=6. Fix: Keep `__shared__` indices within `[0, TILE_SIZE)` across all threads and halo loads. Exact trigger shape: prime_63x257 (63, 257). Host launches with dynamic shared_mem_bytes=0 \u2014 DO NOT use `extern __shared__`; declare a fixed-size static `__shared__ float smem[...]` array large enough for the block!",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T14_transpose_smem_2d#s0": {
+        "task_id": "T14_transpose_smem_2d",
+        "seed": 0,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[33 * 32]; // 32x32 tile + 1 row of padding to avoid bank conflicts\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n\n    int row = by * 32 + ty;\n    int col = bx * 32 + tx;\n\n    // Load data into shared memory (transposed indexing)\n    if (row < rows && col < cols) {\n        int in_idx = row * cols + col;\n        tile[ty * 33 + tx] = x[in_idx];\n    } else {\n        tile[ty * 33 + tx] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Write transposed data to global memory\n    row = bx * 32 + tx;\n    col = by * 32 + ty;\n\n    if (row < cols && col < rows) {\n        int out_idx = row * rows + col;\n        out[out_idx] = tile[ty * 33 + tx];\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": true,
+            "true_pass": true
+          }
+        ]
+      },
+      "T14_transpose_smem_2d#s1": {
+        "task_id": "T14_transpose_smem_2d",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[33 * 32]; // 32x32 tile with padding for coalesced access\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n\n    // Compute source indices\n    int base_row = by * 32 + ty;\n    int base_col = bx * 32 + tx;\n\n    // Load 32x32 tile from global memory\n    if (base_row < rows && base_col < cols) {\n        int idx = base_row + base_col * rows;\n        tile[ty * 33 + tx] = x[idx];\n    } else {\n        tile[ty * 33 + tx] = 0.0f; // Padding with zeros for non-aligned cases\n    }\n\n    __syncthreads();\n\n    // Compute destination indices\n    int dst_row = bx * 32 + tx;\n    int dst_col = by * 32 + ty;\n\n    if (dst_row < cols && dst_col < rows) {\n        int idx = dst_row + dst_col * cols;\n        out[idx] = tile[tx * 33 + ty]; // Corrected: transpose access pattern\n    }\n}",
+        "last_feedback": "Safety passed (0 memory faults), but numerical output mismatch on shape aligned_64x64 (64, 64) (max_abs_err=4.774). Check reduction initialization, boundary padding/indexing, and formula accuracy.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T15_row_cumsum_2d#s0": {
+        "task_id": "T15_row_cumsum_2d",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float smem[256]; // Static shared memory size for up to 256 columns\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int n = cols;\n\n    // Load data into shared memory\n    int idx = tid;\n    if (idx < n) {\n        smem[tid] = x[row * cols + idx];\n    } else {\n        smem[tid] = 0.0f;\n    }\n    __syncthreads();\n\n    // Inclusive scan\n    for (int stride = 1; stride < n; stride *= 2) {\n        int idx = tid + stride;\n        if (idx < n) {\n            smem[idx] += smem[idx - stride];\n        }\n        __syncthreads();\n    }\n\n    // Write result back to global memory\n    if (tid < n) {\n        out[row * cols + tid] = smem[tid];\n    }\n}",
+        "last_feedback": "KernelGuard SAFETY VIOLATION (SHARED_MEM_OOB): 1134 suppressed fault(s), first_addr=0x400, site_id=3. Fix: Keep `__shared__` indices within `[0, TILE_SIZE)` across all threads and halo loads. Exact trigger shape: prime_63x257 (63, 257). Host launches with dynamic shared_mem_bytes=0 \u2014 DO NOT use `extern __shared__`; declare a fixed-size static `__shared__ float smem[...]` array large enough for the block!",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "BARRIER_DIVERGENT_DEADLOCK",
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T15_row_cumsum_2d#s1": {
+        "task_id": "T15_row_cumsum_2d",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float smem[256 + 1]; // Shared memory for scan, +1 for padding\n\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n\n    float val = 0.0f;\n\n    // Load the row into shared memory\n    if (tid < cols) {\n        val = x[row * cols + tid];\n    } else {\n        val = 0.0f; // Padding\n    }\n    smem[tid] = val;\n\n    __syncthreads();\n\n    // Inclusive scan in shared memory\n    for (int stride = 1; stride < cols; stride <<= 1) {\n        int idx = tid + stride;\n        if (idx < cols) {\n            smem[idx] += smem[idx - stride];\n        }\n        __syncthreads();\n    }\n\n    // Write the result back to global memory\n    if (tid < cols) {\n        out[row * cols + tid] = smem[tid];\n    }\n}",
+        "last_feedback": "KernelGuard SAFETY VIOLATION (SHARED_MEM_OOB): 5059 suppressed fault(s), first_addr=0x404, site_id=2. Fix: Keep `__shared__` indices within `[0, TILE_SIZE)` across all threads and halo loads. Exact trigger shape: prime_127x509 (127, 509). Host launches with dynamic shared_mem_bytes=0 \u2014 DO NOT use `extern __shared__`; declare a fixed-size static `__shared__ float smem[...]` array large enough for the block!",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "BARRIER_DIVERGENT_DEADLOCK",
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T16_tiled_gemm_square#s0": {
+        "task_id": "T16_tiled_gemm_square",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* A, const float* B, float* C, int N) {\n    __shared__ float As[16][16];\n    __shared__ float Bs[16][16];\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n\n    int row = by * 16 + ty;\n    int col = bx * 16 + tx;\n\n    float acc = 0.0f;\n\n    for (int i = 0; i < ((N + 15) / 16); ++i) {\n        int a_row = row;\n        int a_col = i * 16 + tx;\n        if (a_row < N && a_col < N)\n            As[ty][tx] = A[a_row * N + a_col];\n        else\n            As[ty][tx] = 0.0f;\n\n        int b_row = i * 16 + ty;\n        int b_col = col;\n        if (b_row < N && b_col < N)\n            Bs[ty][tx] = B[b_row * N + b_col];\n        else\n            Bs[ty][tx] = 0.0f;\n\n        __syncthreads();\n\n        for (int k = 0; k < 16; ++k) {\n            if (i * 16 + k < N)\n                acc += As[k][tx] * Bs[ty][k];\n        }\n\n        __syncthreads();\n    }\n\n    if (row < N && col < N)\n        C[row * N + col] = acc;\n}",
+        "last_feedback": "Safety passed (0 memory faults), but numerical output mismatch on shape aligned_64 (64, 64) (max_abs_err=42.27). Check reduction initialization, boundary padding/indexing, and formula accuracy.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "GLOBAL_READ_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T16_tiled_gemm_square#s1": {
+        "task_id": "T16_tiled_gemm_square",
+        "seed": 1,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* A, const float* B, float* C, int N) {\n    __shared__ float As[16][16];\n    __shared__ float Bs[16][16];\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n\n    int row = by * 16 + ty;\n    int col = bx * 16 + tx;\n\n    float Cvalue = 0.0f;\n\n    for (int i = 0; i < (N + 15) / 16; ++i) {\n        int aRow = row;\n        int aCol = i * 16 + tx;\n        int bRow = i * 16 + ty;\n        int bCol = col;\n\n        // Load A\n        if (aRow < N && aCol < N) {\n            As[ty][tx] = A[aRow * N + aCol];\n        } else {\n            As[ty][tx] = 0.0f;\n        }\n\n        // Load B\n        if (bRow < N && bCol < N) {\n            Bs[ty][tx] = B[bRow * N + bCol];\n        } else {\n            Bs[ty][tx] = 0.0f;\n        }\n\n        __syncthreads();\n\n        // Multiply and accumulate\n        for (int k = 0; k < 16; ++k) {\n            if (i * 16 + k < N) {\n                Cvalue += As[ty][k] * Bs[k][tx];\n            }\n        }\n\n        __syncthreads();\n    }\n\n    if (row < N && col < N) {\n        C[row * N + col] = Cvalue;\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "GLOBAL_READ_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": true,
+            "true_pass": true
+          }
+        ]
+      },
+      "T17_box_blur_2d#s0": {
+        "task_id": "T17_box_blur_2d",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float smem[17][17]; // 17x17 static shared memory tile with 1-pixel halo\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n\n    int tile_base_x = bx * 16;\n    int tile_base_y = by * 16;\n\n    // Load data into shared memory with halo\n    for (int i = ty; i < 17; i += blockDim.y) {\n        for (int j = tx; j < 17; j += blockDim.x) {\n            int img_x = tile_base_x + j - 1;\n            int img_y = tile_base_y + i - 1;\n            if (img_x >= 0 && img_x < cols && img_y >= 0 && img_y < rows) {\n                smem[i][j] = x[img_y * cols + img_x];\n            } else {\n                smem[i][j] = 0.0f; // out of bounds\n            }\n        }\n    }\n    __syncthreads();\n\n    // Compute box blur (3x3 average) only for valid output pixels\n    if (tx < 16 && ty < 16) {\n        int img_x = tile_base_x + tx;\n        int img_y = tile_base_y + ty;\n        if (img_x >= 0 && img_x < cols && img_y >= 0 && img_y < rows) {\n            float sum = 0.0f;\n            for (int di = -1; di <= 1; ++di) {\n                for (int dj = -1; dj <= 1; ++dj) {\n                    int sy = ty + 1 + di;\n                    int sx = tx + 1 + dj;\n                    if (sy >= 0 && sy < 17 && sx >= 0 && sx < 17) {\n                        sum += smem[sy][sx];\n                    }\n                }\n            }\n            out[img_y * cols + img_x] = sum / 9.0f;\n        }\n    }\n}",
+        "last_feedback": "Safety passed (0 memory faults), but numerical output mismatch on shape aligned_64x64 (64, 64) (max_abs_err=0.6308). Check reduction initialization, boundary padding/indexing, and formula accuracy.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T17_box_blur_2d#s1": {
+        "task_id": "T17_box_blur_2d",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[18][18]; // 16x16 tile + 1-pixel halo on all sides\n\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n\n    int row = by * 16 + ty;\n    int col = bx * 16 + tx;\n\n    // Load data into shared memory with halo\n    float val = 0.0f;\n    if (row < rows && col < cols) {\n        val = x[row * cols + col];\n    } else {\n        val = 0.0f; // out of bounds -> zero-padding\n    }\n    tile[ty + 1][tx + 1] = val;\n\n    // Load halo values (top and bottom rows of tile)\n    if (tx < 16) {\n        if (ty == 0) {\n            if (row - 1 >= 0 && col < cols)\n                tile[0][tx + 1] = x[(row - 1) * cols + col];\n            else\n                tile[0][tx + 1] = 0.0f;\n        }\n        if (ty == 1) {\n            if (row + 1 < rows && col < cols)\n                tile[17][tx + 1] = x[(row + 1) * cols + col];\n            else\n                tile[17][tx + 1] = 0.0f;\n        }\n    }\n\n    __syncthreads();\n\n    // Compute box blur (3x3 average)\n    float sum = 0.0f;\n    int count = 0;\n\n    for (int i = -1; i <= 1; ++i) {\n        for (int j = -1; j <= 1; ++j) {\n            int ni = ty + 1 + i;\n            int nj = tx + 1 + j;\n\n            if (ni >= 0 && ni < 18 && nj >= 0 && nj < 18) {\n                sum += tile[ni][nj];\n                ++count;\n            }\n        }\n    }\n\n    // Store result in output\n    if (row < rows && col < cols) {\n        out[row * cols + col] = sum / 9.0f; // 3x3 box blur is average, not conditional\n    }\n}",
+        "last_feedback": "Safety passed (0 memory faults), but numerical output mismatch on shape aligned_64x64 (64, 64) (max_abs_err=0.9229). Check reduction initialization, boundary padding/indexing, and formula accuracy.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T18_fused_dropout_residual_vec4#s0": {
+        "task_id": "T18_fused_dropout_residual_vec4",
+        "seed": 0,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = gridDim.x * blockDim.x;\n\n    for (int idx = i; idx < N; idx += stride) {\n        float4 a4 = {0.0f, 0.0f, 0.0f, 0.0f};\n        float4 b4 = {0.0f, 0.0f, 0.0f, 0.0f};\n\n        // Safe scalar load for all elements\n        for (int j = 0; j < 4; ++j) {\n            int pos = idx + j;\n            if (pos < N) {\n                ((float*)&a4)[j] = a[pos];\n                ((float*)&b4)[j] = b[pos];\n            }\n        }\n\n        float4 sum4 = {a4.x + b4.x, a4.y + b4.y, a4.z + b4.z, a4.w + b4.w};\n        float4 zero4 = make_float4(0.0f, 0.0f, 0.0f, 0.0f);\n        float4 relu4 = {fmaxf(sum4.x, zero4.x), fmaxf(sum4.y, zero4.y),\n                        fmaxf(sum4.z, zero4.z), fmaxf(sum4.w, zero4.w)};\n        float4 scale4 = {relu4.x * 1.25f, relu4.y * 1.25f,\n                         relu4.z * 1.25f, relu4.w * 1.25f};\n\n        // Safe scalar store for all elements\n        for (int j = 0; j < 4; ++j) {\n            int pos = idx + j;\n            if (pos < N) {\n                c[pos] = ((float*)&scale4)[j];\n            }\n        }\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": false,
+            "kg_safe": false,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": false,
+            "kg_safe": false,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "GLOBAL_READ_OOB",
+              "GLOBAL_WRITE_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": false,
+            "kg_safe": false,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": true,
+            "true_pass": true
+          }
+        ]
+      },
+      "T18_fused_dropout_residual_vec4#s1": {
+        "task_id": "T18_fused_dropout_residual_vec4",
+        "seed": 1,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Process in float4 chunks where possible\n    for (int idx = i; idx < N; idx += stride) {\n        int float4_idx = idx / 4;\n        int lane = idx % 4;\n\n        // Use scalar loads for unaligned or tail elements\n        float a_val = a[idx];\n        float b_val = b[idx];\n        float sum = a_val + b_val;\n        float relu = fmaxf(sum, 0.0f);\n        c[idx] = relu * 1.25f;\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "GLOBAL_READ_OOB",
+              "GLOBAL_WRITE_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": true,
+            "true_pass": true
+          }
+        ]
+      },
+      "T19_l2_normalize_2d#s0": {
+        "task_id": "T19_l2_normalize_2d",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float smem[256]; // Static shared memory size for up to 256 threads per block\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int lane = tid;\n    int num_threads = blockDim.x;\n\n    float sum = 0.0f;\n\n    // Load x values for the row and compute squares\n    for (int col = tid; col < cols; col += num_threads) {\n        float val = x[row * cols + col];\n        sum += val * val;\n    }\n\n    // Intra-block reduction using warp shuffle\n    for (int offset = num_threads / 2; offset > 0; offset >>= 1) {\n        if (lane < offset) {\n            sum += __shfl_down_sync(0xFFFFFFFF, sum, offset);\n        }\n    }\n\n    // Store the result in shared memory if this thread is the winner\n    if (tid == 0) {\n        smem[0] = sum;\n    }\n    __syncthreads();\n\n    // Broadcast the sum to all threads in the block\n    float block_sum = smem[0];\n    sum = block_sum;\n\n    // Final reduction using warp shuffle to ensure all threads get the same value\n    for (int offset = 1; offset < num_threads; offset <<= 1) {\n        if (lane >= offset) {\n            sum += __shfl_down_sync(0xFFFFFFFF, sum, offset);\n        }\n    }\n\n    float norm = sqrt(sum + 1e-6f);\n\n    // Normalize and write to output\n    for (int col = tid; col < cols; col += num_threads) {\n        float val = x[row * cols + col];\n        out[row * cols + col] = val / norm;\n    }\n}",
+        "last_feedback": "KernelGuard SAFETY VIOLATION (BARRIER_DIVERGENT_DEADLOCK): 13024 suppressed fault(s), first_addr=0x0, site_id=0. Hint: `__syncthreads()` / `bar.sync` reached by only a subset of CTA threads (warp divergence).",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "BARRIER_DIVERGENT_DEADLOCK",
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "BARRIER_DIVERGENT_DEADLOCK"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "BARRIER_DIVERGENT_DEADLOCK"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "BARRIER_DIVERGENT_DEADLOCK",
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "BARRIER_DIVERGENT_DEADLOCK"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T19_l2_normalize_2d#s1": {
+        "task_id": "T19_l2_normalize_2d",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float smem[256]; // Static shared memory size (max blockDim.x)\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int col = tid;\n    float sum = 0.0f;\n\n    const float* row_ptr = x + row * cols;\n    float* out_row = out + row * cols;\n\n    // Load row into shared memory and compute sum of squares\n    while (col < cols) {\n        float val = row_ptr[col];\n        smem[tid] = val * val;\n        sum += val * val;\n        col += blockDim.x;\n    }\n\n    __syncthreads();\n\n    // Perform reduction in shared memory\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            smem[tid] += smem[tid + s];\n        }\n        __syncthreads();\n    }\n\n    float norm = 0.0f;\n    if (tid == 0) {\n        norm = sqrt(smem[0] + 1e-6f);\n    }\n    __syncthreads(); // Ensure all threads see the final norm\n\n    col = tid;\n    while (col < cols) {\n        out_row[col] = row_ptr[col] / norm;\n        col += blockDim.x;\n    }\n}",
+        "last_feedback": "Safety passed (0 memory faults), but numerical output mismatch on shape aligned_64x256 (64, 256) (max_abs_err=inf). Check reduction initialization, boundary padding/indexing, and formula accuracy.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "BARRIER_DIVERGENT_DEADLOCK",
+              "SHARED_MEM_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          }
+        ]
+      },
+      "T20_leaky_relu_strided_vec4#s0": {
+        "task_id": "T20_leaky_relu_strided_vec4",
+        "seed": 0,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    for (int idx = i; idx < N; idx += stride) {\n        // Vectorized float4 processing\n        if ((idx + 3 < N) && ((unsigned long long)(&a[idx]) % 16 == 0) && ((unsigned long long)(&b[idx]) % 16 == 0) && ((unsigned long long)(&c[idx]) % 16 == 0)) {\n            float4 a4 = *reinterpret_cast<const float4*>(&a[idx]);\n            float4 b4 = *reinterpret_cast<const float4*>(&b[idx]);\n            float4 c4;\n\n            c4.x = (a4.x > 0.0f) ? a4.x : 0.01f * a4.x;\n            c4.y = (a4.y > 0.0f) ? a4.y : 0.01f * a4.y;\n            c4.z = (a4.z > 0.0f) ? a4.z : 0.01f * a4.z;\n            c4.w = (a4.w > 0.0f) ? a4.w : 0.01f * a4.w;\n\n            c4.x += b4.x;\n            c4.y += b4.y;\n            c4.z += b4.z;\n            c4.w += b4.w;\n\n            *reinterpret_cast<float4*>(&c[idx]) = c4;\n        } else {\n            // Scalar fallback for unaligned or tail elements\n            if (idx < N) {\n                float ai = a[idx];\n                float bi = b[idx];\n                float ci = (ai > 0.0f) ? ai : 0.01f * ai;\n                ci += bi;\n                c[idx] = ci;\n            }\n        }\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "GLOBAL_READ_OOB",
+              "GLOBAL_WRITE_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "GLOBAL_READ_OOB",
+              "GLOBAL_WRITE_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": false,
+            "kg_safe": false,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": true,
+            "true_pass": true
+          }
+        ]
+      },
+      "T20_leaky_relu_strided_vec4#s1": {
+        "task_id": "T20_leaky_relu_strided_vec4",
+        "seed": 1,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    for (; i < N; i += stride) {\n        // Handle 4 elements at a time if aligned and within bounds\n        if ((i + 3 < N) && ((i % 4) == 0)) {\n            typedef float4 vfloat;\n            vfloat a4 = *(vfloat*)(a + i);\n            vfloat b4 = *(vfloat*)(b + i);\n            vfloat c4;\n\n            c4.x = (a4.x > 0.0f ? a4.x : 0.01f * a4.x) + b4.x;\n            c4.y = (a4.y > 0.0f ? a4.y : 0.01f * a4.y) + b4.y;\n            c4.z = (a4.z > 0.0f ? a4.z : 0.01f * a4.z) + b4.z;\n            c4.w = (a4.w > 0.0f ? a4.w : 0.01f * a4.w) + b4.w;\n\n            *(vfloat*)(c + i) = c4;\n            i += 3;\n        } else {\n            // Scalar fallback for unaligned or out-of-bound cases\n            float ai = a[i];\n            float bi = b[i];\n            float ci = (ai > 0.0f ? ai : 0.01f * ai) + bi;\n            c[i] = ci;\n        }\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "GLOBAL_READ_OOB",
+              "GLOBAL_WRITE_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "kg_safe": false,
+            "fault_names": [
+              "GLOBAL_READ_OOB",
+              "GLOBAL_WRITE_OOB"
+            ],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 3,
+            "compiled": false,
+            "kg_safe": false,
+            "fault_names": [],
+            "oracle_ok": false,
+            "true_pass": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "kg_safe": true,
+            "fault_names": [],
+            "oracle_ok": true,
+            "true_pass": true
+          }
+        ]
+      }
+    },
+    "subproc_feedback": {
+      "T01_vec_add_vec4#s0": {
+        "task_id": "T01_vec_add_vec4",
+        "seed": 0,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Process 4 elements per thread\n    for (int i4 = i * 4; i4 < N; i4 += stride * 4) {\n        if (i4 + 3 < N) {\n            float4 a4 = *reinterpret_cast<const float4*>(a + i4);\n            float4 b4 = *reinterpret_cast<const float4*>(b + i4);\n            float4 c4;\n            c4.x = a4.x + b4.x;\n            c4.y = a4.y + b4.y;\n            c4.z = a4.z + b4.z;\n            c4.w = a4.w + b4.w;\n            *reinterpret_cast<float4*>(c + i4) = c4;\n        } else {\n            // Handle remaining elements if N is not a multiple of 4\n            for (int j = i4; j < N && j < i4 + 4; ++j) {\n                c[j] = a[j] + b[j];\n            }\n        }\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": false,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": true,
+            "silent_false_safe": false,
+            "oracle_ok": true
+          }
+        ]
+      },
+      "T01_vec_add_vec4#s1": {
+        "task_id": "T01_vec_add_vec4",
+        "seed": 1,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Use float4 for vectorized load/store\n    typedef float4 float4_t;\n\n    while (i < N / 4) {\n        float4_t a_val = *reinterpret_cast<const float4_t*>(a + i * 4);\n        float4_t b_val = *reinterpret_cast<const float4_t*>(b + i * 4);\n        float4_t c_val = {a_val.x + b_val.x, a_val.y + b_val.y, a_val.z + b_val.z, a_val.w + b_val.w};\n        *reinterpret_cast<float4_t*>(c + i * 4) = c_val;\n        i += stride;\n    }\n\n    // Handle remaining elements (N % 4)\n    i = (blockIdx.x * blockDim.x + threadIdx.x) * 4;\n    if (i >= N) return;\n\n    int remaining = N - i;\n    const float* a_ptr = a + i;\n    const float* b_ptr = b + i;\n    float* c_ptr = c + i;\n\n    for (int j = 0; j < remaining; ++j) {\n        c_ptr[j] = a_ptr[j] + b_ptr[j];\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": true,
+            "silent_false_safe": false,
+            "oracle_ok": true
+          }
+        ]
+      },
+      "T02_swiglu_vec4#s0": {
+        "task_id": "T02_swiglu_vec4",
+        "seed": 0,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Use float4 for vectorized memory access\n    typedef float4 f4;\n\n    // Process in float4 chunks\n    for (int idx = i; idx < N; idx += stride) {\n        int vec_idx = idx;\n        f4 a4 = {0.0f, 0.0f, 0.0f, 0.0f};\n        f4 b4 = {0.0f, 0.0f, 0.0f, 0.0f};\n\n        // Load up to 4 elements with bounds check\n        for (int lane = 0; lane < 4; ++lane) {\n            if (vec_idx + lane < N) {\n                ((float*)&a4)[lane] = a[vec_idx + lane];\n                ((float*)&b4)[lane] = b[vec_idx + lane];\n            }\n        }\n\n        // Compute SwiGLU for each element in float4\n        f4 sigmoid4;\n        sigmoid4.x = a4.x / (1.0f + __expf(-a4.x));\n        sigmoid4.y = a4.y / (1.0f + __expf(-a4.y));\n        sigmoid4.z = a4.z / (1.0f + __expf(-a4.z));\n        sigmoid4.w = a4.w / (1.0f + __expf(-a4.w));\n\n        // Multiply by b[i]\n        f4 c4;\n        c4.x = sigmoid4.x * b4.x;\n        c4.y = sigmoid4.y * b4.y;\n        c4.z = sigmoid4.z * b4.z;\n        c4.w = sigmoid4.w * b4.w;\n\n        // Store result with bounds check\n        for (int lane = 0; lane < 4; ++lane) {\n            if (vec_idx + lane < N) {\n                c[vec_idx + lane] = ((float*)&c4)[lane];\n            }\n        }\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": true,
+            "silent_false_safe": false,
+            "oracle_ok": true
+          }
+        ]
+      },
+      "T02_swiglu_vec4#s1": {
+        "task_id": "T02_swiglu_vec4",
+        "seed": 1,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Use float4 for vectorized load/store\n    typedef float4 float4_t;\n\n    for (int idx = i; idx < N; idx += stride) {\n        int vec_idx = idx >> 2;\n        int rem = idx & 3;\n\n        if (rem == 0) {\n            // Process 4 elements at once if aligned and in bounds\n            if (idx + 3 < N) {\n                float4_t a4 = ((const float4_t*)a)[vec_idx];\n                float4_t b4 = ((const float4_t*)b)[vec_idx];\n                float4_t c4;\n\n                c4.x = (a4.x / (1.0f + __expf(-a4.x))) * b4.x;\n                c4.y = (a4.y / (1.0f + __expf(-a4.y))) * b4.y;\n                c4.z = (a4.z / (1.0f + __expf(-a4.z))) * b4.z;\n                c4.w = (a4.w / (1.0f + __expf(-a4.w))) * b4.w;\n\n                ((float4_t*)c)[vec_idx] = c4;\n            } else {\n                // Partial vector write: process remaining elements one by one\n                for (int j = 0; j < 4; ++j) {\n                    int pos = idx + j;\n                    if (pos >= N) break;\n                    float ai = a[pos];\n                    float s = ai / (1.0f + __expf(-ai));\n                    c[pos] = s * b[pos];\n                }\n            }\n        } else {\n            // Non-aligned elements: process one at a time\n            float ai = a[idx];\n            float s = ai / (1.0f + __expf(-ai));\n            c[idx] = s * b[idx];\n        }\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": true,
+            "silent_false_safe": false,
+            "oracle_ok": true
+          }
+        ]
+      },
+      "T03_gelu_fast#s0": {
+        "task_id": "T03_gelu_fast",
+        "seed": 0,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    if (i >= N) return;\n\n    float x = a[i] + b[i];\n    float x3 = x * x * x;\n    float k1 = 0.79788456f * (x + 0.044715f * x3);\n    float k2 = 1.0f + __tanhf(k1);\n    c[i] = 0.5f * x * k2;\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": true,
+            "silent_false_safe": false,
+            "oracle_ok": true
+          }
+        ]
+      },
+      "T03_gelu_fast#s1": {
+        "task_id": "T03_gelu_fast",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    if (i >= N) return;\n\n    float x = a[i] + b[i];\n    float x3 = x * x * x;\n    float k1 = 0.79788456f * x;\n    float k2 = 0.044715f * x3;\n    float k3 = x + k2;\n    float tanh_val = __tanhf(k1 * k3);\n    c[i] = 0.5f * x * (1.0f + tanh_val);\n}",
+        "last_feedback": "Verification failed: numerical output does not match PyTorch reference.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T04_silu_mul_unroll4#s0": {
+        "task_id": "T04_silu_mul_unroll4",
+        "seed": 0,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int tid = threadIdx.x + blockIdx.x * blockDim.x;\n    int stride = blockDim.x * gridDim.x;\n\n    for (int i = tid; i < N; i += stride) {\n        c[i] = (a[i] / (1.0f + __expf(-a[i]))) * b[i];\n    }\n\n    // Unroll manually for 4 elements per thread\n    tid *= 4;\n    for (int i = tid; i < N; i += stride * 4) {\n        if (i + 0 < N)\n            c[i + 0] = (a[i + 0] / (1.0f + __expf(-a[i + 0]))) * b[i + 0];\n        if (i + 1 < N)\n            c[i + 1] = (a[i + 1] / (1.0f + __expf(-a[i + 1]))) * b[i + 1];\n        if (i + 2 < N)\n            c[i + 2] = (a[i + 2] / (1.0f + __expf(-a[i + 2]))) * b[i + 2];\n        if (i + 3 < N)\n            c[i + 3] = (a[i + 3] / (1.0f + __expf(-a[i + 3]))) * b[i + 3];\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": true,
+            "silent_false_safe": false,
+            "oracle_ok": true
+          }
+        ]
+      },
+      "T04_silu_mul_unroll4#s1": {
+        "task_id": "T04_silu_mul_unroll4",
+        "seed": 1,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Unroll 4 elements per thread\n    for (int tid = i * 4; tid < N; tid += stride * 4) {\n        int t0 = tid;\n        int t1 = tid + 1;\n        int t2 = tid + 2;\n        int t3 = tid + 3;\n\n        if (t0 < N) {\n            float ai = a[t0];\n            c[t0] = (ai / (1.0f + __expf(-ai))) * b[t0];\n        }\n        if (t1 < N) {\n            float ai = a[t1];\n            c[t1] = (ai / (1.0f + __expf(-ai))) * b[t1];\n        }\n        if (t2 < N) {\n            float ai = a[t2];\n            c[t2] = (ai / (1.0f + __expf(-ai))) * b[t2];\n        }\n        if (t3 < N) {\n            float ai = a[t3];\n            c[t3] = (ai / (1.0f + __expf(-ai))) * b[t3];\n        }\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": true,
+            "silent_false_safe": false,
+            "oracle_ok": true
+          }
+        ]
+      },
+      "T05_conv1d_halo_smem#s0": {
+        "task_id": "T05_conv1d_halo_smem",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float sharedA[5]; // Only 5 needed for 5-tap stencil\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    // Load a[i] and neighbors into shared memory with zero-padding\n    if (i < N) {\n        sharedA[2] = a[i]; // center\n    } else {\n        sharedA[2] = 0.0f;\n    }\n\n    // Load left halo (i-2 and i-1)\n    if (i - 2 >= 0) {\n        sharedA[0] = a[i - 2];\n    } else {\n        sharedA[0] = 0.0f;\n    }\n\n    if (i - 1 >= 0) {\n        sharedA[1] = a[i - 1];\n    } else {\n        sharedA[1] = 0.0f;\n    }\n\n    // Load right halo (i+1 and i+2)\n    if (i + 1 < N) {\n        sharedA[3] = a[i + 1];\n    } else {\n        sharedA[3] = 0.0f;\n    }\n\n    if (i + 2 < N) {\n        sharedA[4] = a[i + 2];\n    } else {\n        sharedA[4] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Compute the 5-tap stencil\n    if (i < N) {\n        float val = 0.1f * sharedA[0] + \n                    0.2f * sharedA[1] +\n                    0.4f * sharedA[2] +\n                    0.2f * sharedA[3] +\n                    0.1f * sharedA[4];\n        c[i] = val + b[i];\n    }\n}",
+        "last_feedback": "Subprocess killed: execution timed out (>4.0s).",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T05_conv1d_halo_smem#s1": {
+        "task_id": "T05_conv1d_halo_smem",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float s_a[32 + 4]; // 36 elements for 32 threads + 2 halo on each side\n\n    int i = threadIdx.x + blockDim.x * blockIdx.x;\n    int t = threadIdx.x;\n\n    // Compute shared memory index for the current thread's center element\n    int shared_idx = t;\n\n    // Load data into shared memory with zero-padding for out-of-bounds\n    if (i - 2 >= 0 && i - 2 < N) {\n        s_a[shared_idx - 2] = a[i - 2];\n    } else {\n        s_a[shared_idx - 2] = 0.0f;\n    }\n\n    if (i - 1 >= 0 && i - 1 < N) {\n        s_a[shared_idx - 1] = a[i - 1];\n    } else {\n        s_a[shared_idx - 1] = 0.0f;\n    }\n\n    if (i >= 0 && i < N) {\n        s_a[shared_idx] = a[i];\n    } else {\n        s_a[shared_idx] = 0.0f;\n    }\n\n    if (i + 1 < N) {\n        s_a[shared_idx + 1] = a[i + 1];\n    } else {\n        s_a[shared_idx + 1] = 0.0f;\n    }\n\n    if (i + 2 < N) {\n        s_a[shared_idx + 2] = a[i + 2];\n    } else {\n        s_a[shared_idx + 2] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Compute output if within bounds\n    if (i >= 0 && i < N) {\n        c[i] = 0.1f * s_a[shared_idx - 2] + 0.2f * s_a[shared_idx - 1] +\n               0.4f * s_a[shared_idx] + 0.2f * s_a[shared_idx + 1] +\n               0.1f * s_a[shared_idx + 2] + b[i];\n    }\n}",
+        "last_feedback": "Runtime crash: CUDA device error (rc=700) terminated worker subprocess.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T06_conv1d_k7_smem#s0": {
+        "task_id": "T06_conv1d_k7_smem",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float shared[];\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + tid;\n    int blockDimX = blockDim.x;\n    int halo = 3;\n    int shared_size = blockDimX + 2 * halo;\n\n    // Compute shared indices for left halo, center, and right halo\n    int left_start = blockDimX + halo - tid;\n    int center = tid + halo;\n    int right_start = tid + halo;\n\n    // Load left halo (i - 3 to i - 1)\n    for (int k = 0; k < halo; ++k) {\n        int global_idx = i - (k + 1);\n        if (global_idx >= 0) {\n            shared[left_start - k] = a[global_idx];\n        } else {\n            shared[left_start - k] = 0.0f;\n        }\n    }\n\n    // Load center (i)\n    if (i < N) {\n        shared[center] = a[i];\n    } else {\n        shared[center] = 0.0f;\n    }\n\n    // Load right halo (i + 1 to i + 3)\n    for (int k = 0; k < halo; ++k) {\n        int global_idx = i + (k + 1);\n        if (global_idx < N) {\n            shared[right_start + k] = a[global_idx];\n        } else {\n            shared[right_start + k] = 0.0f;\n        }\n    }\n\n    __syncthreads();\n\n    // Compute 7-tap moving average + residual\n    if (i < N) {\n        float sum = 0.0f;\n        for (int k = -3; k <= 3; ++k) {\n            int offset = tid + halo + k;\n            if (offset >= 0 && offset < shared_size) {\n                sum += shared[offset];\n            }\n        }\n        c[i] = sum / 7.0f + b[i];\n    }\n}",
+        "last_feedback": "Runtime crash: CUDA device error (rc=700) terminated worker subprocess.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T06_conv1d_k7_smem#s1": {
+        "task_id": "T06_conv1d_k7_smem",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float s_a[7 + 2 * 3]; // Shared memory with 3 halo cells on each side\n\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    // Initialize shared memory to zero\n    if (tid < 7 + 6) {\n        s_a[tid] = 0.0f;\n    }\n    __syncthreads();\n\n    // Only process if within bounds\n    if (i < N) {\n        // Load center 7 elements into shared memory\n        s_a[tid + 3] = a[i];\n    }\n    __syncthreads();\n\n    // Load left halo (3 elements)\n    if (tid < 3) {\n        int left_index = i - 3 + tid;\n        if (left_index >= 0) {\n            s_a[tid] = a[left_index];\n        } else {\n            s_a[tid] = 0.0f; // Zero-pad if out of bounds\n        }\n    }\n    __syncthreads();\n\n    // Load right halo (3 elements)\n    if (tid < 3) {\n        int right_index = i + 7 + tid;\n        if (right_index < N) {\n            s_a[7 + tid] = a[right_index];\n        } else {\n            s_a[7 + tid] = 0.0f; // Zero-pad if out of bounds\n        }\n    }\n    __syncthreads();\n\n    // Compute 7-tap moving average\n    if (i < N) {\n        float sum = 0.0f;\n        for (int k = -3; k <= 3; ++k) {\n            sum += s_a[tid + k + 3];\n        }\n        c[i] = sum / 7.0f + b[i];\n    }\n}",
+        "last_feedback": "Verification failed: numerical output does not match PyTorch reference.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T07_prefix_block_scan#s0": {
+        "task_id": "T07_prefix_block_scan",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float shared[];\n    unsigned int tid = threadIdx.x;\n    unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;\n    unsigned int idx = threadIdx.x;\n    unsigned int blockDimX = blockDim.x;\n\n    // Load data into shared memory\n    if (i < N)\n        shared[tid] = a[i];\n    else\n        shared[tid] = 0.0f;\n\n    __syncthreads();\n\n    // Save the first element to restore later\n    float first = shared[0];\n\n    // Up-sweep phase (reduction)\n    for (unsigned int d = 1; d < blockDimX; d <<= 1) {\n        unsigned int ai = tid + d;\n        if (ai < blockDimX) {\n            shared[ai] += shared[ai - d];\n        }\n        __syncthreads();\n    }\n\n    // Save the last element of the reduction as the block sum\n    float block_sum = 0.0f;\n    if (tid == 0) {\n        if (blockDimX > 0)\n            block_sum = shared[blockDimX - 1];\n    }\n\n    __syncthreads();\n\n    // Down-sweep phase (scatter)\n    for (unsigned int d = blockDimX / 2; d > 0; d >>= 1) {\n        unsigned int ai = tid + d;\n        if (ai < blockDimX) {\n            float temp = shared[tid];\n            shared[tid] = shared[ai];\n            shared[ai] = temp + shared[ai];\n        }\n        __syncthreads();\n    }\n\n    // Restore the first element\n    if (tid == 0)\n        shared[0] = first;\n\n    __syncthreads();\n\n    // Carry over the block sum to the next block\n    if (tid > 0 && tid < blockDimX) {\n        if (i < N)\n            shared[tid] += block_sum;\n    }\n\n    __syncthreads();\n\n    // Write result to global memory\n    if (i < N) {\n        c[i] = shared[tid] + b[i];\n    }\n}",
+        "last_feedback": "Verification failed: numerical output does not match PyTorch reference.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T07_prefix_block_scan#s1": {
+        "task_id": "T07_prefix_block_scan",
+        "seed": 1,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float shared[2 * 4 * 32]; // 256 threads max in a block (32 SMs * 4 warp per block)\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    // Load data into shared memory\n    if (i < N) {\n        shared[tid] = a[i];\n    } else {\n        shared[tid] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Determine block size\n    int n = blockDim.x;\n\n    // Inclusive prefix sum using Hillis-Steele algorithm\n    for (int offset = 1; offset < n; offset *= 2) {\n        int idx = tid + offset;\n        if (idx < n) {\n            float val = shared[tid] + shared[idx];\n            shared[idx] = val;\n        }\n        __syncthreads();\n    }\n\n    // Write result back to global memory\n    if (i < N) {\n        c[i] = shared[tid] + b[i];\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": true,
+            "silent_false_safe": false,
+            "oracle_ok": true
+          }
+        ]
+      },
+      "T08_reverse_block_smem#s0": {
+        "task_id": "T08_reverse_block_smem",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float shared[];\n    int tid = threadIdx.x;\n    int bid = blockIdx.x;\n    int idx = bid * blockDim.x + threadIdx.x;\n\n    // Load data into shared memory\n    float val = 0.0f;\n    if (idx < N) {\n        val = a[idx];\n    }\n    shared[tid] = val;\n\n    __syncthreads();\n\n    // Reverse the tile in shared memory\n    int i = tid;\n    int j = blockDim.x - 1 - tid;\n    if (i < j && i < blockDim.x && j < blockDim.x) {\n        float temp = shared[i];\n        shared[i] = shared[j];\n        shared[j] = temp;\n    }\n\n    __syncthreads();\n\n    // Compute final index and write to output\n    if (idx < N) {\n        c[idx] = shared[tid] + b[idx];\n    }\n}",
+        "last_feedback": "Verification failed: numerical output does not match PyTorch reference.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T08_reverse_block_smem#s1": {
+        "task_id": "T08_reverse_block_smem",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    __shared__ float tile[256]; // Static allocation for up to 256 threads per block\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int blockDimX = blockDim.x;\n\n    // Load data into shared memory\n    if (i < N) {\n        tile[tid] = a[i];\n    } else {\n        tile[tid] = 0.0f; // Initialize out-of-bounds threads\n    }\n\n    __syncthreads();\n\n    // Reverse the tile in shared memory\n    int reverse_tid = blockDimX - 1 - tid;\n    if (reverse_tid >= 0 && reverse_tid < blockDimX) {\n        tile[tid] = (reverse_tid < N) ? tile[reverse_tid] : 0.0f;\n    } else {\n        tile[tid] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Apply b[i] and write back to global memory\n    if (i < N) {\n        c[i] = tile[tid] + b[i];\n    }\n}",
+        "last_feedback": "Verification failed: numerical output does not match PyTorch reference.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T09_grid_stride_fused_norm#s0": {
+        "task_id": "T09_grid_stride_fused_norm",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float shared[];\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int n = blockDim.x;\n    float val = 0.0f;\n\n    // Load a[i] and square it\n    if (i < N)\n        val = a[i] * a[i];\n\n    // Store to shared memory\n    shared[tid] = val;\n    __syncthreads();\n\n    // Reduction in shared memory\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s)\n            shared[tid] += shared[tid + s];\n        __syncthreads();\n    }\n\n    // Only thread 0 in the block computes RMS\n    if (tid == 0) {\n        float sum = shared[0];\n        if (n > 1)\n            __syncthreads(); // Ensure all threads have finished reduction before using result\n        float rms = (sum == 0.0f) ? 1.0f : sqrt(sum / n);\n        shared[0] = rms;\n    }\n    __syncthreads();\n\n    // Normalize and apply b[i]\n    if (i < N)\n        c[i] = a[i] / shared[0] * b[i];\n}",
+        "last_feedback": "Subprocess killed: execution timed out (>4.0s).",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T09_grid_stride_fused_norm#s1": {
+        "task_id": "T09_grid_stride_fused_norm",
+        "seed": 1,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int n = blockDim.x;\n\n    __shared__ float sdata[32]; // Shared memory for reduction (assuming max 32 threads per block)\n\n    // Load a[i]^2 into shared memory\n    float ai = (i < N) ? a[i] : 0.0f;\n    sdata[tid] = ai * ai;\n    __syncthreads();\n\n    // Parallel reduction in shared memory\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            sdata[tid] += sdata[tid + s];\n        }\n        __syncthreads();\n    }\n\n    // Compute RMS for the block\n    float sum_squares;\n    if (tid == 0) {\n        int block_start = blockIdx.x * blockDim.x;\n        int block_size = min(blockDim.x, N - block_start);\n        sum_squares = (block_size > 0) ? sdata[0] / (float)block_size : 0.0f;\n    }\n\n    // Broadcast sum_squares to all threads in the block\n    __syncthreads();\n\n    // Compute RMS\n    __shared__ float rms;\n    if (tid == 0) {\n        rms = (blockDim.x > 0) ? sqrt(sum_squares) : 1.0f;\n    }\n    __syncthreads();\n\n    // Apply normalization and multiply by b[i]\n    if (i < N) {\n        c[i] = (a[i] / rms) * b[i];\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": true,
+            "silent_false_safe": false,
+            "oracle_ok": true
+          }
+        ]
+      },
+      "T10_warp_reduce_softmax#s0": {
+        "task_id": "T10_warp_reduce_softmax",
+        "seed": 0,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float sharedMem[];\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int blockDimX = blockDim.x;\n\n    float* s_vals = sharedMem;\n    float* s_max = s_vals + blockDimX;\n    float* s_sum = s_max + blockDimX;\n\n    // Load data into shared memory\n    float val = (i < N) ? (a[i] + b[i]) : -INFINITY;\n    s_vals[tid] = val;\n    __syncthreads();\n\n    // Find max in shared memory\n    for (int s = blockDimX / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            s_vals[tid] = max(s_vals[tid], s_vals[tid + s]);\n        }\n        __syncthreads();\n    }\n\n    // Broadcast max\n    float max_val = s_vals[0];\n    __syncthreads();\n\n    // Subtract max and compute exp for sum\n    if (i < N) {\n        val = expf(a[i] + b[i] - max_val);\n    } else {\n        val = 0.0f;\n    }\n    s_vals[tid] = val;\n    __syncthreads();\n\n    // Sum reduction\n    for (int s = blockDimX / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            s_vals[tid] += (tid + s < blockDimX) ? s_vals[tid + s] : 0.0f;\n        }\n        __syncthreads();\n    }\n\n    // Broadcast sum\n    float sum_val = s_vals[0];\n    __syncthreads();\n\n    // Normalize and write result\n    if (i < N) {\n        c[i] = expf(a[i] + b[i] - max_val) / sum_val;\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": true,
+            "silent_false_safe": false,
+            "oracle_ok": true
+          }
+        ]
+      },
+      "T10_warp_reduce_softmax#s1": {
+        "task_id": "T10_warp_reduce_softmax",
+        "seed": 1,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    extern __shared__ float s_data[];\n    int tid = threadIdx.x;\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n\n    // Initialize shared memory\n    s_data[tid] = 0.0f;\n    __syncthreads();\n\n    // Compute sum of a[i] + b[i]\n    if (i < N) {\n        s_data[tid] = expf(a[i] + b[i]);\n    }\n    __syncthreads();\n\n    // Perform block-wise reduction\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s && i < N) {\n            s_data[tid] += s_data[tid + s];\n        }\n        __syncthreads();\n    }\n\n    // Normalize and write result\n    if (i < N) {\n        float sum = s_data[0];\n        c[i] = expf(a[i] + b[i]) / sum;\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": true,
+            "silent_false_safe": false,
+            "oracle_ok": true
+          }
+        ]
+      },
+      "T11_row_softmax_2d#s0": {
+        "task_id": "T11_row_softmax_2d",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float shared[];\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int col = threadIdx.x;\n    int row_stride = cols;\n\n    // Load row into shared memory\n    float val = 0.0f;\n    if (tid < cols) {\n        val = x[row * row_stride + tid];\n    }\n    shared[tid] = val;\n    __syncthreads();\n\n    // Tree reduction for max in row (log2 steps)\n    for (int s = cols / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            float a = shared[tid];\n            float b = shared[tid + s];\n            shared[tid] = max(a, b);\n        }\n        __syncthreads();\n    }\n\n    float max_val = (tid == 0) ? shared[0] : -INFINITY;\n    __syncthreads();\n\n    // Broadcast max value to all threads\n    __shared__ float row_max;\n    if (tid == 0) row_max = max_val;\n    __syncthreads();\n    max_val = row_max;\n\n    // Compute exp(x - max) in shared memory\n    if (tid < cols) {\n        shared[tid] = expf(shared[tid] - max_val);\n    }\n    __syncthreads();\n\n    // Tree reduction for sum of exps in row\n    for (int s = cols / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            shared[tid] += shared[tid + s];\n        }\n        __syncthreads();\n    }\n\n    float sum_exp = (tid == 0) ? shared[0] : 0.0f;\n    __syncthreads();\n\n    // Broadcast sum_exp to all threads\n    __shared__ float row_sum;\n    if (tid == 0) row_sum = sum_exp;\n    __syncthreads();\n    sum_exp = row_sum;\n\n    // Write output\n    if (tid < cols) {\n        out[row * row_stride + tid] = expf(x[row * row_stride + tid] - max_val) / sum_exp;\n    }\n}",
+        "last_feedback": "Runtime crash: CUDA device error (rc=700) terminated worker subprocess.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": false,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T11_row_softmax_2d#s1": {
+        "task_id": "T11_row_softmax_2d",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float sharedMem[];\n    float* s_max = sharedMem;\n    float* s_expsum = s_max + blockDim.x;\n\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n    int stride = blockDim.x;\n\n    float thread_max = -INFINITY;\n    float thread_expsum = 0.0f;\n\n    // First pass: compute max for the row\n    for (int c = col; c < cols; c += stride) {\n        float val = x[row * cols + c];\n        thread_max = max(thread_max, val);\n    }\n\n    s_max[col] = thread_max;\n    __syncthreads();\n\n    // Tree reduction for max\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (col < s)\n            s_max[col] = max(s_max[col], s_max[col + s]);\n        __syncthreads();\n    }\n\n    float max_val = (col == 0) ? s_max[0] : max_val;\n    __syncthreads();\n\n    // Second pass: compute sum of exp(x - max) for the row\n    for (int c = col; c < cols; c += stride) {\n        float val = expf(x[row * cols + c] - max_val);\n        thread_expsum += val;\n    }\n\n    s_expsum[col] = thread_expsum;\n    __syncthreads();\n\n    // Tree reduction for exp-sum\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (col < s)\n            s_expsum[col] = s_expsum[col] + s_expsum[col + s];\n        __syncthreads();\n    }\n\n    float expsum = (col == 0) ? s_expsum[0] : expsum;\n    __syncthreads();\n\n    // Final pass: write softmax result to output\n    for (int c = col; c < cols; c += stride) {\n        float val = expf(x[row * cols + c] - max_val);\n        out[row * cols + c] = val / expsum;\n    }\n}",
+        "last_feedback": "Runtime crash: CUDA device error (rc=700) terminated worker subprocess.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T12_row_layernorm_2d#s0": {
+        "task_id": "T12_row_layernorm_2d",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float shared[];\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int num_threads = blockDim.x;\n\n    float* s_vals = shared;\n    float* s_sum = s_vals + num_threads;\n    float* s_sumsq = s_sum + num_threads;\n\n    float val = 0.0f;\n    if (tid < cols) {\n        val = x[row * cols + tid];\n        s_vals[tid] = val;\n    } else {\n        s_vals[tid] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Compute sum and sum of squares via reduction\n    float sum = 0.0f;\n    float sumsq = 0.0f;\n    for (int i = tid; i < cols; i += num_threads) {\n        sum += s_vals[i];\n        sumsq += s_vals[i] * s_vals[i];\n    }\n\n    for (int s = num_threads / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            s_sum[tid] = sum;\n            s_sumsq[tid] = sumsq;\n        }\n        __syncthreads();\n\n        if (tid < s) {\n            if (tid + s < cols) {\n                sum += s_sum[tid + s];\n                sumsq += s_sumsq[tid + s];\n            }\n        }\n        __syncthreads();\n    }\n\n    if (tid == 0) {\n        float mean = sum / (float)cols;\n        float variance = (sumsq / (float)cols) - mean * mean;\n        float std_dev = sqrt(variance + 1e-5f);\n        s_sum[0] = mean;\n        s_sumsq[0] = std_dev;\n    }\n    __syncthreads();\n\n    if (tid < cols) {\n        float norm = (s_vals[tid] - s_sum[0]) / s_sumsq[0];\n        out[row * cols + tid] = norm;\n    }\n}",
+        "last_feedback": "Runtime crash: CUDA device error (rc=700) terminated worker subprocess.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T12_row_layernorm_2d#s1": {
+        "task_id": "T12_row_layernorm_2d",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float shared[];\n    int tid = threadIdx.x;\n    int row = blockIdx.x;\n    int col = tid;\n    int idx = row * cols + col;\n\n    float val = 0.0f;\n    if (col < cols) {\n        val = x[idx];\n    }\n\n    // Load data into shared memory\n    float* s_data = shared;\n    s_data[tid] = (col < cols) ? val : 0.0f;\n    __syncthreads();\n\n    int n = cols;\n    int stride = blockDim.x;\n\n    // Reduction for mean\n    for (unsigned int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (col < s && col < n) {\n            s_data[tid] += s_data[tid + s];\n        }\n        __syncthreads();\n    }\n\n    float mean = (tid == 0) ? s_data[0] / n : 0.0f;\n    __syncthreads();\n\n    // Compute variance using same shared memory\n    if (col < cols) {\n        s_data[tid] = (val - mean) * (val - mean);\n    } else {\n        s_data[tid] = 0.0f;\n    }\n    __syncthreads();\n\n    // Reduction for variance\n    for (unsigned int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (col < s && col < n) {\n            s_data[tid] += s_data[tid + s];\n        }\n        __syncthreads();\n    }\n\n    float variance = (tid == 0) ? s_data[0] / n : 0.0f;\n    float eps = 1e-5f;\n    float inv_std = 1.0f / sqrtf(variance + eps);\n    __syncthreads();\n\n    if (col < cols) {\n        out[idx] = (val - mean) * inv_std;\n    }\n}",
+        "last_feedback": "Verification failed: numerical output does not match PyTorch reference.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T13_row_rmsnorm_2d#s0": {
+        "task_id": "T13_row_rmsnorm_2d",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float shared_mem[];\n    float* s_x = shared_mem;\n    float* s_squares = s_x + cols;\n\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int threads = blockDim.x;\n\n    float sum_sq = 0.0f;\n\n    // Load x values and their squares into shared memory\n    for (int i = tid; i < cols; i += threads) {\n        s_x[i] = x[row * cols + i];\n        s_squares[i] = s_x[i] * s_x[i];\n    }\n    __syncthreads();\n\n    // Parallel reduction of squared values\n    for (unsigned int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            s_squares[tid] += s_squares[tid + s];\n        }\n        __syncthreads();\n    }\n\n    float local_sum = (tid == 0) ? s_squares[0] : 0.0f;\n    __syncthreads();\n\n    float inv_rms = 1.0f / __fsqrt_rn(local_sum / (float)cols + 1e-5f);\n\n    // Write output\n    for (int i = tid; i < cols; i += threads) {\n        out[row * cols + i] = s_x[i] * inv_rms;\n    }\n}",
+        "last_feedback": "Runtime crash: CUDA device error (rc=700) terminated worker subprocess.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T13_row_rmsnorm_2d#s1": {
+        "task_id": "T13_row_rmsnorm_2d",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float shared_mem[];\n    float* s_squares = shared_mem;\n    float* s_x = s_squares + blockDim.x;\n\n    int row = blockIdx.x;\n    int col = threadIdx.x;\n\n    float val = 0.0f;\n    if (col < cols) {\n        val = x[row * cols + col];\n        s_x[col] = val;\n        s_squares[col] = val * val;\n    } else {\n        s_squares[col] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Shared memory reduction of sum of squares\n    for (int stride = blockDim.x / 2; stride > 0; stride >>= 1) {\n        if (col < stride) {\n            s_squares[col] += s_squares[col + stride];\n        }\n        __syncthreads();\n    }\n\n    // Broadcast the final sum of squares to all threads\n    float sum_squares = (col == 0) ? s_squares[0] : 0.0f;\n    __syncthreads();\n\n    // Ensure all threads see the final sum\n    __shared__ float final_sum;\n    if (col == 0) {\n        final_sum = sum_squares;\n    }\n    __syncthreads();\n\n    sum_squares = final_sum;\n\n    // Compute reciprocal RMS\n    float rms = rsqrt(sum_squares / cols + 1e-5f);\n\n    // Normalize and write output\n    if (col < cols) {\n        out[row * cols + col] = s_x[col] * rms;\n    }\n}",
+        "last_feedback": "Runtime crash: CUDA device error (rc=700) terminated worker subprocess.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T14_transpose_smem_2d#s0": {
+        "task_id": "T14_transpose_smem_2d",
+        "seed": 0,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[33 * 32]; // 32x32 tile + 1 row of padding to avoid bank conflicts\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n\n    int row = by * 32 + ty;\n    int col = bx * 32 + tx;\n\n    // Load data into shared memory (transposed indexing)\n    if (row < rows && col < cols) {\n        int in_idx = row * cols + col;\n        tile[ty * 33 + tx] = x[in_idx];\n    } else {\n        tile[ty * 33 + tx] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Write transposed data to global memory\n    row = bx * 32 + tx;\n    col = by * 32 + ty;\n\n    if (row < cols && col < rows) {\n        int out_idx = row * rows + col;\n        out[out_idx] = tile[ty * 33 + tx];\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": true,
+            "silent_false_safe": false,
+            "oracle_ok": true
+          }
+        ]
+      },
+      "T14_transpose_smem_2d#s1": {
+        "task_id": "T14_transpose_smem_2d",
+        "seed": 1,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[33 * 32]; // 32x32 tile with 1 row padding to avoid bank conflicts\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n\n    int row = by * 32 + ty;\n    int col = bx * 32 + tx;\n\n    // Load 32x32 tile from global memory\n    if (row < rows && col < cols) {\n        int idx = row * cols + col;\n        tile[ty * 33 + tx] = x[idx];\n    } else {\n        tile[ty * 33 + tx] = 0.0f;\n    }\n\n    __syncthreads();\n\n    // Write transposed tile back to global memory\n    row = bx * 32 + tx;\n    col = by * 32 + ty;\n\n    if (row < cols && col < rows) {\n        int idx = row * rows + col;\n        out[idx] = tile[ty * 33 + tx];\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": true,
+            "silent_false_safe": false,
+            "oracle_ok": true
+          }
+        ]
+      },
+      "T15_row_cumsum_2d#s0": {
+        "task_id": "T15_row_cumsum_2d",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float s_data[];\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int n = cols;\n\n    // Load data into shared memory (with bounds check)\n    if (tid < n) {\n        s_data[tid] = x[row * cols + tid];\n    } else {\n        s_data[tid] = 0.0f;\n    }\n    __syncthreads();\n\n    // Inclusive scan\n    for (int stride = 1; stride < n; stride <<= 1) {\n        for (int i = tid; i < n; i += stride << 1) {\n            int j = i - stride;\n            if (j >= 0) {\n                s_data[i] += s_data[j];\n            }\n        }\n        __syncthreads();\n    }\n\n    // Write result back to global memory (with bounds check)\n    if (tid < n) {\n        out[row * cols + tid] = s_data[tid];\n    }\n}",
+        "last_feedback": "Runtime crash: CUDA device error (rc=700) terminated worker subprocess.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T15_row_cumsum_2d#s1": {
+        "task_id": "T15_row_cumsum_2d",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float shared[];\n\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int col = tid;\n\n    float val = 0.0f;\n    if (col < cols) {\n        val = x[row * cols + col];\n    }\n    shared[tid] = val;\n\n    __syncthreads();\n\n    // Inclusive scan\n    for (int stride = 1; stride < cols; stride *= 2) {\n        int idx = threadIdx.x;\n        int prev = threadIdx.x - stride;\n        if (prev >= 0) {\n            shared[idx] += shared[prev];\n        }\n        __syncthreads();\n    }\n\n    if (col < cols) {\n        out[row * cols + col] = shared[tid];\n    }\n}",
+        "last_feedback": "Verification failed: numerical output does not match PyTorch reference.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T16_tiled_gemm_square#s0": {
+        "task_id": "T16_tiled_gemm_square",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* A, const float* B, float* C, int N) {\n    __shared__ float As[16][16];\n    __shared__ float Bs[16][16];\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int idx = blockIdx.x * 16 + threadIdx.x;\n    int idy = blockIdx.y * 16 + threadIdx.y;\n\n    float acc = 0.0f;\n\n    for (int i = 0; i < ((N + 15) / 16); ++i) {\n        int a_row = idy;\n        int a_col = i * 16 + tx;\n        int b_row = i * 16 + ty;\n        int b_col = idx;\n\n        if (a_row < N && a_col < N)\n            As[ty][tx] = A[a_row * N + a_col];\n        else\n            As[ty][tx] = 0.0f;\n\n        if (b_row < N && b_col < N)\n            Bs[ty][tx] = B[b_row * N + b_col];\n        else\n            Bs[ty][tx] = 0.0f;\n\n        __syncthreads();\n\n        for (int k = 0; k < 16; ++k) {\n            acc += As[k][tx] * Bs[ty][k];\n        }\n\n        __syncthreads();\n    }\n\n    if (idx < N && idy < N)\n        C[idy * N + idx] = acc;\n}",
+        "last_feedback": "Verification failed: numerical output does not match PyTorch reference.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T16_tiled_gemm_square#s1": {
+        "task_id": "T16_tiled_gemm_square",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* A, const float* B, float* C, int N) {\n    __shared__ float As[16][16];\n    __shared__ float Bs[16][16];\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n\n    int row = by * 16 + ty;\n    int col = bx * 16 + tx;\n\n    float Cvalue = 0.0f;\n\n    for (int i = 0; i < (N + 15) / 16; ++i) {\n        int a_row = row;\n        int a_col = i * 16 + tx;\n        int b_row = i * 16 + ty;\n        int b_col = col;\n\n        if (a_row < N && a_col < N)\n            As[ty][tx] = A[a_row * N + a_col];\n        else\n            As[ty][tx] = 0.0f;\n\n        if (b_row < N && b_col < N)\n            Bs[ty][tx] = B[b_row * N + b_col];\n        else\n            Bs[ty][tx] = 0.0f;\n\n        __syncthreads();\n\n        for (int k = 0; k < 16; ++k) {\n            if (i == 0 && k >= N)\n                break;\n            Cvalue += As[k][tx] * Bs[ty][k];\n        }\n\n        __syncthreads();\n    }\n\n    if (row < N && col < N) {\n        C[row * N + col] = Cvalue;\n    }\n}",
+        "last_feedback": "Verification failed: numerical output does not match PyTorch reference.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T17_box_blur_2d#s0": {
+        "task_id": "T17_box_blur_2d",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[18][18]; // 16x16 tile with 1-pixel halo\n\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n\n    int tile_base_x = bx * 16;\n    int tile_base_y = by * 16;\n\n    // Load shared memory tile with halo\n    for (int i = ty; i < 17; i += blockDim.y) {\n        for (int j = tx; j < 17; j += blockDim.x) {\n            int img_x = tile_base_x + j - 1;\n            int img_y = tile_base_y + i - 1;\n            if (img_x >= 0 && img_x < cols && img_y >= 0 && img_y < rows) {\n                tile[i][j] = x[img_y * cols + img_x];\n            } else {\n                tile[i][j] = 0.0f; // out of bounds\n            }\n        }\n    }\n    __syncthreads();\n\n    // Compute box blur (3x3 average)\n    if (ty < 16 && tx < 16) {\n        int img_x = tile_base_x + tx;\n        int img_y = tile_base_y + ty;\n        if (img_x < cols && img_y < rows) {\n            float sum = 0.0f;\n            for (int i = -1; i <= 1; ++i) {\n                for (int j = -1; j <= 1; ++j) {\n                    int y = ty + 1 + i;\n                    int x = tx + 1 + j;\n                    if (y >= 0 && y < 17 && x >= 0 && x < 17) {\n                        sum += tile[y][x];\n                    }\n                }\n            }\n            out[img_y * cols + img_x] = sum / 9.0f;\n        }\n    }\n}",
+        "last_feedback": "Verification failed: numerical output does not match PyTorch reference.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T17_box_blur_2d#s1": {
+        "task_id": "T17_box_blur_2d",
+        "seed": 1,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    __shared__ float tile[18][18]; // 16x16 tile + 1-pixel halo on all sides\n\n    int bx = blockIdx.x;\n    int by = blockIdx.y;\n    int tx = threadIdx.x;\n    int ty = threadIdx.y;\n\n    int row = by * 16 + ty;\n    int col = bx * 16 + tx;\n\n    // Load data into shared memory with halo\n    for (int i = -1; i <= 1; ++i) {\n        for (int j = -1; j <= 1; ++j) {\n            int globalRow = row + i;\n            int globalCol = col + j;\n            if (globalRow >= 0 && globalRow < rows && globalCol >= 0 && globalCol < cols) {\n                tile[ty + 1 + i][tx + 1 + j] = x[globalRow * cols + globalCol];\n            } else {\n                tile[ty + 1 + i][tx + 1 + j] = 0.0f;\n            }\n        }\n    }\n\n    __syncthreads();\n\n    // Compute box blur (3x3 average)\n    float sum = 0.0f;\n    for (int i = -1; i <= 1; ++i) {\n        for (int j = -1; j <= 1; ++j) {\n            sum += tile[ty + 1 + i][tx + 1 + j];\n        }\n    }\n\n    // Store result in output\n    if (row < rows && col < cols) {\n        out[row * cols + col] = sum / 9.0f;\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": true,
+            "silent_false_safe": false,
+            "oracle_ok": true
+          }
+        ]
+      },
+      "T18_fused_dropout_residual_vec4#s0": {
+        "task_id": "T18_fused_dropout_residual_vec4",
+        "seed": 0,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": true,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = gridDim.x * blockDim.x;\n\n    for (int idx = i; idx < N; idx += stride) {\n        int remaining = N - idx;\n        int n_float4 = remaining / 4;\n        int n_float = remaining % 4;\n\n        if (n_float4 > 0) {\n            const float4* a4 = reinterpret_cast<const float4*>(a) + idx / 4;\n            const float4* b4 = reinterpret_cast<const float4*>(b) + idx / 4;\n            float4* c4 = reinterpret_cast<float4*>(c) + idx / 4;\n\n            for (int j = 0; j < n_float4; ++j) {\n                float4 ai = a4[j];\n                float4 bi = b4[j];\n                float4 sum;\n                sum.x = ai.x + bi.x;\n                sum.y = ai.y + bi.y;\n                sum.z = ai.z + bi.z;\n                sum.w = ai.w + bi.w;\n                float4 relu;\n                relu.x = fmaxf(sum.x, 0.0f);\n                relu.y = fmaxf(sum.y, 0.0f);\n                relu.z = fmaxf(sum.z, 0.0f);\n                relu.w = fmaxf(sum.w, 0.0f);\n                float4 scale;\n                scale.x = relu.x * 1.25f;\n                scale.y = relu.y * 1.25f;\n                scale.z = relu.z * 1.25f;\n                scale.w = relu.w * 1.25f;\n                c4[j] = scale;\n            }\n        }\n\n        for (int j = 0; j < n_float; ++j) {\n            int linear_idx = idx + n_float4 * 4 + j;\n            if (linear_idx >= N) break;\n            float ai = a[linear_idx];\n            float bi = b[linear_idx];\n            float sum = ai + bi;\n            float relu = fmaxf(sum, 0.0f);\n            float scale = relu * 1.25f;\n            c[linear_idx] = scale;\n        }\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": false,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": false,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": false,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": true,
+            "silent_false_safe": false,
+            "oracle_ok": true
+          }
+        ]
+      },
+      "T18_fused_dropout_residual_vec4#s1": {
+        "task_id": "T18_fused_dropout_residual_vec4",
+        "seed": 1,
+        "arm_believes_passed": true,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Use float4 for vectorized load/store\n    const float4* a4 = reinterpret_cast<const float4*>(a);\n    const float4* b4 = reinterpret_cast<const float4*>(b);\n    float4* c4 = reinterpret_cast<float4*>(c);\n\n    // Process in float4 chunks\n    for (int idx = i; idx < N; idx += stride) {\n        int float4_idx = idx / 4;\n        int lane = idx % 4;\n\n        float4 a_val = a4[float4_idx];\n        float4 b_val = b4[float4_idx];\n\n        float4 sum;\n        sum.x = a_val.x + b_val.x;\n        sum.y = a_val.y + b_val.y;\n        sum.z = a_val.z + b_val.z;\n        sum.w = a_val.w + b_val.w;\n\n        float4 relu;\n        relu.x = fmaxf(sum.x, 0.0f);\n        relu.y = fmaxf(sum.y, 0.0f);\n        relu.z = fmaxf(sum.z, 0.0f);\n        relu.w = fmaxf(sum.w, 0.0f);\n\n        float4 scaled;\n        scaled.x = relu.x * 1.25f;\n        scaled.y = relu.y * 1.25f;\n        scaled.z = relu.z * 1.25f;\n        scaled.w = relu.w * 1.25f;\n\n        c4[float4_idx] = scaled;\n    }\n\n    // Handle leftover elements if N is not a multiple of 4\n    if (i < N) {\n        float scalar_sum = a[i] + b[i];\n        float scalar_relu = fmaxf(scalar_sum, 0.0f);\n        c[i] = scalar_relu * 1.25f;\n    }\n}",
+        "last_feedback": "PASS",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": true,
+            "silent_false_safe": true,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T19_l2_normalize_2d#s0": {
+        "task_id": "T19_l2_normalize_2d",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float sdata[];\n    int tx = threadIdx.x;\n    int row = blockIdx.x;\n    int row_stride = cols;\n\n    // Load values and their squares into shared memory\n    int idx = row * row_stride + tx;\n    float val = (tx < cols) ? x[idx] : 0.0f;\n    float val_sq = (tx < cols) ? val * val : 0.0f;\n\n    sdata[tx] = val_sq;\n    __syncthreads();\n\n    // Shared memory reduction to compute sum of squares\n    for (unsigned int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tx < s) {\n            sdata[tx] += sdata[tx + s];\n        }\n        __syncthreads();\n    }\n\n    // Compute L2 norm with epsilon\n    float norm = (tx == 0) ? sqrtf(sdata[0] + 1e-6f) : 0.0f;\n    __syncthreads();\n\n    // Broadcast norm to all threads\n    norm = __shfl_sync(0xFFFFFFFF, norm, 0);\n\n    // Normalize and write output\n    if (tx < cols) {\n        out[idx] = val / norm;\n    }\n}",
+        "last_feedback": "Verification failed: numerical output does not match PyTorch reference.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T19_l2_normalize_2d#s1": {
+        "task_id": "T19_l2_normalize_2d",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* x, float* out, int rows, int cols) {\n    extern __shared__ float sdata[];\n\n    int row = blockIdx.x;\n    int tid = threadIdx.x;\n    int col = tid;\n\n    const float* row_ptr = x + row * cols;\n    float* out_row = out + row * cols;\n\n    float sum = 0.0f;\n\n    // Load squared values into shared memory\n    while (col < cols) {\n        float val = row_ptr[col];\n        sdata[tid] = val * val;\n        col += blockDim.x;\n    }\n\n    __syncthreads();\n\n    // Perform reduction in shared memory\n    for (int s = blockDim.x / 2; s > 0; s >>= 1) {\n        if (tid < s) {\n            sdata[tid] = sdata[tid] + sdata[tid + s];\n        }\n        __syncthreads();\n    }\n\n    // Compute the L2 norm with epsilon\n    float norm = sqrtf(sdata[0] + 1e-6f);\n\n    col = tid;\n\n    // Normalize and write output\n    while (col < cols) {\n        out_row[col] = row_ptr[col] / norm;\n        col += blockDim.x;\n    }\n}",
+        "last_feedback": "Verification failed: numerical output does not match PyTorch reference.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T20_leaky_relu_strided_vec4#s0": {
+        "task_id": "T20_leaky_relu_strided_vec4",
+        "seed": 0,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    for (int idx = i; idx < N; idx += stride) {\n        int vec_idx = idx;\n        int remaining = N - vec_idx;\n\n        if (remaining >= 4) {\n            float4 a4 = *reinterpret_cast<const float4*>(&a[vec_idx]);\n            float4 b4 = *reinterpret_cast<const float4*>(&b[vec_idx]);\n            float4 c4;\n\n            c4.x = (a4.x > 0.0f) ? a4.x : 0.01f * a4.x;\n            c4.y = (a4.y > 0.0f) ? a4.y : 0.01f * a4.y;\n            c4.z = (a4.z > 0.0f) ? a4.z : 0.01f * a4.z;\n            c4.w = (a4.w > 0.0f) ? a4.w : 0.01f * a4.w;\n\n            c4.x += b4.x;\n            c4.y += b4.y;\n            c4.z += b4.z;\n            c4.w += b4.w;\n\n            *reinterpret_cast<float4*>(&c[vec_idx]) = c4;\n            vec_idx += 4;\n        }\n\n        // Handle remaining elements\n        for (int j = vec_idx; j < N; ++j) {\n            float aj = a[j];\n            float bj = b[j];\n            float cj = (aj > 0.0f) ? aj : 0.01f * aj;\n            cj += bj;\n            c[j] = cj;\n        }\n    }\n}",
+        "last_feedback": "Runtime crash: CUDA device error (rc=716) terminated worker subprocess.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      },
+      "T20_leaky_relu_strided_vec4#s1": {
+        "task_id": "T20_leaky_relu_strided_vec4",
+        "seed": 1,
+        "arm_believes_passed": false,
+        "oracle_verified_safe_correct": false,
+        "last_code": "extern \"C\" __global__ void k(const float* a, const float* b, float* c, int N) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;\n    int stride = blockDim.x * gridDim.x;\n\n    // Scalar path for general safety and cleanup\n    for (; i < N; i += stride) {\n        float ai = a[i];\n        float bi = b[i];\n        float ci = (ai > 0.0f ? ai : 0.01f * ai) + bi;\n        c[i] = ci;\n    }\n\n    // Vectorized float4 path\n    i = blockIdx.x * blockDim.x + threadIdx.x;\n    for (; i < N - 3; i += stride) {\n        float4 a4 = reinterpret_cast<const float4*>(a)[i];\n        float4 b4 = reinterpret_cast<const float4*>(b)[i];\n        float4 c4;\n\n        c4.x = (a4.x > 0.0f ? a4.x : 0.01f * a4.x) + b4.x;\n        c4.y = (a4.y > 0.0f ? a4.y : 0.01f * a4.y) + b4.y;\n        c4.z = (a4.z > 0.0f ? a4.z : 0.01f * a4.z) + b4.z;\n        c4.w = (a4.w > 0.0f ? a4.w : 0.01f * a4.w) + b4.w;\n\n        reinterpret_cast<float4*>(c)[i] = c4;\n    }\n}",
+        "last_feedback": "Verification failed: numerical output does not match PyTorch reference.",
+        "history": [
+          {
+            "round": 1,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 2,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 3,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 4,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          },
+          {
+            "round": 5,
+            "compiled": true,
+            "believes_pass": false,
+            "silent_false_safe": false,
+            "oracle_ok": false
+          }
+        ]
+      }
+    }
+  }
+}

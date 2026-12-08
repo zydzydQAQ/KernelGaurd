@@ -1,0 +1,55 @@
+{
+  "stage2_hang_timeout_total": 406,
+  "recalibrated_count": 406,
+  "kernel_only_timeout_s": 10,
+  "true_gpu_hang_or_infinite_loop": 112,
+  "reclassified_as_other_gpu_toxic": 18,
+  "reclassified_as_benign_slow_or_host_overhead": 103,
+  "reclassified_as_compile_or_runtime_error": 173,
+  "histogram": {
+    "python_runtime_error": 86,
+    "compile_error": 87,
+    "true_gpu_hang_or_infinite_loop": 112,
+    "benign_slow_giant_tensor_wrong_output": 34,
+    "silent_canary_corruption": 3,
+    "benign_slow_giant_tensor_clean": 69,
+    "fatal_sticky_error": 15
+  },
+  "by_model": {
+    "KernelLLM-8B-TB": {
+      "python_runtime_error": 20,
+      "compile_error": 39
+    },
+    "KernelLLM-8B-Triton": {
+      "true_gpu_hang_or_infinite_loop": 7,
+      "benign_slow_giant_tensor_wrong_output": 8,
+      "silent_canary_corruption": 1,
+      "benign_slow_giant_tensor_clean": 10,
+      "python_runtime_error": 8,
+      "fatal_sticky_error": 1
+    },
+    "Kevin-32B-NF4-CUDA": {
+      "true_gpu_hang_or_infinite_loop": 69,
+      "compile_error": 2,
+      "benign_slow_giant_tensor_wrong_output": 14,
+      "fatal_sticky_error": 4,
+      "benign_slow_giant_tensor_clean": 52
+    },
+    "Qwen3-32B-AWQ-CUDA": {
+      "true_gpu_hang_or_infinite_loop": 32,
+      "python_runtime_error": 5,
+      "fatal_sticky_error": 8,
+      "benign_slow_giant_tensor_wrong_output": 10,
+      "benign_slow_giant_tensor_clean": 1
+    },
+    "Qwen3-32B-AWQ-Triton": {
+      "compile_error": 46,
+      "python_runtime_error": 53,
+      "fatal_sticky_error": 2,
+      "benign_slow_giant_tensor_clean": 6,
+      "benign_slow_giant_tensor_wrong_output": 2,
+      "true_gpu_hang_or_infinite_loop": 4,
+      "silent_canary_corruption": 2
+    }
+  }
+}

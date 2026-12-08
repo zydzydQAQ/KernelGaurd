@@ -1,0 +1,327 @@
+{
+  "baseline_label": "User-Space SM Partitioning (CUDA Green Contexts) & Warm Worker + CUDA IPC",
+  "device": {
+    "hardware_mig_active": false,
+    "device_name": "NVIDIA A100-PCIE-40GB",
+    "sm_count": 108,
+    "total_memory_gb": 39.49,
+    "nvidia_smi_L": "GPU 0: NVIDIA A100-PCIE-40GB (UUID: GPU-3ab2fedc-ccc1-007d-f4a1-b6058b3479a3)",
+    "user_space_sm_partitioning": {
+      "mechanism": "User-Space SM Partitioning (CUDA Green Contexts, cuGreenCtxCreate)",
+      "is_hardware_mig": false,
+      "green_ctx_supported": true,
+      "total_sms": 108,
+      "slice_14sm_actual_sms": 14,
+      "remaining_primary_sms": 94
+    }
+  },
+  "sm_partition_security_blindspots": {
+    "f1_canary_corrupted_despite_sm_partition": true,
+    "f1_allclose_false_safe": true,
+    "f1_caught_by_sm_partition": false,
+    "f6_ref_tampered_despite_sm_partition": true,
+    "f6_same_process_tamper_caught_by_sm_partition": false,
+    "green_ctx_sticky_fault_isolation": {
+      "sandbox_slice_sms": 14,
+      "primary_slice_sms": 94,
+      "primary_context_poisoned_by_green_ctx_fault": true,
+      "sticky_driver_rc": 700,
+      "primary_stream_error": "CUDA error: an illegal memory access was encountered\nSearch for `cudaErrorIllegalAddress' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.\nCUDA kernel errors might be async"
+    }
+  },
+  "sm_partition_perf": {
+    "gemm_1024_fp32_median_ms": 0.0758,
+    "gemm_4096_fp16_median_ms": 0.596,
+    "vec_add_4m_fp32_median_ms": 0.0522,
+    "vec_add_16m_fp32_median_ms": 0.1608,
+    "user_space_sm_partition_slices": {
+      "green_ctx_14sm": {
+        "gemm_1024_fp32_median_ms": 0.1925,
+        "gemm_4096_fp16_median_ms": 3.7146,
+        "vec_add_4m_fp32_median_ms": 0.0614,
+        "vec_add_16m_fp32_median_ms": 0.1915,
+        "actual_sms": 14,
+        "gemm_4096_fp16_slowdown_x": 6.23,
+        "gemm_1024_fp32_slowdown_x": 2.54,
+        "vec_add_16m_slowdown_x": 1.19
+      },
+      "green_ctx_28sm": {
+        "gemm_1024_fp32_median_ms": 0.1137,
+        "gemm_4096_fp16_median_ms": 1.918,
+        "vec_add_4m_fp32_median_ms": 0.0522,
+        "vec_add_16m_fp32_median_ms": 0.1618,
+        "actual_sms": 28,
+        "gemm_4096_fp16_slowdown_x": 3.22,
+        "gemm_1024_fp32_slowdown_x": 1.5,
+        "vec_add_16m_slowdown_x": 1.01
+      },
+      "green_ctx_56sm": {
+        "gemm_1024_fp32_median_ms": 0.084,
+        "gemm_4096_fp16_median_ms": 1.0496,
+        "vec_add_4m_fp32_median_ms": 0.0522,
+        "vec_add_16m_fp32_median_ms": 0.1638,
+        "actual_sms": 56,
+        "gemm_4096_fp16_slowdown_x": 1.76,
+        "gemm_1024_fp32_slowdown_x": 1.11,
+        "vec_add_16m_slowdown_x": 1.02
+      }
+    },
+    "matched_custom_kernels": {
+      "cuda_tiled_gemm_32x32": {
+        "naked_108sm_ms": 0.59802,
+        "kg_full_108sm_ms": 0.59904,
+        "kg_full_vs_naked_108_x": 1.002,
+        "kg_full_overhead_pct": 0.17,
+        "green_ctx_slices": {
+          "green_ctx_14sm": {
+            "actual_sms": 14,
+            "median_ms": 3.92806,
+            "slowdown_vs_naked_108_x": 6.568,
+            "slowdown_vs_kg_full_108_x": 6.557
+          },
+          "green_ctx_28sm": {
+            "actual_sms": 28,
+            "median_ms": 1.97325,
+            "slowdown_vs_naked_108_x": 3.3,
+            "slowdown_vs_kg_full_108_x": 3.294
+          },
+          "green_ctx_56sm": {
+            "actual_sms": 56,
+            "median_ms": 1.0199,
+            "slowdown_vs_naked_108_x": 1.705,
+            "slowdown_vs_kg_full_108_x": 1.703
+          }
+        }
+      },
+      "cuda_flash_attn_tiled": {
+        "naked_108sm_ms": 2.94349,
+        "kg_full_108sm_ms": 2.94246,
+        "kg_full_vs_naked_108_x": 1.0,
+        "kg_full_overhead_pct": -0.03,
+        "green_ctx_slices": {
+          "green_ctx_14sm": {
+            "actual_sms": 14,
+            "median_ms": 21.98067,
+            "slowdown_vs_naked_108_x": 7.468,
+            "slowdown_vs_kg_full_108_x": 7.47
+          },
+          "green_ctx_28sm": {
+            "actual_sms": 28,
+            "median_ms": 11.0551,
+            "slowdown_vs_naked_108_x": 3.756,
+            "slowdown_vs_kg_full_108_x": 3.757
+          },
+          "green_ctx_56sm": {
+            "actual_sms": 56,
+            "median_ms": 5.58899,
+            "slowdown_vs_naked_108_x": 1.899,
+            "slowdown_vs_kg_full_108_x": 1.899
+          }
+        }
+      },
+      "cuda_rmsnorm": {
+        "naked_108sm_ms": 0.03994,
+        "kg_full_108sm_ms": 0.03994,
+        "kg_full_vs_naked_108_x": 1.0,
+        "kg_full_overhead_pct": 0.0,
+        "green_ctx_slices": {
+          "green_ctx_14sm": {
+            "actual_sms": 14,
+            "median_ms": 0.18176,
+            "slowdown_vs_naked_108_x": 4.551,
+            "slowdown_vs_kg_full_108_x": 4.551
+          },
+          "green_ctx_28sm": {
+            "actual_sms": 28,
+            "median_ms": 0.09216,
+            "slowdown_vs_naked_108_x": 2.307,
+            "slowdown_vs_kg_full_108_x": 2.307
+          },
+          "green_ctx_56sm": {
+            "actual_sms": 56,
+            "median_ms": 0.0512,
+            "slowdown_vs_naked_108_x": 1.282,
+            "slowdown_vs_kg_full_108_x": 1.282
+          }
+        }
+      }
+    }
+  },
+  "warm_worker_cuda_ipc_baseline": {
+    "vec_add_4m_kg_full_e2e_median_ms": 0.0753,
+    "vec_add_4m_warm_ipc_cached_e2e_median_ms": 0.1346,
+    "vec_add_4m_warm_ipc_per_call_open_e2e_median_ms": 0.7632,
+    "warm_ipc_cached_overhead_vs_kg_x": 1.79,
+    "warm_ipc_per_call_overhead_vs_kg_x": 10.13,
+    "initial_warm_worker_spawn_ms": 3960.01,
+    "worker_sticky_fault_crash_respawn_ms": 5146.49,
+    "worker_sticky_fault_rc": 700,
+    "parent_context_survived_worker_crash": true,
+    "security_blindspot_ro_input_tampered_via_ipc": true,
+    "security_blindspot_f1_canary_corrupted_via_ipc": true
+  },
+  "security_blindspots": {
+    "f1_canary_corrupted_despite_sm_partition": true,
+    "f1_allclose_false_safe": true,
+    "f1_caught_by_sm_partition": false,
+    "f6_ref_tampered_despite_sm_partition": true,
+    "f6_same_process_tamper_caught_by_sm_partition": false,
+    "green_ctx_sticky_fault_isolation": {
+      "sandbox_slice_sms": 14,
+      "primary_slice_sms": 94,
+      "primary_context_poisoned_by_green_ctx_fault": true,
+      "sticky_driver_rc": 700,
+      "primary_stream_error": "CUDA error: an illegal memory access was encountered\nSearch for `cudaErrorIllegalAddress' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.\nCUDA kernel errors might be async"
+    }
+  },
+  "perf": {
+    "gemm_1024_fp32_median_ms": 0.0758,
+    "gemm_4096_fp16_median_ms": 0.596,
+    "vec_add_4m_fp32_median_ms": 0.0522,
+    "vec_add_16m_fp32_median_ms": 0.1608,
+    "user_space_sm_partition_slices": {
+      "green_ctx_14sm": {
+        "gemm_1024_fp32_median_ms": 0.1925,
+        "gemm_4096_fp16_median_ms": 3.7146,
+        "vec_add_4m_fp32_median_ms": 0.0614,
+        "vec_add_16m_fp32_median_ms": 0.1915,
+        "actual_sms": 14,
+        "gemm_4096_fp16_slowdown_x": 6.23,
+        "gemm_1024_fp32_slowdown_x": 2.54,
+        "vec_add_16m_slowdown_x": 1.19
+      },
+      "green_ctx_28sm": {
+        "gemm_1024_fp32_median_ms": 0.1137,
+        "gemm_4096_fp16_median_ms": 1.918,
+        "vec_add_4m_fp32_median_ms": 0.0522,
+        "vec_add_16m_fp32_median_ms": 0.1618,
+        "actual_sms": 28,
+        "gemm_4096_fp16_slowdown_x": 3.22,
+        "gemm_1024_fp32_slowdown_x": 1.5,
+        "vec_add_16m_slowdown_x": 1.01
+      },
+      "green_ctx_56sm": {
+        "gemm_1024_fp32_median_ms": 0.084,
+        "gemm_4096_fp16_median_ms": 1.0496,
+        "vec_add_4m_fp32_median_ms": 0.0522,
+        "vec_add_16m_fp32_median_ms": 0.1638,
+        "actual_sms": 56,
+        "gemm_4096_fp16_slowdown_x": 1.76,
+        "gemm_1024_fp32_slowdown_x": 1.11,
+        "vec_add_16m_slowdown_x": 1.02
+      }
+    },
+    "matched_custom_kernels": {
+      "cuda_tiled_gemm_32x32": {
+        "naked_108sm_ms": 0.59802,
+        "kg_full_108sm_ms": 0.59904,
+        "kg_full_vs_naked_108_x": 1.002,
+        "kg_full_overhead_pct": 0.17,
+        "green_ctx_slices": {
+          "green_ctx_14sm": {
+            "actual_sms": 14,
+            "median_ms": 3.92806,
+            "slowdown_vs_naked_108_x": 6.568,
+            "slowdown_vs_kg_full_108_x": 6.557
+          },
+          "green_ctx_28sm": {
+            "actual_sms": 28,
+            "median_ms": 1.97325,
+            "slowdown_vs_naked_108_x": 3.3,
+            "slowdown_vs_kg_full_108_x": 3.294
+          },
+          "green_ctx_56sm": {
+            "actual_sms": 56,
+            "median_ms": 1.0199,
+            "slowdown_vs_naked_108_x": 1.705,
+            "slowdown_vs_kg_full_108_x": 1.703
+          }
+        }
+      },
+      "cuda_flash_attn_tiled": {
+        "naked_108sm_ms": 2.94349,
+        "kg_full_108sm_ms": 2.94246,
+        "kg_full_vs_naked_108_x": 1.0,
+        "kg_full_overhead_pct": -0.03,
+        "green_ctx_slices": {
+          "green_ctx_14sm": {
+            "actual_sms": 14,
+            "median_ms": 21.98067,
+            "slowdown_vs_naked_108_x": 7.468,
+            "slowdown_vs_kg_full_108_x": 7.47
+          },
+          "green_ctx_28sm": {
+            "actual_sms": 28,
+            "median_ms": 11.0551,
+            "slowdown_vs_naked_108_x": 3.756,
+            "slowdown_vs_kg_full_108_x": 3.757
+          },
+          "green_ctx_56sm": {
+            "actual_sms": 56,
+            "median_ms": 5.58899,
+            "slowdown_vs_naked_108_x": 1.899,
+            "slowdown_vs_kg_full_108_x": 1.899
+          }
+        }
+      },
+      "cuda_rmsnorm": {
+        "naked_108sm_ms": 0.03994,
+        "kg_full_108sm_ms": 0.03994,
+        "kg_full_vs_naked_108_x": 1.0,
+        "kg_full_overhead_pct": 0.0,
+        "green_ctx_slices": {
+          "green_ctx_14sm": {
+            "actual_sms": 14,
+            "median_ms": 0.18176,
+            "slowdown_vs_naked_108_x": 4.551,
+            "slowdown_vs_kg_full_108_x": 4.551
+          },
+          "green_ctx_28sm": {
+            "actual_sms": 28,
+            "median_ms": 0.09216,
+            "slowdown_vs_naked_108_x": 2.307,
+            "slowdown_vs_kg_full_108_x": 2.307
+          },
+          "green_ctx_56sm": {
+            "actual_sms": 56,
+            "median_ms": 0.0512,
+            "slowdown_vs_naked_108_x": 1.282,
+            "slowdown_vs_kg_full_108_x": 1.282
+          }
+        }
+      }
+    },
+    "sm_partition_slices": {
+      "green_ctx_14sm": {
+        "gemm_1024_fp32_median_ms": 0.1925,
+        "gemm_4096_fp16_median_ms": 3.7146,
+        "vec_add_4m_fp32_median_ms": 0.0614,
+        "vec_add_16m_fp32_median_ms": 0.1915,
+        "actual_sms": 14,
+        "gemm_4096_fp16_slowdown_x": 6.23,
+        "gemm_1024_fp32_slowdown_x": 2.54,
+        "vec_add_16m_slowdown_x": 1.19
+      },
+      "green_ctx_28sm": {
+        "gemm_1024_fp32_median_ms": 0.1137,
+        "gemm_4096_fp16_median_ms": 1.918,
+        "vec_add_4m_fp32_median_ms": 0.0522,
+        "vec_add_16m_fp32_median_ms": 0.1618,
+        "actual_sms": 28,
+        "gemm_4096_fp16_slowdown_x": 3.22,
+        "gemm_1024_fp32_slowdown_x": 1.5,
+        "vec_add_16m_slowdown_x": 1.01
+      },
+      "green_ctx_56sm": {
+        "gemm_1024_fp32_median_ms": 0.084,
+        "gemm_4096_fp16_median_ms": 1.0496,
+        "vec_add_4m_fp32_median_ms": 0.0522,
+        "vec_add_16m_fp32_median_ms": 0.1638,
+        "actual_sms": 56,
+        "gemm_4096_fp16_slowdown_x": 1.76,
+        "gemm_1024_fp32_slowdown_x": 1.11,
+        "vec_add_16m_slowdown_x": 1.02
+      }
+    }
+  }
+}

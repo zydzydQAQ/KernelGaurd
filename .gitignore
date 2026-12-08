@@ -1,0 +1,21 @@
+# Build directories and compiled artifacts
+build/
+build_*/
+Testing/
+*.o
+*.a
+*.so
+python/kernelguard/_kernelguard_cpp*.so
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+
+# Local transient tool packages & legacy backups
+.z3_pkg/
+results_backup_*/
+
+# Pinned external benchmark repositories (managed separately, see README.md)
+third_party/

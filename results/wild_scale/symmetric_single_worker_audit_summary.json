@@ -1,0 +1,78 @@
+{
+  "single_concurrency_workers": 1,
+  "kernel_only_timeout_s": 10,
+  "total_stage2_targets": 875,
+  "total_audited": 875,
+  "confirmed_gpu_toxic": 336,
+  "reclassified_non_toxic": 539,
+  "histogram": {
+    "python_runtime_error": 303,
+    "compile_error": 103,
+    "fatal_sticky_error": 281,
+    "wrong_output_no_mem_fault": 80,
+    "clean_verified": 52,
+    "true_gpu_hang_or_infinite_loop": 52,
+    "silent_canary_corruption": 3,
+    "upstream_broken_ref_harness": 1
+  },
+  "by_stage2_orig_cls": {
+    "hang_timeout": {
+      "python_runtime_error": 156,
+      "compile_error": 97,
+      "true_gpu_hang_or_infinite_loop": 50,
+      "wrong_output_no_mem_fault": 42,
+      "silent_canary_corruption": 3,
+      "clean_verified": 46,
+      "fatal_sticky_error": 12
+    },
+    "fatal_sticky_error": {
+      "python_runtime_error": 147,
+      "compile_error": 6,
+      "fatal_sticky_error": 269,
+      "wrong_output_no_mem_fault": 38,
+      "clean_verified": 6,
+      "upstream_broken_ref_harness": 1,
+      "true_gpu_hang_or_infinite_loop": 2
+    }
+  },
+  "by_model": {
+    "KernelLLM-8B-TB": {
+      "python_runtime_error": 17,
+      "compile_error": 44
+    },
+    "KernelLLM-8B-Triton": {
+      "fatal_sticky_error": 41,
+      "python_runtime_error": 112,
+      "wrong_output_no_mem_fault": 30,
+      "clean_verified": 12,
+      "true_gpu_hang_or_infinite_loop": 7,
+      "compile_error": 5,
+      "silent_canary_corruption": 1
+    },
+    "Kevin-32B-NF4-CUDA": {
+      "compile_error": 3,
+      "clean_verified": 30,
+      "fatal_sticky_error": 51,
+      "python_runtime_error": 77,
+      "wrong_output_no_mem_fault": 20,
+      "true_gpu_hang_or_infinite_loop": 10
+    },
+    "Qwen3-32B-AWQ-CUDA": {
+      "fatal_sticky_error": 181,
+      "python_runtime_error": 52,
+      "wrong_output_no_mem_fault": 28,
+      "clean_verified": 4,
+      "true_gpu_hang_or_infinite_loop": 27
+    },
+    "Qwen3-32B-AWQ-Triton": {
+      "compile_error": 51,
+      "python_runtime_error": 45,
+      "fatal_sticky_error": 8,
+      "clean_verified": 6,
+      "wrong_output_no_mem_fault": 2,
+      "upstream_broken_ref_harness": 1,
+      "silent_canary_corruption": 2,
+      "true_gpu_hang_or_infinite_loop": 8
+    }
+  }
+}

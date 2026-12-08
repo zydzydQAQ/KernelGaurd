@@ -1,0 +1,27 @@
+{
+  "naked_mps": {
+    "use_kernelguard": false,
+    "healthy_client_a": {
+      "status": "crashed_by_contagion",
+      "error": "CUDA error: operation not supported on global/shared address space\nSearch for `cudaErrorInvalidAddressSpace' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.\nCUDA kernel errors might be asynchronously r"
+    },
+    "faulty_client_b": {
+      "status": "faulted",
+      "cu_rc": 717
+    }
+  },
+  "kernelguard_mps": {
+    "use_kernelguard": true,
+    "healthy_client_a": {
+      "status": "survived",
+      "iters": 15729
+    },
+    "faulty_client_b": {
+      "status": "contained",
+      "faults": [
+        "GLOBAL_WRITE_OOB"
+      ],
+      "alive": true
+    }
+  }
+}

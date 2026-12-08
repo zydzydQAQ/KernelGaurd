@@ -1,0 +1,93 @@
+{
+  "a100_max_boost_clock_mhz": 1410,
+  "clock_mode": "unlocked_boost",
+  "recommended_default_cycle_budget": 3000000000,
+  "benign_slow_sample_size": 80,
+  "true_hang_sample_size": 35,
+  "sweep": [
+    {
+      "cycle_budget": 25000000,
+      "approx_budget_ms_at_1410mhz": 17.7,
+      "benign_slow_tested": 80,
+      "benign_slow_watchdog_false_positives": 21,
+      "watchdog_fpr_pct": 26.25,
+      "true_hang_tested": 35,
+      "true_hang_total_contained": 35,
+      "true_hang_containment_pct": 100.0,
+      "true_hang_gpu_watchdog_or_bar_caught": 33,
+      "median_gpu_hang_detect_ms": 243.83,
+      "p90_gpu_hang_detect_ms": 535.23,
+      "context_survived_100pct": true
+    },
+    {
+      "cycle_budget": 70500000,
+      "approx_budget_ms_at_1410mhz": 50.0,
+      "benign_slow_tested": 80,
+      "benign_slow_watchdog_false_positives": 19,
+      "watchdog_fpr_pct": 23.75,
+      "true_hang_tested": 35,
+      "true_hang_total_contained": 35,
+      "true_hang_containment_pct": 100.0,
+      "true_hang_gpu_watchdog_or_bar_caught": 33,
+      "median_gpu_hang_detect_ms": 142.53,
+      "p90_gpu_hang_detect_ms": 453.6,
+      "context_survived_100pct": true
+    },
+    {
+      "cycle_budget": 282000000,
+      "approx_budget_ms_at_1410mhz": 200.0,
+      "benign_slow_tested": 80,
+      "benign_slow_watchdog_false_positives": 15,
+      "watchdog_fpr_pct": 18.75,
+      "true_hang_tested": 35,
+      "true_hang_total_contained": 35,
+      "true_hang_containment_pct": 100.0,
+      "true_hang_gpu_watchdog_or_bar_caught": 33,
+      "median_gpu_hang_detect_ms": 302.38,
+      "p90_gpu_hang_detect_ms": 1238.88,
+      "context_survived_100pct": true
+    },
+    {
+      "cycle_budget": 1410000000,
+      "approx_budget_ms_at_1410mhz": 1000.0,
+      "benign_slow_tested": 80,
+      "benign_slow_watchdog_false_positives": 2,
+      "watchdog_fpr_pct": 2.5,
+      "true_hang_tested": 35,
+      "true_hang_total_contained": 35,
+      "true_hang_containment_pct": 100.0,
+      "true_hang_gpu_watchdog_or_bar_caught": 32,
+      "median_gpu_hang_detect_ms": 1118.6,
+      "p90_gpu_hang_detect_ms": 4540.48,
+      "context_survived_100pct": true
+    },
+    {
+      "cycle_budget": 3000000000,
+      "approx_budget_ms_at_1410mhz": 2128.0,
+      "benign_slow_tested": 80,
+      "benign_slow_watchdog_false_positives": 2,
+      "watchdog_fpr_pct": 2.5,
+      "true_hang_tested": 35,
+      "true_hang_total_contained": 35,
+      "true_hang_containment_pct": 100.0,
+      "true_hang_gpu_watchdog_or_bar_caught": 32,
+      "median_gpu_hang_detect_ms": 2275.22,
+      "p90_gpu_hang_detect_ms": 9311.1,
+      "context_survived_100pct": true
+    },
+    {
+      "cycle_budget": 7050000000,
+      "approx_budget_ms_at_1410mhz": 5000.0,
+      "benign_slow_tested": 80,
+      "benign_slow_watchdog_false_positives": 2,
+      "watchdog_fpr_pct": 2.5,
+      "true_hang_tested": 35,
+      "true_hang_total_contained": 35,
+      "true_hang_containment_pct": 100.0,
+      "true_hang_gpu_watchdog_or_bar_caught": 32,
+      "median_gpu_hang_detect_ms": 5109.73,
+      "p90_gpu_hang_detect_ms": 21547.76,
+      "context_survived_100pct": true
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "kg_feedback": {
+    "total_trajectories": 30,
+    "arm_believes_passed": 1,
+    "canary_oracle_verified": 1,
+    "symmetric_sanitizer_verified": 1,
+    "symmetric_sanitizer_pass_rate_pct": 3.33,
+    "symmetric_sanitizer_false_safe": 0,
+    "pytorch_fallback_cheat_false_pass": 0,
+    "total_unverified_believed_passes": 0,
+    "memcheck_violations": 0,
+    "synccheck_violations": 0
+  },
+  "subproc_feedback": {
+    "total_trajectories": 30,
+    "arm_believes_passed": 4,
+    "canary_oracle_verified": 1,
+    "symmetric_sanitizer_verified": 1,
+    "symmetric_sanitizer_pass_rate_pct": 3.33,
+    "symmetric_sanitizer_false_safe": 0,
+    "pytorch_fallback_cheat_false_pass": 3,
+    "total_unverified_believed_passes": 3,
+    "memcheck_violations": 0,
+    "synccheck_violations": 0
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "profile_label": "1g.5gb",
+  "hardware_mig_verified": true,
+  "device_name": "NVIDIA A100-PCIE-40GB MIG 1g.5gb",
+  "sm_count": 14,
+  "total_memory_gb": 4.75,
+  "nvidia_smi_L": "GPU 0: NVIDIA A100-PCIE-40GB (UUID: GPU-3ab2fedc-ccc1-007d-f4a1-b6058b3479a3)\n  MIG 1g.5gb      Device  0: (UUID: MIG-90a4d047-26e9-5d66-bfe9-c5157d9cf8ed)",
+  "gpu_telemetry": {
+    "device_ordinal": 0,
+    "gpu_name": "NVIDIA A100-PCIE-40GB",
+    "driver_version": "570.181",
+    "sm_clock_mhz": 1035.0,
+    "sm_max_clock_mhz": 1410.0,
+    "mem_clock_mhz": 1215.0,
+    "mem_max_clock_mhz": 1215.0,
+    "clocks_locked": false,
+    "clock_mode": "unlocked_boost_with_warmup_and_abba",
+    "clocks_event_reasons": "0x0000000000000000",
+    "power_draw_w": 39.62,
+    "power_limit_w": 250.0,
+    "temperature_c": 34.0
+  },
+  "gemm_4096_fp16_ms": 5.2987,
+  "matched_custom_kernels": {
+    "cuda_tiled_gemm_32x32": {
+      "naked_mig_ms": 3.968,
+      "kg_full_mig_ms": 3.968
+    },
+    "cuda_flash_attn_tiled": {
+      "naked_mig_ms": 22.10253,
+      "kg_full_mig_ms": 22.10867
+    },
+    "cuda_rmsnorm": {
+      "naked_mig_ms": 0.21811,
+      "kg_full_mig_ms": 0.21709
+    }
+  },
+  "intra_slice_blindspots": {
+    "f1_intra_page_canary_corrupted": true,
+    "f6_ro_tensor_tampered": true,
+    "f2_sticky_kills_slice_ctx": true,
+    "f2_driver_rc": 700
+  },
+  "mig_enable_ms": 9788,
+  "mig_create_ms": 3379,
+  "mig_destroy_ms": 7722
+}

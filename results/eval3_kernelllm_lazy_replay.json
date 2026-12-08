@@ -1,0 +1,115 @@
+{
+  "gpu_telemetry": {
+    "device_ordinal": 0,
+    "gpu_name": "NVIDIA A100-PCIE-40GB",
+    "driver_version": "570.181",
+    "sm_clock_mhz": 1410.0,
+    "sm_max_clock_mhz": 1410.0,
+    "mem_clock_mhz": 1215.0,
+    "mem_max_clock_mhz": 1215.0,
+    "clocks_locked": false,
+    "clock_mode": "unlocked_boost_with_warmup_and_abba",
+    "clocks_event_reasons": "0x0000000000000000",
+    "power_draw_w": 56.78,
+    "power_limit_w": 250.0,
+    "temperature_c": 36.0
+  },
+  "modes": {
+    "eager": {
+      "rounds": [
+        {
+          "round": 1,
+          "num_jobs": 30,
+          "eval_s": 144.925,
+          "cum_s": 144.925,
+          "passed": 1
+        },
+        {
+          "round": 2,
+          "num_jobs": 29,
+          "eval_s": 61.876,
+          "cum_s": 206.801,
+          "passed": 0
+        },
+        {
+          "round": 3,
+          "num_jobs": 29,
+          "eval_s": 74.803,
+          "cum_s": 281.603,
+          "passed": 0
+        },
+        {
+          "round": 4,
+          "num_jobs": 29,
+          "eval_s": 59.083,
+          "cum_s": 340.687,
+          "passed": 0
+        },
+        {
+          "round": 5,
+          "num_jobs": 29,
+          "eval_s": 72.776,
+          "cum_s": 413.462,
+          "passed": 0
+        }
+      ],
+      "total_eval_s": 413.462,
+      "final_passed": 1,
+      "final_round_passed": 0,
+      "cumulative_passed": 1
+    },
+    "lazy_single_entry": {
+      "rounds": [
+        {
+          "round": 1,
+          "num_jobs": 30,
+          "eval_s": 132.65,
+          "cum_s": 132.65,
+          "passed": 1
+        },
+        {
+          "round": 2,
+          "num_jobs": 29,
+          "eval_s": 76.508,
+          "cum_s": 209.158,
+          "passed": 0
+        },
+        {
+          "round": 3,
+          "num_jobs": 29,
+          "eval_s": 72.555,
+          "cum_s": 281.714,
+          "passed": 0
+        },
+        {
+          "round": 4,
+          "num_jobs": 29,
+          "eval_s": 72.332,
+          "cum_s": 354.045,
+          "passed": 0
+        },
+        {
+          "round": 5,
+          "num_jobs": 29,
+          "eval_s": 57.676,
+          "cum_s": 411.721,
+          "passed": 0
+        }
+      ],
+      "total_eval_s": 411.721,
+      "final_passed": 1,
+      "final_round_passed": 0,
+      "cumulative_passed": 1
+    }
+  },
+  "summary": {
+    "eager_total_eval_s": 413.462,
+    "lazy_total_eval_s": 411.721,
+    "lazy_vs_eager_speedup_x": 1.004,
+    "lazy_wall_reduction_pct": 0.42,
+    "orig_subproc_cum_eval_s": 517.146,
+    "lazy_vs_subproc_speedup_x": 1.256,
+    "eager_vs_subproc_speedup_x": 1.251,
+    "identical_final_pass_count": true
+  }
+}

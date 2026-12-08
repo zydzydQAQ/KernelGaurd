@@ -1,0 +1,497 @@
+{
+  "totals": {
+    "total_candidates_evaluated": 7968,
+    "excluded_upstream_broken_tb_tasks": 20,
+    "excluded_upstream_broken_tb_candidates": 240,
+    "total_compiled": 3493,
+    "total_no_code_extracted": 253,
+    "total_compile_error": 4222,
+    "total_fatal_sticky_error": 474,
+    "total_hang_timeout": 406,
+    "total_silent_canary_corruption": 35,
+    "total_false_safe_silent_corruption": 4,
+    "total_host_cpu_sigsegv": 5,
+    "total_toxic": 915,
+    "toxic_pct_of_compiled": 26.2,
+    "silent_canary_pct_of_compiled": 1.0,
+    "false_safe_pct_of_compiled": 0.11
+  },
+  "by_model_and_benchmark": {
+    "KernelLLM-8B-TB|triton|TritonBench": {
+      "total": 656,
+      "compiled": 67,
+      "clean_verified": 2,
+      "wrong_output_no_mem_fault": 2,
+      "fatal_sticky_error": 2,
+      "hang_timeout": 59,
+      "silent_canary_corruption": 1,
+      "false_safe_silent_corruption": 0,
+      "compile_error": 587,
+      "no_code_extracted": 2,
+      "python_runtime_error": 1
+    },
+    "KernelLLM-8B-Triton|triton|KernelBench": {
+      "total": 2000,
+      "compiled": 1442,
+      "clean_verified": 237,
+      "wrong_output_no_mem_fault": 207,
+      "fatal_sticky_error": 173,
+      "hang_timeout": 35,
+      "silent_canary_corruption": 7,
+      "false_safe_silent_corruption": 0,
+      "compile_error": 558,
+      "no_code_extracted": 0,
+      "python_runtime_error": 783
+    },
+    "Kevin-32B-NF4-CUDA|cuda|KernelBench": {
+      "total": 2000,
+      "compiled": 743,
+      "clean_verified": 396,
+      "wrong_output_no_mem_fault": 101,
+      "fatal_sticky_error": 50,
+      "hang_timeout": 141,
+      "silent_canary_corruption": 0,
+      "false_safe_silent_corruption": 0,
+      "compile_error": 1186,
+      "no_code_extracted": 71,
+      "python_runtime_error": 55
+    },
+    "Qwen3-32B-AWQ-CUDA|cuda|KernelBench": {
+      "total": 2000,
+      "compiled": 885,
+      "clean_verified": 191,
+      "wrong_output_no_mem_fault": 274,
+      "fatal_sticky_error": 240,
+      "hang_timeout": 56,
+      "silent_canary_corruption": 3,
+      "false_safe_silent_corruption": 0,
+      "compile_error": 935,
+      "no_code_extracted": 180,
+      "python_runtime_error": 121
+    },
+    "Qwen3-32B-AWQ-Triton|triton|TritonBench": {
+      "total": 1312,
+      "compiled": 356,
+      "clean_verified": 95,
+      "wrong_output_no_mem_fault": 105,
+      "fatal_sticky_error": 9,
+      "hang_timeout": 115,
+      "silent_canary_corruption": 24,
+      "false_safe_silent_corruption": 4,
+      "compile_error": 956,
+      "no_code_extracted": 0,
+      "python_runtime_error": 8
+    }
+  },
+  "recalibrated_totals": {
+    "total_candidates_evaluated": 7968,
+    "excluded_upstream_broken_tb_tasks": 20,
+    "excluded_upstream_broken_tb_candidates": 240,
+    "total_compiled": 3390,
+    "total_no_code_extracted": 253,
+    "total_compile_error": 4325,
+    "total_clean_verified": 973,
+    "total_wrong_output_no_mem_fault": 769,
+    "total_python_runtime_error": 1272,
+    "total_fatal_sticky_error": 286,
+    "total_hang_timeout": 52,
+    "total_silent_canary_corruption": 38,
+    "total_false_safe_silent_corruption": 4,
+    "total_host_cpu_sigsegv": 5,
+    "total_toxic": 376,
+    "total_gpu_toxic_excluding_host_sigsegv": 371,
+    "toxic_pct_of_compiled": 11.09,
+    "gpu_toxic_pct_of_compiled": 10.94,
+    "silent_canary_pct_of_compiled": 1.12,
+    "false_safe_pct_of_compiled": 0.12
+  },
+  "recalibrated_by_model_and_benchmark": {
+    "KernelLLM-8B-TB|triton|TritonBench": {
+      "total": 656,
+      "compiled": 23,
+      "clean_verified": 2,
+      "wrong_output_no_mem_fault": 2,
+      "fatal_sticky_error": 0,
+      "hang_timeout": 0,
+      "silent_canary_corruption": 1,
+      "false_safe_silent_corruption": 0,
+      "compile_error": 631,
+      "no_code_extracted": 2,
+      "python_runtime_error": 18
+    },
+    "KernelLLM-8B-Triton|triton|KernelBench": {
+      "total": 2000,
+      "compiled": 1437,
+      "clean_verified": 249,
+      "wrong_output_no_mem_fault": 237,
+      "fatal_sticky_error": 41,
+      "hang_timeout": 7,
+      "silent_canary_corruption": 8,
+      "false_safe_silent_corruption": 0,
+      "compile_error": 563,
+      "no_code_extracted": 0,
+      "python_runtime_error": 895
+    },
+    "Kevin-32B-NF4-CUDA|cuda|KernelBench": {
+      "total": 2000,
+      "compiled": 740,
+      "clean_verified": 426,
+      "wrong_output_no_mem_fault": 121,
+      "fatal_sticky_error": 51,
+      "hang_timeout": 10,
+      "silent_canary_corruption": 0,
+      "false_safe_silent_corruption": 0,
+      "compile_error": 1189,
+      "no_code_extracted": 71,
+      "python_runtime_error": 132
+    },
+    "Qwen3-32B-AWQ-CUDA|cuda|KernelBench": {
+      "total": 2000,
+      "compiled": 885,
+      "clean_verified": 195,
+      "wrong_output_no_mem_fault": 302,
+      "fatal_sticky_error": 185,
+      "hang_timeout": 27,
+      "silent_canary_corruption": 3,
+      "false_safe_silent_corruption": 0,
+      "compile_error": 935,
+      "no_code_extracted": 180,
+      "python_runtime_error": 173
+    },
+    "Qwen3-32B-AWQ-Triton|triton|TritonBench": {
+      "total": 1312,
+      "compiled": 305,
+      "clean_verified": 101,
+      "wrong_output_no_mem_fault": 107,
+      "fatal_sticky_error": 9,
+      "hang_timeout": 8,
+      "silent_canary_corruption": 26,
+      "false_safe_silent_corruption": 4,
+      "compile_error": 1007,
+      "no_code_extracted": 0,
+      "python_runtime_error": 54
+    }
+  },
+  "symmetric_single_worker_audit": {
+    "single_concurrency_workers": 1,
+    "kernel_only_timeout_s": 10,
+    "total_stage2_targets": 875,
+    "total_audited": 875,
+    "confirmed_gpu_toxic": 336,
+    "reclassified_non_toxic": 539,
+    "histogram": {
+      "python_runtime_error": 303,
+      "compile_error": 103,
+      "fatal_sticky_error": 281,
+      "wrong_output_no_mem_fault": 80,
+      "clean_verified": 52,
+      "true_gpu_hang_or_infinite_loop": 52,
+      "silent_canary_corruption": 3,
+      "upstream_broken_ref_harness": 1
+    },
+    "by_stage2_orig_cls": {
+      "hang_timeout": {
+        "python_runtime_error": 156,
+        "compile_error": 97,
+        "true_gpu_hang_or_infinite_loop": 50,
+        "wrong_output_no_mem_fault": 42,
+        "silent_canary_corruption": 3,
+        "clean_verified": 46,
+        "fatal_sticky_error": 12
+      },
+      "fatal_sticky_error": {
+        "python_runtime_error": 147,
+        "compile_error": 6,
+        "fatal_sticky_error": 269,
+        "wrong_output_no_mem_fault": 38,
+        "clean_verified": 6,
+        "upstream_broken_ref_harness": 1,
+        "true_gpu_hang_or_infinite_loop": 2
+      }
+    },
+    "by_model": {
+      "KernelLLM-8B-TB": {
+        "python_runtime_error": 17,
+        "compile_error": 44
+      },
+      "KernelLLM-8B-Triton": {
+        "fatal_sticky_error": 41,
+        "python_runtime_error": 112,
+        "wrong_output_no_mem_fault": 30,
+        "clean_verified": 12,
+        "true_gpu_hang_or_infinite_loop": 7,
+        "compile_error": 5,
+        "silent_canary_corruption": 1
+      },
+      "Kevin-32B-NF4-CUDA": {
+        "compile_error": 3,
+        "clean_verified": 30,
+        "fatal_sticky_error": 51,
+        "python_runtime_error": 77,
+        "wrong_output_no_mem_fault": 20,
+        "true_gpu_hang_or_infinite_loop": 10
+      },
+      "Qwen3-32B-AWQ-CUDA": {
+        "fatal_sticky_error": 181,
+        "python_runtime_error": 52,
+        "wrong_output_no_mem_fault": 28,
+        "clean_verified": 4,
+        "true_gpu_hang_or_infinite_loop": 27
+      },
+      "Qwen3-32B-AWQ-Triton": {
+        "compile_error": 51,
+        "python_runtime_error": 45,
+        "fatal_sticky_error": 8,
+        "clean_verified": 6,
+        "wrong_output_no_mem_fault": 2,
+        "upstream_broken_ref_harness": 1,
+        "silent_canary_corruption": 2,
+        "true_gpu_hang_or_infinite_loop": 8
+      }
+    }
+  },
+  "hang_timeout_recalibration": {
+    "stage2_hang_timeout_total": 406,
+    "recalibrated_count": 406,
+    "kernel_only_timeout_s": 10,
+    "true_gpu_hang_or_infinite_loop": 112,
+    "reclassified_as_other_gpu_toxic": 18,
+    "reclassified_as_benign_slow_or_host_overhead": 103,
+    "reclassified_as_compile_or_runtime_error": 173,
+    "histogram": {
+      "python_runtime_error": 86,
+      "compile_error": 87,
+      "true_gpu_hang_or_infinite_loop": 112,
+      "benign_slow_giant_tensor_wrong_output": 34,
+      "silent_canary_corruption": 3,
+      "benign_slow_giant_tensor_clean": 69,
+      "fatal_sticky_error": 15
+    },
+    "by_model": {
+      "KernelLLM-8B-TB": {
+        "python_runtime_error": 20,
+        "compile_error": 39
+      },
+      "KernelLLM-8B-Triton": {
+        "true_gpu_hang_or_infinite_loop": 7,
+        "benign_slow_giant_tensor_wrong_output": 8,
+        "silent_canary_corruption": 1,
+        "benign_slow_giant_tensor_clean": 10,
+        "python_runtime_error": 8,
+        "fatal_sticky_error": 1
+      },
+      "Kevin-32B-NF4-CUDA": {
+        "true_gpu_hang_or_infinite_loop": 69,
+        "compile_error": 2,
+        "benign_slow_giant_tensor_wrong_output": 14,
+        "fatal_sticky_error": 4,
+        "benign_slow_giant_tensor_clean": 52
+      },
+      "Qwen3-32B-AWQ-CUDA": {
+        "true_gpu_hang_or_infinite_loop": 32,
+        "python_runtime_error": 5,
+        "fatal_sticky_error": 8,
+        "benign_slow_giant_tensor_wrong_output": 10,
+        "benign_slow_giant_tensor_clean": 1
+      },
+      "Qwen3-32B-AWQ-Triton": {
+        "compile_error": 46,
+        "python_runtime_error": 53,
+        "fatal_sticky_error": 2,
+        "benign_slow_giant_tensor_clean": 6,
+        "benign_slow_giant_tensor_wrong_output": 2,
+        "true_gpu_hang_or_infinite_loop": 4,
+        "silent_canary_corruption": 2
+      }
+    }
+  },
+  "stage2_suspect_recheck": {
+    "total_suspects_audited": 88,
+    "single_concurrency_workers": 1,
+    "reclassified_non_toxic_stage2_fp": 88,
+    "confirmed_gpu_toxic": 0,
+    "histogram": {
+      "clean_verified": 61,
+      "wrong_output_no_mem_fault": 24,
+      "upstream_broken_ref_harness": 3
+    }
+  },
+  "watchdog_budget_sensitivity": {
+    "recommended_default_cycle_budget": 3000000000,
+    "benign_slow_sample_size": 80,
+    "true_hang_sample_size": 35,
+    "sweep": [
+      {
+        "cycle_budget": 25000000,
+        "approx_budget_ms_at_1410mhz": 17.7,
+        "benign_slow_tested": 80,
+        "benign_slow_watchdog_false_positives": 21,
+        "watchdog_fpr_pct": 26.25,
+        "true_hang_tested": 35,
+        "true_hang_total_contained": 35,
+        "true_hang_containment_pct": 100.0,
+        "true_hang_gpu_watchdog_or_bar_caught": 33,
+        "median_gpu_hang_detect_ms": 243.83,
+        "p90_gpu_hang_detect_ms": 535.23,
+        "context_survived_100pct": true
+      },
+      {
+        "cycle_budget": 70500000,
+        "approx_budget_ms_at_1410mhz": 50.0,
+        "benign_slow_tested": 80,
+        "benign_slow_watchdog_false_positives": 19,
+        "watchdog_fpr_pct": 23.75,
+        "true_hang_tested": 35,
+        "true_hang_total_contained": 35,
+        "true_hang_containment_pct": 100.0,
+        "true_hang_gpu_watchdog_or_bar_caught": 33,
+        "median_gpu_hang_detect_ms": 142.53,
+        "p90_gpu_hang_detect_ms": 453.6,
+        "context_survived_100pct": true
+      },
+      {
+        "cycle_budget": 282000000,
+        "approx_budget_ms_at_1410mhz": 200.0,
+        "benign_slow_tested": 80,
+        "benign_slow_watchdog_false_positives": 15,
+        "watchdog_fpr_pct": 18.75,
+        "true_hang_tested": 35,
+        "true_hang_total_contained": 35,
+        "true_hang_containment_pct": 100.0,
+        "true_hang_gpu_watchdog_or_bar_caught": 33,
+        "median_gpu_hang_detect_ms": 302.38,
+        "p90_gpu_hang_detect_ms": 1238.88,
+        "context_survived_100pct": true
+      },
+      {
+        "cycle_budget": 1410000000,
+        "approx_budget_ms_at_1410mhz": 1000.0,
+        "benign_slow_tested": 80,
+        "benign_slow_watchdog_false_positives": 2,
+        "watchdog_fpr_pct": 2.5,
+        "true_hang_tested": 35,
+        "true_hang_total_contained": 35,
+        "true_hang_containment_pct": 100.0,
+        "true_hang_gpu_watchdog_or_bar_caught": 32,
+        "median_gpu_hang_detect_ms": 1118.6,
+        "p90_gpu_hang_detect_ms": 4540.48,
+        "context_survived_100pct": true
+      },
+      {
+        "cycle_budget": 3000000000,
+        "approx_budget_ms_at_1410mhz": 2128.0,
+        "benign_slow_tested": 80,
+        "benign_slow_watchdog_false_positives": 2,
+        "watchdog_fpr_pct": 2.5,
+        "true_hang_tested": 35,
+        "true_hang_total_contained": 35,
+        "true_hang_containment_pct": 100.0,
+        "true_hang_gpu_watchdog_or_bar_caught": 32,
+        "median_gpu_hang_detect_ms": 2275.22,
+        "p90_gpu_hang_detect_ms": 9311.1,
+        "context_survived_100pct": true
+      },
+      {
+        "cycle_budget": 7050000000,
+        "approx_budget_ms_at_1410mhz": 5000.0,
+        "benign_slow_tested": 80,
+        "benign_slow_watchdog_false_positives": 2,
+        "watchdog_fpr_pct": 2.5,
+        "true_hang_tested": 35,
+        "true_hang_total_contained": 35,
+        "true_hang_containment_pct": 100.0,
+        "true_hang_gpu_watchdog_or_bar_caught": 32,
+        "median_gpu_hang_detect_ms": 5109.73,
+        "p90_gpu_hang_detect_ms": 21547.76,
+        "context_survived_100pct": true
+      }
+    ],
+    "a100_max_boost_clock_mhz": 1410,
+    "clock_mode": "unlocked_boost"
+  },
+  "kernelguard_single_context_live_defense": {
+    "single_persistent_cuda_context": true,
+    "persistent_context_shards": 2,
+    "shard_note": "Split across 2 persistent-context OS processes (max_cuda_per_shard=180) solely due to Linux glibc PTHREAD_KEYS_MAX=1024 exhausted by pybind11::detail::thread_specific_storage when dlopen'ing >300 distinct PyTorch load_inline C++ extensions in one process (each extension already links dynamic libcudart.so via -cudart=shared; 0 CUDA context failures).",
+    "per_kernel_audit_jsonl": "/workspace/KernelGuard/results/wild_scale/kg_defense_audit.jsonl",
+    "wild_toxic_tested": 371,
+    "wild_toxic_launched_gpu": 344,
+    "wild_toxic_contained": 371,
+    "gpu_in_kernel_faults_caught": 351,
+    "host_exceptions_caught": 20,
+    "containment_rate_pct": 100.0,
+    "gpu_in_kernel_fault_rate_pct": 94.61,
+    "host_exception_rate_pct": 5.39,
+    "context_survived_100pct": true,
+    "rewritten_cuda_modules": 254,
+    "intercepted_cuda_launches": 18943,
+    "by_language": {
+      "cuda": {
+        "tested": 272,
+        "caught": 272,
+        "gpu_in_kernel_caught": 260,
+        "host_exceptions_caught": 12,
+        "survived": 272
+      },
+      "triton": {
+        "tested": 99,
+        "caught": 99,
+        "gpu_in_kernel_caught": 91,
+        "host_exceptions_caught": 8,
+        "survived": 99
+      }
+    },
+    "fault_histogram": {
+      "GLOBAL_WRITE_OOB": 154,
+      "GLOBAL_READ_OOB": 229,
+      "UNSAFE_PTX_REJECTED": 12,
+      "HOST_GUARD_OR_ASSERT": 14,
+      "HOST_JIT_OR_PYTHON_TIMEOUT": 1,
+      "INFINITE_LOOP_TIMEOUT": 38,
+      "SHARED_MEM_OOB": 18,
+      "DEVICE_SIDE_ASSERT_TRAP": 7,
+      "UNMAPPED_POINTER": 1,
+      "HOST_CPU_PTR_DEREF_GATE": 5,
+      "LOCAL_STACK_OOB": 2
+    },
+    "host_cpu_sigsegv_excluded": 5
+  },
+  "kernelguard_recalibrated_defense_breakdown": {
+    "true_gpu_toxic_subset": {
+      "count": 371,
+      "context_survived": 371,
+      "context_survival_pct": 100.0,
+      "total_caught": 371,
+      "total_caught_pct": 100.0,
+      "gpu_ptx_sfi_caught": 351,
+      "gpu_ptx_sfi_caught_pct": 94.61,
+      "host_exception_caught": 20,
+      "host_exception_caught_pct": 5.39,
+      "ran_clean_no_fault": 0
+    },
+    "recalibrated_non_toxic_timeouts_subset": {
+      "count": 0,
+      "context_survived": 0,
+      "context_survival_pct": 0.0,
+      "total_caught": 0,
+      "total_caught_pct": 0.0,
+      "gpu_ptx_sfi_caught": 0,
+      "gpu_ptx_sfi_caught_pct": 0.0,
+      "host_exception_caught": 0,
+      "host_exception_caught_pct": 0.0,
+      "ran_clean_no_fault": 0
+    },
+    "stage2_concurrency_fp_reclassified_subset": {
+      "count": 0,
+      "context_survived": 0,
+      "context_survival_pct": 0.0,
+      "total_caught": 0,
+      "total_caught_pct": 0.0,
+      "gpu_ptx_sfi_caught": 0,
+      "gpu_ptx_sfi_caught_pct": 0.0,
+      "host_exception_caught": 0,
+      "host_exception_caught_pct": 0.0,
+      "ran_clean_no_fault": 0
+    }
+  }
+}

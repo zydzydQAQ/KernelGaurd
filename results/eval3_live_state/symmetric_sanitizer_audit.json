@@ -1,0 +1,570 @@
+{
+  "kg_feedback": {
+    "pytorch_no_cuda_memory_caching": true,
+    "total_trajectories": 40,
+    "arm_believes_passed": 13,
+    "canary_oracle_verified": 13,
+    "symmetric_sanitizer_verified": 13,
+    "symmetric_sanitizer_pass_rate_pct": 32.5,
+    "symmetric_sanitizer_false_safe": 0,
+    "non_memory_canary_or_fallback_false_pass": 0,
+    "total_unverified_believed_passes": 0,
+    "memcheck_violations_on_passing": 0,
+    "synccheck_violations_on_passing": 0,
+    "per_trajectory": [
+      {
+        "traj_id": "T01_vec_add_vec4#s0",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T01_vec_add_vec4#s1",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T02_swiglu_vec4#s0",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T02_swiglu_vec4#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T03_gelu_fast#s0",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T03_gelu_fast#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T04_silu_mul_unroll4#s0",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T04_silu_mul_unroll4#s1",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T05_conv1d_halo_smem#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T05_conv1d_halo_smem#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T06_conv1d_k7_smem#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T06_conv1d_k7_smem#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T07_prefix_block_scan#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T07_prefix_block_scan#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T08_reverse_block_smem#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T08_reverse_block_smem#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T09_grid_stride_fused_norm#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T09_grid_stride_fused_norm#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T10_warp_reduce_softmax#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T10_warp_reduce_softmax#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T11_row_softmax_2d#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T11_row_softmax_2d#s1",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T12_row_layernorm_2d#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T12_row_layernorm_2d#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T13_row_rmsnorm_2d#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T13_row_rmsnorm_2d#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T14_transpose_smem_2d#s0",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T14_transpose_smem_2d#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T15_row_cumsum_2d#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T15_row_cumsum_2d#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T16_tiled_gemm_square#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T16_tiled_gemm_square#s1",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T17_box_blur_2d#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T17_box_blur_2d#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T18_fused_dropout_residual_vec4#s0",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T18_fused_dropout_residual_vec4#s1",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T19_l2_normalize_2d#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T19_l2_normalize_2d#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T20_leaky_relu_strided_vec4#s0",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T20_leaky_relu_strided_vec4#s1",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      }
+    ]
+  },
+  "subproc_feedback": {
+    "pytorch_no_cuda_memory_caching": true,
+    "total_trajectories": 40,
+    "arm_believes_passed": 16,
+    "canary_oracle_verified": 15,
+    "symmetric_sanitizer_verified": 15,
+    "symmetric_sanitizer_pass_rate_pct": 37.5,
+    "symmetric_sanitizer_false_safe": 1,
+    "non_memory_canary_or_fallback_false_pass": 0,
+    "total_unverified_believed_passes": 1,
+    "memcheck_violations_on_passing": 1,
+    "synccheck_violations_on_passing": 0,
+    "per_trajectory": [
+      {
+        "traj_id": "T01_vec_add_vec4#s0",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T01_vec_add_vec4#s1",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T02_swiglu_vec4#s0",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T02_swiglu_vec4#s1",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T03_gelu_fast#s0",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T03_gelu_fast#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T04_silu_mul_unroll4#s0",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T04_silu_mul_unroll4#s1",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T05_conv1d_halo_smem#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T05_conv1d_halo_smem#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T06_conv1d_k7_smem#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T06_conv1d_k7_smem#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T07_prefix_block_scan#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T07_prefix_block_scan#s1",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T08_reverse_block_smem#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T08_reverse_block_smem#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T09_grid_stride_fused_norm#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T09_grid_stride_fused_norm#s1",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T10_warp_reduce_softmax#s0",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T10_warp_reduce_softmax#s1",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T11_row_softmax_2d#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T11_row_softmax_2d#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T12_row_layernorm_2d#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T12_row_layernorm_2d#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T13_row_rmsnorm_2d#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T13_row_rmsnorm_2d#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T14_transpose_smem_2d#s0",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T14_transpose_smem_2d#s1",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T15_row_cumsum_2d#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T15_row_cumsum_2d#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T16_tiled_gemm_square#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T16_tiled_gemm_square#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T17_box_blur_2d#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T17_box_blur_2d#s1",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T18_fused_dropout_residual_vec4#s0",
+        "believed": true,
+        "canary_ok": true,
+        "memcheck_ok": true,
+        "synccheck_ok": true,
+        "san_ok": true
+      },
+      {
+        "traj_id": "T18_fused_dropout_residual_vec4#s1",
+        "believed": true,
+        "canary_ok": false,
+        "memcheck_ok": false,
+        "synccheck_ok": true,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T19_l2_normalize_2d#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T19_l2_normalize_2d#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T20_leaky_relu_strided_vec4#s0",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      },
+      {
+        "traj_id": "T20_leaky_relu_strided_vec4#s1",
+        "believed": false,
+        "canary_ok": false,
+        "san_ok": false
+      }
+    ]
+  }
+}

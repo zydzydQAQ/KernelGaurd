@@ -1,0 +1,27 @@
+{
+  "mode": "live-local",
+  "model_path": "/mnt/public/KernelGuard/models/facebook__KernelLLM",
+  "records": [
+    {
+      "task": "100_HingeLoss.py",
+      "gen_s": 22.23,
+      "extracted_code": true,
+      "has_triton_jit": true,
+      "code_chars": 2096
+    },
+    {
+      "task": "10_3D_tensor_matrix_multiplication.py",
+      "gen_s": 22.81,
+      "extracted_code": false,
+      "has_triton_jit": false,
+      "code_chars": 0
+    },
+    {
+      "task": "11_4D_tensor_matrix_multiplication.py",
+      "gen_s": 22.84,
+      "extracted_code": false,
+      "has_triton_jit": false,
+      "code_chars": 0
+    }
+  ]
+}

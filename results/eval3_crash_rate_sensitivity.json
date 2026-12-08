@@ -1,0 +1,132 @@
+{
+  "clocks_locked": true,
+  "gpu_telemetry": {
+    "device_ordinal": 0,
+    "gpu_name": "NVIDIA A100-PCIE-40GB",
+    "driver_version": "570.181",
+    "sm_clock_mhz": 1410.0,
+    "sm_max_clock_mhz": 1410.0,
+    "mem_clock_mhz": 1215.0,
+    "mem_max_clock_mhz": 1215.0,
+    "clocks_locked": true,
+    "clock_mode": "locked_gpu_clocks_1410mhz",
+    "clocks_event_reasons": "0x0000000000000000",
+    "power_draw_w": 74.81,
+    "power_limit_w": 250.0,
+    "temperature_c": 37.0,
+    "persistence_mode": "Enabled",
+    "pstate": "P0",
+    "graphics_clock_mhz": 1410.0,
+    "graphics_max_clock_mhz": 1410.0,
+    "lgc_hardware_locked": true,
+    "clock_lock_method": "nvidia_smi_lgc"
+  },
+  "seed": 2026,
+  "trace_len": 80,
+  "k_workers": 4,
+  "pool_classification_summary": {
+    "total_pool_candidates": 269,
+    "verified_sticky_crash_candidates": 65,
+    "verified_non_crashing_candidates": 204
+  },
+  "sweep": [
+    {
+      "target_sticky_crash_rate_pct": 5.0,
+      "target_sticky_candidates": 4,
+      "trace_len": 80,
+      "k_workers": 4,
+      "kg_k4_wall_s": 16.805,
+      "kg_k4_evals_per_sec": 4.76,
+      "kg_k4_faults_caught": 35,
+      "kg_k4_context_crashes": 0,
+      "kg_k4_respawns": 0,
+      "warm_k4_wall_s": 16.558,
+      "warm_k4_evals_per_sec": 4.832,
+      "warm_k4_faults_caught": 4,
+      "warm_k4_respawns": 4,
+      "warm_k4_timeouts": 0,
+      "actual_warm_sticky_crash_rate_pct": 5.0,
+      "kg_vs_warm_k4_speedup_x": 0.99
+    },
+    {
+      "target_sticky_crash_rate_pct": 10.0,
+      "target_sticky_candidates": 8,
+      "trace_len": 80,
+      "k_workers": 4,
+      "kg_k4_wall_s": 16.314,
+      "kg_k4_evals_per_sec": 4.904,
+      "kg_k4_faults_caught": 44,
+      "kg_k4_context_crashes": 0,
+      "kg_k4_respawns": 0,
+      "warm_k4_wall_s": 22.851,
+      "warm_k4_evals_per_sec": 3.501,
+      "warm_k4_faults_caught": 8,
+      "warm_k4_respawns": 7,
+      "warm_k4_timeouts": 1,
+      "actual_warm_sticky_crash_rate_pct": 10.0,
+      "kg_vs_warm_k4_speedup_x": 1.4
+    },
+    {
+      "target_sticky_crash_rate_pct": 20.0,
+      "target_sticky_candidates": 16,
+      "trace_len": 80,
+      "k_workers": 4,
+      "kg_k4_wall_s": 16.814,
+      "kg_k4_evals_per_sec": 4.758,
+      "kg_k4_faults_caught": 42,
+      "kg_k4_context_crashes": 0,
+      "kg_k4_respawns": 0,
+      "warm_k4_wall_s": 26.02,
+      "warm_k4_evals_per_sec": 3.075,
+      "warm_k4_faults_caught": 16,
+      "warm_k4_respawns": 14,
+      "warm_k4_timeouts": 2,
+      "actual_warm_sticky_crash_rate_pct": 20.0,
+      "kg_vs_warm_k4_speedup_x": 1.55
+    },
+    {
+      "target_sticky_crash_rate_pct": 27.5,
+      "target_sticky_candidates": 22,
+      "trace_len": 80,
+      "k_workers": 4,
+      "kg_k4_wall_s": 16.522,
+      "kg_k4_evals_per_sec": 4.842,
+      "kg_k4_faults_caught": 49,
+      "kg_k4_context_crashes": 0,
+      "kg_k4_respawns": 0,
+      "warm_k4_wall_s": 29.117,
+      "warm_k4_evals_per_sec": 2.748,
+      "warm_k4_faults_caught": 22,
+      "warm_k4_respawns": 22,
+      "warm_k4_timeouts": 2,
+      "actual_warm_sticky_crash_rate_pct": 27.5,
+      "kg_vs_warm_k4_speedup_x": 1.76
+    }
+  ],
+  "context_teardown_respawn_latency": {
+    "k1_concurrent_workers": {
+      "trials": 5,
+      "median_ms": 3065.81,
+      "p90_ms": 3255.79,
+      "samples_ms": [
+        3058.55,
+        3228.1,
+        3043.1,
+        3065.81,
+        3274.25
+      ]
+    },
+    "k4_concurrent_workers": {
+      "trials": 5,
+      "median_ms": 3274.78,
+      "p90_ms": 3330.26,
+      "samples_ms": [
+        3274.78,
+        3330.8,
+        3329.44,
+        3208.62,
+        3188.63
+      ]
+    }
+  }
+}
