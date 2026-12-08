@@ -60,71 +60,237 @@ struct ScopedAllowVerifiedCubin {
     }
 };
 
-struct CloneAux {
-    uint64_t last_ctx_written = 0;
-    uint64_t last_bound_fn = 0;
-    uint64_t last_sym_epoch = 0;
-    uint64_t last_use_tick = 0;
-    uint64_t last_launch_ev = 0;
-    bool pinned_for_graph = false;
-    uint32_t active_launchers = 0;
+void record_runner_dispatch(DispatchTier tier,
+                            bool precond_miss,
+                            detail::AtomicDispatchCounters* local_counters) {
+    record_launcher_dispatch(tier, precond_miss);
+    if (local_counters) {
+        local_counters->record(tier, precond_miss);
+    }
+}
+
+} // namespace
+
+namespace detail {
+
+struct TritonArtifactAccess {
+    struct ResolvedEntry {
+        uint64_t fn = 0;
+        uint64_t sym = 0;
+        uint64_t* last_ctx = nullptr;
+        DispatchTier tier = DispatchTier::Fast;
+    };
+
+    struct EntrySelectRequest {
+        const TritonKernelArtifact::StreamTarget* st = nullptr;
+        uint64_t stream_handle = 0;
+        bool need_checked = false;
+        bool need_watchdog = false;
+        uint64_t orig_fn_override = 0;
+        CudaDriverPort* drv = nullptr;
+        SessionHookPort* hook = nullptr;
+    };
+
+    static bool pin_clone_stream(TritonKernelArtifact& art, uint64_t stream_h, bool capturing) {
+        std::lock_guard<std::mutex> lk(art.clone_mu_);
+        auto it = art.stream_to_clone_.find(stream_h);
+        if (it == art.stream_to_clone_.end() || it->second >= art.clones_.size()) {
+            return false;
+        }
+        auto& entry = art.clones_[it->second];
+        ++entry.active_launchers;
+        if (capturing) entry.pinned_for_graph = true;
+        return true;
+    }
+
+    static void unpin_clone_stream(TritonKernelArtifact& art,
+                                   uint64_t stream_h,
+                                   bool launched,
+                                   bool capturing,
+                                   CudaDriverPort* drv) {
+        void* stream_ptr = reinterpret_cast<void*>(static_cast<uintptr_t>(stream_h));
+        const bool cur_cap = capturing || (drv && stream_ptr && drv->is_stream_capturing(stream_ptr));
+        std::lock_guard<std::mutex> lk(art.clone_mu_);
+        auto it = art.stream_to_clone_.find(stream_h);
+        if (it == art.stream_to_clone_.end() || it->second >= art.clones_.size()) {
+            return;
+        }
+        auto& entry = art.clones_[it->second];
+        if (launched && !cur_cap && drv) {
+            if (entry.last_launch_ev == 0) {
+                entry.last_launch_ev = drv->event_create();
+            }
+            if (entry.last_launch_ev != 0) {
+                drv->event_record(entry.last_launch_ev, stream_ptr);
+            }
+        }
+        if (entry.active_launchers > 0) {
+            --entry.active_launchers;
+        }
+    }
+
+    static bool ensure_lazy_for_stream(TritonKernelArtifact& art,
+                                       bool want_wd,
+                                       const EntrySelectRequest& req,
+                                       ResolvedEntry& out) {
+        CudaDriverPort& drv = *req.drv;
+        void* stream_ptr = reinterpret_cast<void*>(static_cast<uintptr_t>(req.stream_handle));
+        const bool is_cap = (stream_ptr != nullptr && drv.is_stream_capturing(stream_ptr));
+
+        {
+            std::lock_guard<std::mutex> lk(art.clone_mu_);
+            auto& smap = want_wd ? art.lazy_wd_by_stream_ : art.lazy_chk_by_stream_;
+            auto it = smap.find(req.stream_handle);
+            if (it != smap.end() && it->second.fn != 0 && it->second.sym != 0) {
+                if (is_cap) it->second.pinned_for_graph = true;
+                out.fn = it->second.fn;
+                out.sym = it->second.sym;
+                out.last_ctx = &it->second.last_ctx_written;
+                return true;
+            }
+            if (is_cap) {
+                throw std::runtime_error(
+                    "KernelGuard lazy fallback compilation cannot run during active CUDA Graph stream capture; "
+                    "use eager multi-version mode");
+            }
+        }
+
+        // Compile primary lazy cubin bytes outside clone_mu_ (ensure_lazy_variant acquires clone_mu_).
+        if (!art.ensure_lazy_variant(!want_wd, want_wd, req.hook)) {
+            return false;
+        }
+
+        std::lock_guard<std::mutex> lk(art.clone_mu_);
+        auto& smap = want_wd ? art.lazy_wd_by_stream_ : art.lazy_chk_by_stream_;
+        auto it = smap.find(req.stream_handle);
+        if (it != smap.end() && it->second.fn != 0 && it->second.sym != 0) {
+            out.fn = it->second.fn;
+            out.sym = it->second.sym;
+            out.last_ctx = &it->second.last_ctx_written;
+            return true;
+        }
+
+        const std::string& cubin = want_wd ? art.lazy_wd_cubin_ : art.lazy_chk_cubin_;
+        const std::string& sym_entry = want_wd ? art.lazy_wd_entry_ : art.lazy_chk_entry_;
+        if (cubin.empty()) return false;
+
+        if (smap.size() >= kMaxStreamClones) {
+            // Never evict a lazy stream clone that was pinned by CUDA Graph capture.
+            auto evict_it = smap.end();
+            for (auto vit = smap.begin(); vit != smap.end(); ++vit) {
+                if (vit->first != req.stream_handle && !vit->second.pinned_for_graph) {
+                    evict_it = vit;
+                    break;
+                }
+            }
+            if (evict_it != smap.end()) {
+                drv.synchronize_context();
+                smap.erase(evict_it);
+            }
+        }
+
+        std::shared_ptr<DriverModule> lmod;
+        {
+            ScopedAllowVerifiedCubin allow_guard(req.hook, true);
+            std::shared_ptr<CudaDriverPort> drv_owner =
+                art.driver_ ? art.driver_ : detail::shared_default_driver_port();
+            lmod = DriverModule::load_data(cubin, std::move(drv_owner));
+        }
+        const std::string target_entry = sym_entry.empty() ? art.entry_name : sym_entry;
+        const uint64_t lfn = try_get_function(drv, lmod->handle(), target_entry);
+        const uint64_t lsym = try_get_global(drv, lmod->handle(), "__kg_ctx_global");
+        if (lfn != 0 && art.smem_bytes >= 40960u) {
+            drv.func_set_max_dynamic_smem(lfn, art.smem_bytes);
+        }
+        if (lfn == 0 || lsym == 0) return false;
+
+        auto& inst = smap[req.stream_handle];
+        inst = TritonKernelArtifact::LazyStreamInstance{std::move(lmod), lfn, lsym, 0ULL, false};
+        out.fn = inst.fn;
+        out.sym = inst.sym;
+        out.last_ctx = &inst.last_ctx_written;
+        return true;
+    }
+
+    static ResolvedEntry select_stream_entry_and_sym(TritonKernelArtifact& art,
+                                                     const EntrySelectRequest& req) {
+        const auto& st = *req.st;
+        ResolvedEntry out{};
+        out.sym = st.ctx_sym_dptr;
+        out.last_ctx = st.last_ctx_written;
+        if (req.need_watchdog) {
+            if (st.wd_fn != 0) {
+                out.fn = st.wd_fn;
+                out.tier = DispatchTier::Watchdog;
+                return out;
+            }
+            if (ensure_lazy_for_stream(art, /*want_wd=*/true, req, out)) {
+                out.tier = DispatchTier::Watchdog;
+                return out;
+            }
+            if (st.checked_fn != 0) {
+                out.fn = st.checked_fn;
+                out.tier = DispatchTier::Checked;
+                return out;
+            }
+            if (ensure_lazy_for_stream(art, /*want_wd=*/false, req, out)) {
+                out.tier = DispatchTier::Checked;
+                return out;
+            }
+            throw std::runtime_error("KernelGuard lazy watchdog/checked fallback unavailable");
+        }
+        if (req.need_checked) {
+            if (st.checked_fn != 0) {
+                out.fn = st.checked_fn;
+                out.tier = DispatchTier::Checked;
+                return out;
+            }
+            if (ensure_lazy_for_stream(art, /*want_wd=*/false, req, out)) {
+                out.tier = DispatchTier::Checked;
+                return out;
+            }
+            throw std::runtime_error("KernelGuard lazy checked fallback unavailable");
+        }
+        const bool is_primary = (st.ctx_sym_dptr == art.ctx_sym_dptr);
+        out.fn = (is_primary && req.orig_fn_override != 0) ? req.orig_fn_override : st.fast_fn;
+        out.tier = DispatchTier::Fast;
+        return out;
+    }
+
+    static void write_ctx_symbol_cached(TritonKernelArtifact& art,
+                                        const ResolvedEntry& resolved,
+                                        uint64_t dctx,
+                                        uint64_t stream_handle,
+                                        bool capturing,
+                                        CudaDriverPort& drv) {
+        void* stream_ptr = reinterpret_cast<void*>(static_cast<uintptr_t>(stream_handle));
+        const uint64_t cur_sym_epoch = detail::current_sym_override_epoch();
+        const bool is_primary_default =
+            (stream_handle == 0 && !capturing && resolved.sym == art.ctx_sym_dptr && resolved.last_ctx != nullptr);
+        bool can_elide_sym_write = false;
+        if (is_primary_default) {
+            std::lock_guard<std::mutex> lk(art.clone_mu_);
+            can_elide_sym_write = (*resolved.last_ctx == dctx && art.primary_sym_epoch_ == cur_sym_epoch);
+        }
+        if (!can_elide_sym_write) {
+            drv.write_u64_async(resolved.sym, dctx, stream_ptr);
+            if (resolved.last_ctx != nullptr) {
+                if (is_primary_default) {
+                    std::lock_guard<std::mutex> lk(art.clone_mu_);
+                    *resolved.last_ctx = dctx;
+                    art.primary_sym_epoch_ = cur_sym_epoch;
+                } else {
+                    *resolved.last_ctx = 0;
+                }
+            }
+        }
+    }
 };
 
-struct LazyStreamInstance {
-    std::shared_ptr<DriverModule> mod;
-    uint64_t fn = 0;
-    uint64_t sym = 0;
-    uint64_t last_ctx_written = 0;
-    bool pinned_for_graph = false;
-};
+} // namespace detail
 
-struct ArtifactAuxState {
-    std::mutex aux_mu;
-    std::shared_ptr<CudaDriverPort> driver_keepalive;
-    bool has_primary_stream = false;
-    uint64_t primary_stream = 0;
-    bool primary_pinned_for_graph = false;
-    uint64_t primary_sym_epoch = 0;
-    uint64_t use_clock = 0;
-    // Pointer-stable per-clone metadata aligned 1:1 with TritonKernelArtifact::clones_.
-    std::deque<CloneAux> clone_aux;
+namespace {
 
-    // Cached lazy cubin bytes & per-stream isolated lazy fallback instances.
-    std::string lazy_wd_cubin;
-    std::string lazy_wd_entry;
-    std::string lazy_chk_cubin;
-    std::string lazy_chk_entry;
-    std::unordered_map<uint64_t, LazyStreamInstance> lazy_wd_by_stream;
-    std::unordered_map<uint64_t, LazyStreamInstance> lazy_chk_by_stream;
-};
-
-std::mutex& artifact_aux_map_mu() {
-    static std::mutex mu;
-    return mu;
-}
-
-std::unordered_map<const TritonKernelArtifact*, std::shared_ptr<ArtifactAuxState>>& artifact_aux_map() {
-    static std::unordered_map<const TritonKernelArtifact*, std::shared_ptr<ArtifactAuxState>> map;
-    return map;
-}
-
-std::shared_ptr<ArtifactAuxState> get_or_create_aux(const TritonKernelArtifact* art) {
-    std::lock_guard<std::mutex> lk(artifact_aux_map_mu());
-    auto& ptr = artifact_aux_map()[art];
-    if (!ptr) ptr = std::make_shared<ArtifactAuxState>();
-    return ptr;
-}
-
-std::shared_ptr<ArtifactAuxState> erase_aux(const TritonKernelArtifact* art) {
-    std::lock_guard<std::mutex> lk(artifact_aux_map_mu());
-    auto it = artifact_aux_map().find(art);
-    if (it == artifact_aux_map().end()) return nullptr;
-    auto ptr = std::move(it->second);
-    artifact_aux_map().erase(it);
-    return ptr;
-}
-
-// Acquire/release a clone launch pin safely using the artifact's `stream_to_clone_` under `aux_mu`.
 struct StreamClonePinGuard {
     TritonKernelArtifact* owner = nullptr;
     uint64_t stream_h = 0;
@@ -137,243 +303,13 @@ struct StreamClonePinGuard {
 
     void mark_launched() { launched = true; }
 
-    void release();
+    void release() {
+        if (active && owner) {
+            detail::TritonArtifactAccess::unpin_clone_stream(*owner, stream_h, launched, capturing, drv);
+            active = false;
+        }
+    }
 };
-
-// Track per-stream active clone index so StreamClonePinGuard can pin/unpin cleanly.
-struct StreamPinTracker {
-    std::unordered_map<uint64_t, size_t> stream_idx;
-};
-
-std::mutex& pin_tracker_mu() {
-    static std::mutex mu;
-    return mu;
-}
-
-std::unordered_map<const TritonKernelArtifact*, StreamPinTracker>& pin_trackers() {
-    static std::unordered_map<const TritonKernelArtifact*, StreamPinTracker> map;
-    return map;
-}
-
-void pin_clone_stream(const TritonKernelArtifact* art, uint64_t stream_h, bool capturing, bool& out_has_pin) {
-    out_has_pin = false;
-    auto aux = get_or_create_aux(art);
-    size_t idx = SIZE_MAX;
-    {
-        std::lock_guard<std::mutex> lk(pin_tracker_mu());
-        auto it = pin_trackers().find(art);
-        if (it != pin_trackers().end()) {
-            auto sit = it->second.stream_idx.find(stream_h);
-            if (sit != it->second.stream_idx.end()) idx = sit->second;
-        }
-    }
-    if (idx == SIZE_MAX) return;
-    std::lock_guard<std::mutex> lk(aux->aux_mu);
-    if (idx < aux->clone_aux.size()) {
-        ++aux->clone_aux[idx].active_launchers;
-        if (capturing) aux->clone_aux[idx].pinned_for_graph = true;
-        out_has_pin = true;
-    }
-}
-
-void unpin_clone_stream(const TritonKernelArtifact* art,
-                        uint64_t stream_h,
-                        bool launched,
-                        bool capturing,
-                        CudaDriverPort* drv) {
-    auto aux = get_or_create_aux(art);
-    size_t idx = SIZE_MAX;
-    {
-        std::lock_guard<std::mutex> lk(pin_tracker_mu());
-        auto it = pin_trackers().find(art);
-        if (it != pin_trackers().end()) {
-            auto sit = it->second.stream_idx.find(stream_h);
-            if (sit != it->second.stream_idx.end()) idx = sit->second;
-        }
-    }
-    if (idx == SIZE_MAX) return;
-    void* stream_ptr = reinterpret_cast<void*>(static_cast<uintptr_t>(stream_h));
-    const bool cur_cap = capturing || (drv && stream_ptr && drv->is_stream_capturing(stream_ptr));
-    std::lock_guard<std::mutex> lk(aux->aux_mu);
-    if (idx >= aux->clone_aux.size()) return;
-    CloneAux& ca = aux->clone_aux[idx];
-    if (launched && !cur_cap && drv) {
-        if (ca.last_launch_ev == 0) {
-            ca.last_launch_ev = drv->event_create();
-        }
-        if (ca.last_launch_ev != 0) {
-            drv->event_record(ca.last_launch_ev, stream_ptr);
-        }
-    }
-    if (ca.active_launchers > 0) {
-        --ca.active_launchers;
-    }
-}
-
-void StreamClonePinGuard::release() {
-    if (active && owner) {
-        unpin_clone_stream(owner, stream_h, launched, capturing, drv);
-        active = false;
-    }
-}
-
-bool ensure_lazy_for_stream(TritonKernelArtifact& artifact,
-                            bool want_wd,
-                            uint64_t stream_handle,
-                            CudaDriverPort& drv,
-                            SessionHookPort* hook,
-                            uint64_t& out_fn,
-                            uint64_t& out_sym,
-                            uint64_t*& out_last_ctx) {
-    auto aux = get_or_create_aux(&artifact);
-    void* stream_ptr = reinterpret_cast<void*>(static_cast<uintptr_t>(stream_handle));
-    const bool is_cap = (stream_ptr != nullptr && drv.is_stream_capturing(stream_ptr));
-
-    {
-        std::lock_guard<std::mutex> lk(aux->aux_mu);
-        auto& smap = want_wd ? aux->lazy_wd_by_stream : aux->lazy_chk_by_stream;
-        auto it = smap.find(stream_handle);
-        if (it != smap.end() && it->second.fn != 0 && it->second.sym != 0) {
-            if (is_cap) it->second.pinned_for_graph = true;
-            out_fn = it->second.fn;
-            out_sym = it->second.sym;
-            out_last_ctx = &it->second.last_ctx_written;
-            return true;
-        }
-        if (is_cap) {
-            throw std::runtime_error(
-                "KernelGuard lazy fallback compilation cannot run during active CUDA Graph stream capture; "
-                "use eager multi-version mode");
-        }
-    }
-
-    // Ensure lazy cubin bytes are compiled (and primary slot loaded) via artifact.ensure_lazy_variant.
-    if (!artifact.ensure_lazy_variant(!want_wd, want_wd, hook)) {
-        return false;
-    }
-
-    std::lock_guard<std::mutex> lk(aux->aux_mu);
-    auto& smap = want_wd ? aux->lazy_wd_by_stream : aux->lazy_chk_by_stream;
-    auto it = smap.find(stream_handle);
-    if (it != smap.end() && it->second.fn != 0 && it->second.sym != 0) {
-        out_fn = it->second.fn;
-        out_sym = it->second.sym;
-        out_last_ctx = &it->second.last_ctx_written;
-        return true;
-    }
-
-    const std::string& cubin = want_wd ? aux->lazy_wd_cubin : aux->lazy_chk_cubin;
-    const std::string& sym_entry = want_wd ? aux->lazy_wd_entry : aux->lazy_chk_entry;
-    if (cubin.empty()) return false;
-
-    if (smap.size() >= kMaxStreamClones) {
-        // Never evict a lazy stream clone that was pinned by CUDA Graph capture.
-        auto evict_it = smap.end();
-        for (auto vit = smap.begin(); vit != smap.end(); ++vit) {
-            if (vit->first != stream_handle && !vit->second.pinned_for_graph) {
-                evict_it = vit;
-                break;
-            }
-        }
-        if (evict_it != smap.end()) {
-            drv.synchronize_context();
-            smap.erase(evict_it);
-        }
-    }
-
-    std::shared_ptr<DriverModule> lmod;
-    {
-        ScopedAllowVerifiedCubin allow_guard(hook, true);
-        std::shared_ptr<CudaDriverPort> drv_owner =
-            aux->driver_keepalive ? aux->driver_keepalive : detail::shared_default_driver_port();
-        lmod = DriverModule::load_data(cubin, std::move(drv_owner));
-    }
-    const std::string target_entry = sym_entry.empty() ? artifact.entry_name : sym_entry;
-    const uint64_t lfn = try_get_function(drv, lmod->handle(), target_entry);
-    const uint64_t lsym = try_get_global(drv, lmod->handle(), "__kg_ctx_global");
-    if (lfn != 0 && artifact.smem_bytes >= 40960u) {
-        drv.func_set_max_dynamic_smem(lfn, artifact.smem_bytes);
-    }
-    if (lfn == 0 || lsym == 0) return false;
-
-    auto& inst = smap[stream_handle];
-    inst = LazyStreamInstance{std::move(lmod), lfn, lsym, 0ULL, false};
-    out_fn = inst.fn;
-    out_sym = inst.sym;
-    out_last_ctx = &inst.last_ctx_written;
-    return true;
-}
-
-void select_stream_entry_and_sym(TritonKernelArtifact& artifact,
-                                 const TritonKernelArtifact::StreamTarget& st,
-                                 uint64_t stream_handle,
-                                 bool need_checked,
-                                 bool need_watchdog,
-                                 uint64_t orig_fn_override,
-                                 CudaDriverPort& drv,
-                                 SessionHookPort* hook,
-                                 uint64_t& out_fn,
-                                 uint64_t& out_sym,
-                                 uint64_t*& out_last_ctx,
-                                 DispatchTier& out_tier) {
-    out_sym = st.ctx_sym_dptr;
-    out_last_ctx = st.last_ctx_written;
-    if (need_watchdog) {
-        if (st.wd_fn != 0) {
-            out_fn = st.wd_fn;
-            out_tier = DispatchTier::Watchdog;
-            return;
-        }
-        if (ensure_lazy_for_stream(artifact, /*want_wd=*/true, stream_handle, drv, hook, out_fn, out_sym, out_last_ctx)) {
-            out_tier = DispatchTier::Watchdog;
-            return;
-        }
-        if (st.checked_fn != 0) {
-            out_fn = st.checked_fn;
-            out_tier = DispatchTier::Checked;
-            return;
-        }
-        if (ensure_lazy_for_stream(artifact, /*want_wd=*/false, stream_handle, drv, hook, out_fn, out_sym, out_last_ctx)) {
-            out_tier = DispatchTier::Checked;
-            return;
-        }
-        throw std::runtime_error("KernelGuard lazy watchdog/checked fallback unavailable");
-    }
-    if (need_checked) {
-        if (st.checked_fn != 0) {
-            out_fn = st.checked_fn;
-            out_tier = DispatchTier::Checked;
-            return;
-        }
-        if (ensure_lazy_for_stream(artifact, /*want_wd=*/false, stream_handle, drv, hook, out_fn, out_sym, out_last_ctx)) {
-            out_tier = DispatchTier::Checked;
-            return;
-        }
-        throw std::runtime_error("KernelGuard lazy checked fallback unavailable");
-    }
-    const bool is_primary = (st.ctx_sym_dptr == artifact.ctx_sym_dptr);
-    out_fn = (is_primary && orig_fn_override != 0) ? orig_fn_override : st.fast_fn;
-    out_tier = DispatchTier::Fast;
-}
-
-void record_runner_dispatch(DispatchTier tier,
-                            bool precond_miss,
-                            std::atomic<uint64_t>* local_fast,
-                            std::atomic<uint64_t>* local_wd,
-                            std::atomic<uint64_t>* local_checked,
-                            std::atomic<uint64_t>* local_misses) {
-    record_launcher_dispatch(tier, precond_miss);
-    if (precond_miss && local_misses) {
-        local_misses->fetch_add(1, std::memory_order_relaxed);
-    }
-    if (tier == DispatchTier::Watchdog) {
-        if (local_wd) local_wd->fetch_add(1, std::memory_order_relaxed);
-    } else if (tier == DispatchTier::Checked) {
-        if (local_checked) local_checked->fetch_add(1, std::memory_order_relaxed);
-    } else {
-        if (local_fast) local_fast->fetch_add(1, std::memory_order_relaxed);
-    }
-}
 
 } // namespace
 
@@ -384,32 +320,21 @@ TritonKernelArtifact::TritonKernelArtifact(std::shared_ptr<CudaDriverPort> drive
     : driver_(std::move(driver)) {}
 
 TritonKernelArtifact::~TritonKernelArtifact() {
-    auto aux = erase_aux(this);
-    {
-        std::lock_guard<std::mutex> lk(pin_tracker_mu());
-        pin_trackers().erase(this);
-    }
     std::lock_guard<std::mutex> lk(clone_mu_);
     if (driver_) {
         bool had_loaded_clone = false;
-        if (aux) {
-            std::lock_guard<std::mutex> alk(aux->aux_mu);
-            for (auto& ca : aux->clone_aux) {
-                if (ca.last_launch_ev != 0) {
-                    driver_->event_synchronize(ca.last_launch_ev);
-                    driver_->event_destroy(ca.last_launch_ev);
-                    ca.last_launch_ev = 0;
-                }
+        for (auto& c : clones_) {
+            if (c.last_launch_ev != 0) {
+                driver_->event_synchronize(c.last_launch_ev);
+                driver_->event_destroy(c.last_launch_ev);
+                c.last_launch_ev = 0;
             }
-            aux->lazy_wd_by_stream.clear();
-            aux->lazy_chk_by_stream.clear();
-        }
-        for (const auto& c : clones_) {
             if (c.mod_handle != 0) {
                 had_loaded_clone = true;
-                break;
             }
         }
+        lazy_wd_by_stream_.clear();
+        lazy_chk_by_stream_.clear();
         if (had_loaded_clone) {
             driver_->synchronize_context();
             for (auto& c : clones_) {
@@ -419,6 +344,9 @@ TritonKernelArtifact::~TritonKernelArtifact() {
                 }
             }
         }
+    } else {
+        lazy_wd_by_stream_.clear();
+        lazy_chk_by_stream_.clear();
     }
     clones_.clear();
     stream_to_clone_.clear();
@@ -502,7 +430,6 @@ size_t TritonKernelArtifact::prewarm_stream_clones(size_t count, SessionHookPort
     if (!driver_) {
         driver_ = detail::shared_default_driver_port();
     }
-    auto aux = get_or_create_aux(this);
     std::lock_guard<std::mutex> lk(clone_mu_);
     size_t standby_cnt = 0;
     for (const auto& c : clones_) {
@@ -513,11 +440,6 @@ size_t TritonKernelArtifact::prewarm_stream_clones(size_t count, SessionHookPort
         StreamCloneEntry ent = load_clone_unlocked(hook);
         if (ent.mod_handle == 0) break;
         clones_.push_back(ent);
-        {
-            std::lock_guard<std::mutex> alk(aux->aux_mu);
-            aux->clone_aux.emplace_back();
-            aux->clone_aux.back().last_bound_fn = ent.fast_fn;
-        }
         ++standby_cnt;
         ++loaded;
     }
@@ -531,7 +453,6 @@ TritonKernelArtifact::StreamTarget TritonKernelArtifact::resolve_stream_target(u
     }
     void* stream_ptr = reinterpret_cast<void*>(static_cast<uintptr_t>(stream_handle));
     const bool capturing = (stream_ptr != nullptr && driver_->is_stream_capturing(stream_ptr));
-    auto aux = get_or_create_aux(this);
 
     std::unique_lock<std::mutex> lk(clone_mu_);
 
@@ -546,37 +467,27 @@ TritonKernelArtifact::StreamTarget TritonKernelArtifact::resolve_stream_target(u
             StreamCloneEntry ent = load_clone_unlocked(hook);
             if (ent.mod_handle == 0) break;
             clones_.push_back(ent);
-            {
-                std::lock_guard<std::mutex> alk(aux->aux_mu);
-                aux->clone_aux.emplace_back();
-                aux->clone_aux.back().last_bound_fn = ent.fast_fn;
-            }
             ++standby_cnt;
         }
     }
 
-    {
-        std::lock_guard<std::mutex> alk(aux->aux_mu);
-        if (!aux->has_primary_stream) {
-            aux->has_primary_stream = true;
-            aux->primary_stream = stream_handle;
-            if (capturing) aux->primary_pinned_for_graph = true;
-            return StreamTarget{fast_fn, wd_fn, checked_fn, ctx_sym_dptr, &last_ctx_written, &last_bound_fn};
-        }
-        if (stream_handle == aux->primary_stream) {
-            if (capturing) aux->primary_pinned_for_graph = true;
-            return StreamTarget{fast_fn, wd_fn, checked_fn, ctx_sym_dptr, &last_ctx_written, &last_bound_fn};
-        }
+    if (!has_primary_stream_) {
+        has_primary_stream_ = true;
+        primary_stream_ = stream_handle;
+        if (capturing) primary_pinned_for_graph_ = true;
+        return StreamTarget{fast_fn, wd_fn, checked_fn, ctx_sym_dptr, &last_ctx_written, &last_bound_fn};
+    }
+    if (stream_handle == primary_stream_) {
+        if (capturing) primary_pinned_for_graph_ = true;
+        return StreamTarget{fast_fn, wd_fn, checked_fn, ctx_sym_dptr, &last_ctx_written, &last_bound_fn};
     }
 
     auto make_clone_target = [&](size_t idx) -> StreamTarget {
-        const auto& c = clones_[idx];
-        std::lock_guard<std::mutex> alk(aux->aux_mu);
-        CloneAux& ca = aux->clone_aux[idx];
-        ca.last_use_tick = ++aux->use_clock;
-        if (capturing) ca.pinned_for_graph = true;
+        auto& c = clones_[idx];
+        c.last_use_tick = ++use_clock_;
+        if (capturing) c.pinned_for_graph = true;
         return StreamTarget{c.fast_fn, c.wd_fn, c.checked_fn, c.ctx_sym_dptr,
-                            &ca.last_ctx_written, &ca.last_bound_fn};
+                            &c.last_ctx_written, &c.last_bound_fn};
     };
 
     // Check existing stream mapping BEFORE checking capture so a warmed-up capture stream
@@ -591,10 +502,6 @@ TritonKernelArtifact::StreamTarget TritonKernelArtifact::resolve_stream_target(u
         if (clones_[i].bound_stream == kStandbyStream) {
             clones_[i].bound_stream = stream_handle;
             stream_to_clone_[stream_handle] = i;
-            {
-                std::lock_guard<std::mutex> plk(pin_tracker_mu());
-                pin_trackers()[this].stream_idx[stream_handle] = i;
-            }
             return make_clone_target(i);
         }
     }
@@ -612,17 +519,14 @@ TritonKernelArtifact::StreamTarget TritonKernelArtifact::resolve_stream_target(u
         size_t unpinned_bound = 0;
         size_t evict_idx = SIZE_MAX;
         uint64_t oldest_tick = UINT64_MAX;
-        {
-            std::lock_guard<std::mutex> alk(aux->aux_mu);
-            for (size_t i = 0; i < clones_.size(); ++i) {
-                if (clones_[i].bound_stream == kStandbyStream) continue;
-                const CloneAux& ca = aux->clone_aux[i];
-                if (!ca.pinned_for_graph) {
-                    ++unpinned_bound;
-                    if (ca.active_launchers == 0 && ca.last_use_tick < oldest_tick) {
-                        oldest_tick = ca.last_use_tick;
-                        evict_idx = i;
-                    }
+        for (size_t i = 0; i < clones_.size(); ++i) {
+            const auto& c = clones_[i];
+            if (c.bound_stream == kStandbyStream) continue;
+            if (!c.pinned_for_graph) {
+                ++unpinned_bound;
+                if (c.active_launchers == 0 && c.last_use_tick < oldest_tick) {
+                    oldest_tick = c.last_use_tick;
+                    evict_idx = i;
                 }
             }
         }
@@ -630,23 +534,11 @@ TritonKernelArtifact::StreamTarget TritonKernelArtifact::resolve_stream_target(u
         if (unpinned_bound >= kMaxStreamClones && evict_idx != SIZE_MAX) {
             const uint64_t old_stream = clones_[evict_idx].bound_stream;
             const uint64_t old_mod = clones_[evict_idx].mod_handle;
-            uint64_t old_ev = 0;
+            const uint64_t old_ev = clones_[evict_idx].last_launch_ev;
             stream_to_clone_.erase(old_stream);
-            {
-                std::lock_guard<std::mutex> plk(pin_tracker_mu());
-                pin_trackers()[this].stream_idx.erase(old_stream);
-                pin_trackers()[this].stream_idx[stream_handle] = evict_idx;
-            }
             new_ent.bound_stream = stream_handle;
             clones_[evict_idx] = new_ent;
             stream_to_clone_[stream_handle] = evict_idx;
-            {
-                std::lock_guard<std::mutex> alk(aux->aux_mu);
-                old_ev = aux->clone_aux[evict_idx].last_launch_ev;
-                aux->clone_aux[evict_idx] = CloneAux{};
-                aux->clone_aux[evict_idx].last_bound_fn = new_ent.fast_fn;
-                aux->clone_aux[evict_idx].last_use_tick = ++aux->use_clock;
-            }
             StreamTarget target = make_clone_target(evict_idx);
             lk.unlock();
             if (old_ev != 0) {
@@ -665,15 +557,6 @@ TritonKernelArtifact::StreamTarget TritonKernelArtifact::resolve_stream_target(u
         new_ent.bound_stream = stream_handle;
         clones_.push_back(new_ent);
         stream_to_clone_[stream_handle] = idx;
-        {
-            std::lock_guard<std::mutex> alk(aux->aux_mu);
-            aux->clone_aux.emplace_back();
-            aux->clone_aux.back().last_bound_fn = new_ent.fast_fn;
-        }
-        {
-            std::lock_guard<std::mutex> plk(pin_tracker_mu());
-            pin_trackers()[this].stream_idx[stream_handle] = idx;
-        }
         return make_clone_target(idx);
     }
 
@@ -690,7 +573,6 @@ bool TritonKernelArtifact::ensure_lazy_variant(bool need_checked,
     if (!driver_) {
         driver_ = detail::shared_default_driver_port();
     }
-    auto aux = get_or_create_aux(this);
     std::lock_guard<std::mutex> lk(clone_mu_);
 
     auto load_one = [&](bool want_wd) -> bool {
@@ -719,20 +601,15 @@ bool TritonKernelArtifact::ensure_lazy_variant(bool need_checked,
         slot.ctx_sym_dptr = lsym;
         slot.last_ctx_written = 0;
 
-        {
-            std::lock_guard<std::mutex> alk(aux->aux_mu);
-            if (!aux->driver_keepalive) aux->driver_keepalive = driver_;
-            if (want_wd) {
-                aux->lazy_wd_cubin = std::move(cubin);
-                aux->lazy_wd_entry = target_sym;
-                const uint64_t pstream = aux->has_primary_stream ? aux->primary_stream : 0ULL;
-                aux->lazy_wd_by_stream[pstream] = LazyStreamInstance{lmod, lfn, lsym, 0ULL, false};
-            } else {
-                aux->lazy_chk_cubin = std::move(cubin);
-                aux->lazy_chk_entry = target_sym;
-                const uint64_t pstream = aux->has_primary_stream ? aux->primary_stream : 0ULL;
-                aux->lazy_chk_by_stream[pstream] = LazyStreamInstance{lmod, lfn, lsym, 0ULL, false};
-            }
+        const uint64_t pstream = has_primary_stream_ ? primary_stream_ : 0ULL;
+        if (want_wd) {
+            lazy_wd_cubin_ = std::move(cubin);
+            lazy_wd_entry_ = target_sym;
+            lazy_wd_by_stream_[pstream] = LazyStreamInstance{lmod, lfn, lsym, 0ULL, false};
+        } else {
+            lazy_chk_cubin_ = std::move(cubin);
+            lazy_chk_entry_ = target_sym;
+            lazy_chk_by_stream_[pstream] = LazyStreamInstance{lmod, lfn, lsym, 0ULL, false};
         }
         return true;
     };
@@ -774,18 +651,15 @@ uint64_t TritonKernelArtifact::select_target_entry(const StreamTarget& st,
 namespace detail {
 
 TritonSessionDispatchState prepare_triton_session_dispatch(
-    TritonKernelArtifact& artifact,
-    const LaunchDims& dims,
-    const std::vector<PackedKernelArg>* args_opt,
-    uint64_t stream_handle,
-    uint64_t orig_fn_override,
-    CudaDriverPort& drv,
-    SessionHookPort* hook,
-    TritonSessionRegionCache& region_cache,
-    std::atomic<uint64_t>* local_fast,
-    std::atomic<uint64_t>* local_wd,
-    std::atomic<uint64_t>* local_checked,
-    std::atomic<uint64_t>* local_misses) {
+    const TritonSessionDispatchRequest& req) {
+    if (!req.artifact || !req.drv || !req.region_cache) {
+        throw std::invalid_argument("prepare_triton_session_dispatch: null artifact/driver/region_cache");
+    }
+    TritonKernelArtifact& artifact = *req.artifact;
+    CudaDriverPort& drv = *req.drv;
+    SessionHookPort* hook = req.hook;
+    TritonSessionRegionCache& region_cache = *req.region_cache;
+
     TritonSessionDispatchState state{};
     const TritonSessionConfig cfg = get_triton_session_config();
     if (cfg.enabled) {
@@ -820,19 +694,19 @@ TritonSessionDispatchState prepare_triton_session_dispatch(
 
     // Always record observed stream even when SACE skips ctx HtoD I/O so multi-stream
     // async VMM reclamation knows about peer Triton streams.
-    hook->record_observed_stream(stream_handle);
+    hook->record_observed_stream(req.stream_handle);
     if (hook->is_circuit_broken()) {
         throw std::runtime_error("KernelGuard session circuit breaker tripped (timeout/deadlock)");
     }
 
     state.session_active = true;
-    void* stream_ptr = reinterpret_cast<void*>(static_cast<uintptr_t>(stream_handle));
+    void* stream_ptr = reinterpret_cast<void*>(static_cast<uintptr_t>(req.stream_handle));
     const bool capturing = (stream_ptr != nullptr && drv.is_stream_capturing(stream_ptr));
 
-    auto st = artifact.resolve_stream_target(stream_handle, hook);
-    pin_clone_stream(&artifact, stream_handle, capturing, state.has_clone_pin);
+    auto st = artifact.resolve_stream_target(req.stream_handle, hook);
+    state.has_clone_pin = TritonArtifactAccess::pin_clone_stream(artifact, req.stream_handle, capturing);
     state.pin_owner = &artifact;
-    state.pin_stream = stream_handle;
+    state.pin_stream = req.stream_handle;
     state.pin_capturing = capturing;
 
     // Refresh epoch-cached sorted session region table (zero-sort hot path).
@@ -844,7 +718,7 @@ TritonSessionDispatchState prepare_triton_session_dispatch(
         region_cache.epoch = cur_ep;
     }
 
-    LaunchDims eff_dims = dims;
+    LaunchDims eff_dims = req.dims;
     if (eff_dims.block_x == 0) eff_dims.block_x = artifact.block_x;
     if (eff_dims.shared_mem_bytes == 0) eff_dims.shared_mem_bytes = artifact.smem_bytes;
     LaunchPolicy pol{cfg.cycle_budget, KG_DEFAULT_STRIDE_MASK};
@@ -856,19 +730,19 @@ TritonSessionDispatchState prepare_triton_session_dispatch(
     bool skip_ctx_io = false;
     bool have_host_ctx = false;
 
-    if (artifact.plan && args_opt != nullptr) {
-        const size_t total_params = args_opt->size() + artifact.trailing_zero_pads;
+    if (artifact.plan && req.args_opt != nullptr) {
+        const size_t total_params = req.args_opt->size() + artifact.trailing_zero_pads;
         std::vector<uint64_t> raw_bits(total_params, 0ULL);
-        for (size_t i = 0; i < args_opt->size(); ++i) {
-            raw_bits[i] = (*args_opt)[i].bits;
+        for (size_t i = 0; i < req.args_opt->size(); ++i) {
+            raw_bits[i] = (*req.args_opt)[i].bits;
         }
         LaunchRegionsView reg_view{
             region_cache.sorted.data(), region_cache.sorted.size(),
             region_cache.ref_base, region_cache.ref_end};
-        LaunchRequest req{
+        LaunchRequest lreq{
             raw_bits.empty() ? nullptr : raw_bits.data(), raw_bits.size(),
             eff_dims, pol, /*skip_ctx_if_unused=*/true};
-        FastLaunchDecision dec = artifact.plan->prepare_launch_fast(reg_view, req, host_ctx);
+        FastLaunchDecision dec = artifact.plan->prepare_launch_fast(reg_view, lreq, host_ctx);
         precond_miss = !dec.preconditions_satisfied;
         need_wd = (dec.tier == DispatchTier::Watchdog);
         need_chk = (dec.tier == DispatchTier::Checked);
@@ -879,24 +753,27 @@ TritonSessionDispatchState prepare_triton_session_dispatch(
         precond_miss = true;
     }
 
-    uint64_t target_fn = 0;
-    uint64_t eff_sym = st.ctx_sym_dptr;
-    uint64_t* eff_last_ctx = st.last_ctx_written;
-    DispatchTier actual_tier = DispatchTier::Fast;
+    TritonArtifactAccess::EntrySelectRequest sel_req;
+    sel_req.st = &st;
+    sel_req.stream_handle = req.stream_handle;
+    sel_req.need_checked = need_chk;
+    sel_req.need_watchdog = need_wd;
+    sel_req.orig_fn_override = req.orig_fn_override;
+    sel_req.drv = &drv;
+    sel_req.hook = hook;
 
+    TritonArtifactAccess::ResolvedEntry resolved{};
     try {
-        select_stream_entry_and_sym(
-            artifact, st, stream_handle, need_chk, need_wd, orig_fn_override,
-            drv, hook, target_fn, eff_sym, eff_last_ctx, actual_tier);
+        resolved = TritonArtifactAccess::select_stream_entry_and_sym(artifact, sel_req);
     } catch (...) {
         if (state.has_clone_pin) {
-            unpin_clone_stream(&artifact, stream_handle, false, capturing, &drv);
+            TritonArtifactAccess::unpin_clone_stream(artifact, req.stream_handle, false, capturing, &drv);
             state.has_clone_pin = false;
         }
         throw;
     }
 
-    record_runner_dispatch(actual_tier, precond_miss, local_fast, local_wd, local_checked, local_misses);
+    record_runner_dispatch(resolved.tier, precond_miss, req.local_counters);
 
     uint64_t dctx = 0;
     if (!skip_ctx_io) {
@@ -908,13 +785,13 @@ TritonSessionDispatchState prepare_triton_session_dispatch(
                 host_ctx.entry_static_smem_bytes = artifact.plan->entry_static_smem_bytes();
             }
         }
-        dctx = hook->upload_triton_ctx(host_ctx, stream_handle, get_triton_session_token());
-        drv.write_u64_async(eff_sym, dctx, stream_ptr);
-        if (eff_last_ctx) *eff_last_ctx = 0;
+        dctx = hook->upload_triton_ctx(host_ctx, req.stream_handle, get_triton_session_token());
+        drv.write_u64_async(resolved.sym, dctx, stream_ptr);
+        if (resolved.last_ctx) *resolved.last_ctx = 0;
     }
 
     state.skip_ctx_io = skip_ctx_io;
-    state.target_fn = target_fn;
+    state.target_fn = resolved.fn;
     state.dctx = dctx;
     return state;
 }
@@ -925,7 +802,8 @@ void finish_triton_session_dispatch(const TritonSessionDispatchState& state,
                                     CudaDriverPort* drv,
                                     SessionHookPort* hook) {
     if (state.has_clone_pin && state.pin_owner) {
-        unpin_clone_stream(state.pin_owner, state.pin_stream, launched, state.pin_capturing, drv);
+        TritonArtifactAccess::unpin_clone_stream(
+            *state.pin_owner, state.pin_stream, launched, state.pin_capturing, drv);
     }
     if (launched && state.session_active && !state.skip_ctx_io && hook && hook->is_attached()) {
         hook->audit_triton_ctx(state.dctx, stream_handle);
@@ -939,7 +817,10 @@ void finish_triton_session_dispatch(const TritonSessionDispatchState& state,
 // ============================================================================
 TritonKernelRunner::TritonKernelRunner(std::shared_ptr<CudaDriverPort> driver,
                                        std::shared_ptr<SessionHookPort> hook)
-    : driver_(std::move(driver)), hook_(std::move(hook)) {}
+    : driver_(std::move(driver)),
+      hook_(std::move(hook)),
+      sess_region_cache_(std::make_unique<detail::TritonSessionRegionCache>()),
+      local_dispatch_(std::make_unique<detail::AtomicDispatchCounters>()) {}
 
 TritonKernelRunner::~TritonKernelRunner() {
     if (driver_) {
@@ -975,9 +856,9 @@ int TritonKernelRunner::launch_triton_fn(uint64_t fn,
     const size_t n_args = args.size();
     const size_t n_total = n_args + trailing_zero_pads;
 
-    uint64_t s64_stack[64];
-    uint32_t s32_stack[64];
-    void* kp_stack[64];
+    uint64_t s64_stack[64] = {};
+    uint32_t s32_stack[64] = {};
+    void* kp_stack[65] = {};
     std::vector<uint64_t> s64_heap;
     std::vector<uint32_t> s32_heap;
     std::vector<void*> kp_heap;
@@ -985,9 +866,9 @@ int TritonKernelRunner::launch_triton_fn(uint64_t fn,
     uint32_t* s32 = s32_stack;
     void** kp = kp_stack;
     if (n_total > 64) {
-        s64_heap.resize(n_total);
-        s32_heap.resize(n_total);
-        kp_heap.resize(n_total);
+        s64_heap.assign(n_total, 0ULL);
+        s32_heap.assign(n_total, 0u);
+        kp_heap.assign(n_total + 1, nullptr);
         s64 = s64_heap.data();
         s32 = s32_heap.data();
         kp = kp_heap.data();
@@ -1021,36 +902,24 @@ bool TritonKernelRunner::launch_in_session(TritonKernelArtifact& artifact,
         hook_ = detail::shared_default_hook_port();
     }
 
-    detail::TritonSessionRegionCache rcache{
-        cached_sess_epoch_, std::move(cached_sess_sorted_),
-        cached_sess_ref_base_, cached_sess_ref_end_};
-    auto sync_cache_back = [&]() {
-        cached_sess_epoch_ = rcache.epoch;
-        cached_sess_sorted_ = std::move(rcache.sorted);
-        cached_sess_ref_base_ = rcache.ref_base;
-        cached_sess_ref_end_ = rcache.ref_end;
-    };
+    detail::TritonSessionDispatchRequest req;
+    req.artifact = &artifact;
+    req.dims = dims;
+    req.args_opt = &args;
+    req.stream_handle = stream_handle;
+    req.orig_fn_override = 0;
+    req.drv = driver_.get();
+    req.hook = hook_.get();
+    req.region_cache = sess_region_cache_.get();
+    req.local_counters = local_dispatch_.get();
 
-    detail::TritonSessionDispatchState state;
-    try {
-        state = detail::prepare_triton_session_dispatch(
-            artifact, dims, &args, stream_handle, /*orig_fn_override=*/0,
-            *driver_, hook_.get(), rcache,
-            &local_fast_, &local_wd_, &local_checked_, &local_misses_);
-    } catch (...) {
-        sync_cache_back();
-        throw;
-    }
-    sync_cache_back();
-
+    detail::TritonSessionDispatchState state = detail::prepare_triton_session_dispatch(req);
     if (!state.session_active) {
         return false;
     }
 
     if (dims.grid_x == 0 || dims.grid_y == 0 || dims.grid_z == 0) {
-        if (state.has_clone_pin && state.pin_owner) {
-            unpin_clone_stream(state.pin_owner, state.pin_stream, false, state.pin_capturing, driver_.get());
-        }
+        detail::finish_triton_session_dispatch(state, /*launched=*/false, stream_handle, driver_.get(), hook_.get());
         return true;
     }
 
@@ -1075,30 +944,25 @@ bool TritonKernelRunner::launch_in_session(TritonKernelArtifact& artifact,
     }
 
     if (lrc != 0) {
-        if (state.has_clone_pin && state.pin_owner) {
-            unpin_clone_stream(state.pin_owner, state.pin_stream, false, state.pin_capturing, driver_.get());
-        }
+        detail::finish_triton_session_dispatch(state, /*launched=*/false, stream_handle, driver_.get(), hook_.get());
         throw std::runtime_error(
             "cuLaunchKernel failed in TritonKernelRunner::launch_in_session: " + driver_->error_name(lrc));
     }
 
-    if (state.has_clone_pin && state.pin_owner) {
-        unpin_clone_stream(state.pin_owner, state.pin_stream, true, state.pin_capturing, driver_.get());
-    }
-    if (!state.skip_ctx_io && hook_ && hook_->is_attached()) {
-        hook_->audit_triton_ctx(state.dctx, stream_handle);
-    }
+    detail::finish_triton_session_dispatch(state, /*launched=*/true, stream_handle, driver_.get(), hook_.get());
     return true;
 }
 
 std::pair<FaultReport, double> TritonKernelRunner::launch_and_audit(TritonKernelArtifact& artifact,
                                                                     VmmArena& arena,
-                                                                    const LaunchDims& dims,
                                                                     const std::vector<PackedKernelArg>& args,
-                                                                    uint64_t cycle_budget,
-                                                                    bool lock_ref,
-                                                                    bool record_timing,
-                                                                    uint64_t stream_handle) {
+                                                                    const TritonLaunchOptions& opts) {
+    const LaunchDims& dims = opts.dims;
+    const uint64_t cycle_budget = opts.cycle_budget;
+    const bool lock_ref = opts.lock_ref;
+    const bool record_timing = opts.record_timing;
+    const uint64_t stream_handle = opts.stream_handle;
+
     if (!driver_) {
         driver_ = arena.driver_ptr() ? arena.driver_ptr() : detail::shared_default_driver_port();
     }
@@ -1162,21 +1026,19 @@ std::pair<FaultReport, double> TritonKernelRunner::launch_and_audit(TritonKernel
     clone_pin.stream_h = stream_handle;
     clone_pin.capturing = capturing;
     clone_pin.drv = driver_.get();
-    pin_clone_stream(&artifact, stream_handle, capturing, clone_pin.active);
+    clone_pin.active = detail::TritonArtifactAccess::pin_clone_stream(artifact, stream_handle, capturing);
 
-    uint64_t target_fn = 0;
-    uint64_t eff_sym = st.ctx_sym_dptr;
-    uint64_t* eff_last_ctx = st.last_ctx_written;
-    DispatchTier actual_tier = DispatchTier::Fast;
-    select_stream_entry_and_sym(
-        artifact, st, stream_handle,
-        decision.tier == DispatchTier::Checked,
-        decision.tier == DispatchTier::Watchdog,
-        /*orig_fn_override=*/0,
-        *driver_, active_hook, target_fn, eff_sym, eff_last_ctx, actual_tier);
+    detail::TritonArtifactAccess::EntrySelectRequest sel_req;
+    sel_req.st = &st;
+    sel_req.stream_handle = stream_handle;
+    sel_req.need_checked = (decision.tier == DispatchTier::Checked);
+    sel_req.need_watchdog = (decision.tier == DispatchTier::Watchdog);
+    sel_req.orig_fn_override = 0;
+    sel_req.drv = driver_.get();
+    sel_req.hook = active_hook;
+    auto resolved = detail::TritonArtifactAccess::select_stream_entry_and_sym(artifact, sel_req);
 
-    record_runner_dispatch(actual_tier, !decision.preconditions_satisfied,
-                           &local_fast_, &local_wd_, &local_checked_, &local_misses_);
+    record_runner_dispatch(resolved.tier, !decision.preconditions_satisfied, local_dispatch_.get());
 
     const bool skip_ctx_io = !decision.needs_ctx_upload;
     uint64_t dctx = 0;
@@ -1197,30 +1059,12 @@ std::pair<FaultReport, double> TritonKernelRunner::launch_and_audit(TritonKernel
         dctx = arena.acquire_device_ctx_slot(stream_ptr);
         in_flight_guard.acquired = (dctx != 0);
         arena.upload_ctx(dctx, host_ctx, stream_ptr);
-
-        auto aux = get_or_create_aux(&artifact);
-        const uint64_t cur_sym_epoch = detail::current_sym_override_epoch();
-        bool can_elide_sym_write = false;
-        if (stream_handle == 0 && !capturing && eff_sym == artifact.ctx_sym_dptr && eff_last_ctx != nullptr) {
-            std::lock_guard<std::mutex> alk(aux->aux_mu);
-            can_elide_sym_write = (*eff_last_ctx == dctx && aux->primary_sym_epoch == cur_sym_epoch);
-        }
-        if (!can_elide_sym_write) {
-            driver_->write_u64_async(eff_sym, dctx, stream_ptr);
-            if (eff_last_ctx != nullptr) {
-                if (stream_handle == 0 && !capturing && eff_sym == artifact.ctx_sym_dptr) {
-                    std::lock_guard<std::mutex> alk(aux->aux_mu);
-                    *eff_last_ctx = dctx;
-                    aux->primary_sym_epoch = cur_sym_epoch;
-                } else {
-                    *eff_last_ctx = 0;
-                }
-            }
-        }
+        detail::TritonArtifactAccess::write_ctx_symbol_cached(
+            artifact, resolved, dctx, stream_handle, capturing, *driver_);
     }
 
     if (st.last_bound_fn != nullptr) {
-        *st.last_bound_fn = target_fn;
+        *st.last_bound_fn = resolved.fn;
     }
 
     if (record_timing) {
@@ -1229,7 +1073,7 @@ std::pair<FaultReport, double> TritonKernelRunner::launch_and_audit(TritonKernel
         driver_->event_record(ev0_, stream_ptr);
     }
 
-    int lrc = launch_triton_fn(target_fn, eff_dims, args, artifact.trailing_zero_pads, stream_handle);
+    int lrc = launch_triton_fn(resolved.fn, eff_dims, args, artifact.trailing_zero_pads, stream_handle);
     if (record_timing && ev1_) {
         driver_->event_record(ev1_, stream_ptr);
     }
@@ -1308,11 +1152,13 @@ std::pair<FaultReport, double> TritonKernelRunner::launch_and_audit(TritonKernel
 }
 
 double TritonKernelRunner::launch_naked_direct(TritonKernelArtifact& artifact,
-                                               const LaunchDims& dims,
                                                const std::vector<PackedKernelArg>& args,
-                                               bool record_timing,
-                                               bool sync_after,
-                                               uint64_t stream_handle) {
+                                               const TritonLaunchOptions& opts) {
+    const LaunchDims& dims = opts.dims;
+    const bool record_timing = opts.record_timing;
+    const bool sync_after = opts.sync_after;
+    const uint64_t stream_handle = opts.stream_handle;
+
     if (!driver_) {
         driver_ = detail::shared_default_driver_port();
     }
@@ -1357,10 +1203,12 @@ double TritonKernelRunner::launch_naked_direct(TritonKernelArtifact& artifact,
 
 uint64_t TritonKernelRunner::launch_async_guarded(TritonKernelArtifact& artifact,
                                                   VmmArena& arena,
-                                                  const LaunchDims& dims,
                                                   const std::vector<PackedKernelArg>& args,
-                                                  uint64_t cycle_budget,
-                                                  uint64_t stream_handle) {
+                                                  const TritonLaunchOptions& opts) {
+    const LaunchDims& dims = opts.dims;
+    const uint64_t cycle_budget = opts.cycle_budget;
+    const uint64_t stream_handle = opts.stream_handle;
+
     if (!driver_) {
         driver_ = arena.driver_ptr() ? arena.driver_ptr() : detail::shared_default_driver_port();
     }
@@ -1406,31 +1254,29 @@ uint64_t TritonKernelRunner::launch_async_guarded(TritonKernelArtifact& artifact
     clone_pin.stream_h = stream_handle;
     clone_pin.capturing = capturing;
     clone_pin.drv = driver_.get();
-    pin_clone_stream(&artifact, stream_handle, capturing, clone_pin.active);
+    clone_pin.active = detail::TritonArtifactAccess::pin_clone_stream(artifact, stream_handle, capturing);
 
-    uint64_t target_fn = 0;
-    uint64_t eff_sym = st.ctx_sym_dptr;
-    uint64_t* eff_last_ctx = st.last_ctx_written;
-    DispatchTier actual_tier = DispatchTier::Fast;
-    select_stream_entry_and_sym(
-        artifact, st, stream_handle,
-        decision.tier == DispatchTier::Checked,
-        decision.tier == DispatchTier::Watchdog,
-        /*orig_fn_override=*/0,
-        *driver_, active_hook, target_fn, eff_sym, eff_last_ctx, actual_tier);
+    detail::TritonArtifactAccess::EntrySelectRequest sel_req;
+    sel_req.st = &st;
+    sel_req.stream_handle = stream_handle;
+    sel_req.need_checked = (decision.tier == DispatchTier::Checked);
+    sel_req.need_watchdog = (decision.tier == DispatchTier::Watchdog);
+    sel_req.orig_fn_override = 0;
+    sel_req.drv = driver_.get();
+    sel_req.hook = active_hook;
+    auto resolved = detail::TritonArtifactAccess::select_stream_entry_and_sym(artifact, sel_req);
 
-    record_runner_dispatch(actual_tier, !decision.preconditions_satisfied,
-                           &local_fast_, &local_wd_, &local_checked_, &local_misses_);
+    record_runner_dispatch(resolved.tier, !decision.preconditions_satisfied, local_dispatch_.get());
 
     uint64_t dctx = 0;
     if (decision.needs_ctx_upload) {
         dctx = arena.acquire_device_ctx_slot(stream_ptr);
         arena.upload_ctx(dctx, host_ctx, stream_ptr);
-        driver_->write_u64_async(eff_sym, dctx, stream_ptr);
-        if (eff_last_ctx) *eff_last_ctx = 0;
+        driver_->write_u64_async(resolved.sym, dctx, stream_ptr);
+        if (resolved.last_ctx) *resolved.last_ctx = 0;
     }
 
-    int lrc = launch_triton_fn(target_fn, eff_dims, args, artifact.trailing_zero_pads, stream_handle);
+    int lrc = launch_triton_fn(resolved.fn, eff_dims, args, artifact.trailing_zero_pads, stream_handle);
     if (lrc != 0) {
         if (dctx != 0) arena.release_ctx_slot_in_flight(1);
         throw std::runtime_error(
@@ -1454,19 +1300,11 @@ FaultReport TritonKernelRunner::audit_epoch_batch(VmmArena& arena,
 }
 
 DispatchTotals TritonKernelRunner::dispatch_stats() const {
-    return DispatchTotals{
-        local_fast_.load(std::memory_order_relaxed),
-        local_wd_.load(std::memory_order_relaxed),
-        local_checked_.load(std::memory_order_relaxed),
-        local_misses_.load(std::memory_order_relaxed),
-    };
+    return local_dispatch_->snapshot();
 }
 
 void TritonKernelRunner::reset_dispatch_stats() {
-    local_fast_.store(0, std::memory_order_relaxed);
-    local_wd_.store(0, std::memory_order_relaxed);
-    local_checked_.store(0, std::memory_order_relaxed);
-    local_misses_.store(0, std::memory_order_relaxed);
+    local_dispatch_->reset();
 }
 
 } // namespace kernelguard

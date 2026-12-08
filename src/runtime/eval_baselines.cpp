@@ -4,26 +4,10 @@
 
 #include <algorithm>
 #include <cstring>
-#include <mutex>
 #include <stdexcept>
 #include <string>
-#include <unordered_map>
 
 namespace kernelguard {
-
-namespace {
-
-std::mutex& retained_primary_ctx_mu() {
-    static std::mutex mu;
-    return mu;
-}
-
-std::unordered_map<const GreenContextPartition*, CUdevice>& retained_primary_ctxs() {
-    static std::unordered_map<const GreenContextPartition*, CUdevice> map;
-    return map;
-}
-
-} // namespace
 
 GreenContextPartition::GreenContextPartition(int device_id, uint32_t requested_sandbox_sms)
     : device_id_(device_id) {
@@ -45,10 +29,7 @@ GreenContextPartition::GreenContextPartition(int device_id, uint32_t requested_s
     // Ensure primary context is retained and current on this device.
     CUcontext pctx = nullptr;
     if (cuDevicePrimaryCtxRetain(&pctx, dev) == CUDA_SUCCESS && pctx != nullptr) {
-        {
-            std::lock_guard<std::mutex> lk(retained_primary_ctx_mu());
-            retained_primary_ctxs()[this] = dev;
-        }
+        retained_primary_ctx_ = reinterpret_cast<uint64_t>(pctx);
         CUcontext cur = nullptr;
         if (cuCtxGetCurrent(&cur) == CUDA_SUCCESS && cur == nullptr) {
             cuCtxSetCurrent(pctx);
@@ -147,19 +128,11 @@ void GreenContextPartition::destroy() {
         cuGreenCtxDestroy(reinterpret_cast<CUgreenCtx>(static_cast<uintptr_t>(primary_green_ctx_)));
         primary_green_ctx_ = 0;
     }
-    CUdevice retained_dev = 0;
-    bool had_retained = false;
-    {
-        std::lock_guard<std::mutex> lk(retained_primary_ctx_mu());
-        auto it = retained_primary_ctxs().find(this);
-        if (it != retained_primary_ctxs().end()) {
-            retained_dev = it->second;
-            retained_primary_ctxs().erase(it);
-            had_retained = true;
-        }
-    }
-    if (had_retained) {
-        cuDevicePrimaryCtxRelease(retained_dev);
+    if (retained_primary_ctx_ != 0) {
+        CUdevice dev = static_cast<CUdevice>(device_id_);
+        cuDeviceGet(&dev, device_id_);
+        cuDevicePrimaryCtxRelease(dev);
+        retained_primary_ctx_ = 0;
     }
 }
 

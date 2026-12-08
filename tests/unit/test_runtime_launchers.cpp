@@ -742,17 +742,25 @@ void test_driver_module_and_cuda_kernel_runner_cpu_contracts() {
         LaunchPolicy pol{50000000ULL, KG_DEFAULT_STRIDE_MASK};
 
         // (a) launch_naked: healthy + dead-context error simulation
-        auto [naked_ms, naked_alive] = runner.launch_naked(*mod, "vec4_k", dims, valid_args, 0ULL, true);
+        CudaLaunchOptions launch_opts;
+        launch_opts.plan = plan;
+        launch_opts.extra_param_abi = true;
+        launch_opts.dims = dims;
+        launch_opts.policy = pol;
+        launch_opts.lock_ref = true;
+        launch_opts.stream_handle = 0ULL;
+        launch_opts.record_timing = true;
+
+        auto [naked_ms, naked_alive] = runner.launch_naked(*mod, "vec4_k", valid_args, launch_opts);
         KG_ASSERT(naked_alive && std::fabs(naked_ms - 0.25) < 1e-6,
                   "launch_naked must return elapsed timing and context_alive==true");
         fake->set_sync_error_code(700);
-        auto [dead_ms, dead_alive] = runner.launch_naked(*mod, "vec4_k", dims, valid_args, 0ULL, true);
+        auto [dead_ms, dead_alive] = runner.launch_naked(*mod, "vec4_k", valid_args, launch_opts);
         fake->set_sync_error_code(0);
         KG_ASSERT(!dead_alive && dead_ms < 0.0, "launch_naked must report dead context when sync fails");
 
         // (b) launch_guarded: aligned valid -> Fast path (0 ctx upload, ref locked & unlocked cleanly!)
-        auto [rep_fast, ms_fast] = runner.launch_guarded(
-            *mod, "vec4_k", plan, /*extra_param_abi=*/true, arena, dims, valid_args, pol, true, 0ULL, true);
+        auto [rep_fast, ms_fast] = runner.launch_guarded(*mod, "vec4_k", arena, valid_args, launch_opts);
         KG_ASSERT(rep_fast.is_clean() && std::fabs(ms_fast - 0.25) < 1e-6 &&
                       fake->last_launched_func_name() == "vec4_k" &&
                       fake->query_va_perms(a_ref.data_ptr) == KG_PERM_READ,
@@ -765,8 +773,7 @@ void test_driver_module_and_cuda_kernel_runner_cpu_contracts() {
             {256ULL, 4, false},
         };
         fake->set_next_launch_fault(KG_FAULT_GLOBAL_WRITE_OOB, a_out.data_ptr + 4096ULL + 4ULL, 77u);
-        auto [rep_fault, ms_fault] = runner.launch_guarded(
-            *mod, "vec4_k", plan, /*extra_param_abi=*/true, arena, dims, mis_args, pol, true, 0ULL, true);
+        auto [rep_fault, ms_fault] = runner.launch_guarded(*mod, "vec4_k", arena, mis_args, launch_opts);
         KG_ASSERT(!rep_fault.is_clean() && rep_fault.has_oob() &&
                       rep_fault.first_fault_pc_id == 77u &&
                       fake->last_launched_func_name() == "vec4_k__kg_checked" &&
@@ -783,10 +790,10 @@ void test_driver_module_and_cuda_kernel_runner_cpu_contracts() {
         // (d) launch_async_guarded + audit_epoch_batch (clean + injected fault in 3-launch epoch)
         fake->reset_counters();
         std::vector<uint64_t> epoch_slots;
-        epoch_slots.push_back(runner.launch_async_guarded(*mod, "vec4_k", plan, true, arena, dims, valid_args, pol, 0ULL));
+        epoch_slots.push_back(runner.launch_async_guarded(*mod, "vec4_k", arena, valid_args, launch_opts));
         fake->set_next_launch_fault(KG_FAULT_GLOBAL_READ_OOB, a_in.data_ptr + 4096ULL + 8ULL, 33u);
-        epoch_slots.push_back(runner.launch_async_guarded(*mod, "vec4_k", plan, true, arena, dims, mis_args, pol, 0ULL));
-        epoch_slots.push_back(runner.launch_async_guarded(*mod, "vec4_k", plan, true, arena, dims, valid_args, pol, 0ULL));
+        epoch_slots.push_back(runner.launch_async_guarded(*mod, "vec4_k", arena, mis_args, launch_opts));
+        epoch_slots.push_back(runner.launch_async_guarded(*mod, "vec4_k", arena, valid_args, launch_opts));
         KG_ASSERT(fake->synchronize_stream_calls() == 0,
                   "launch_async_guarded must enqueue with 0 per-launch stream syncs");
         FaultReport batch_rep = runner.audit_epoch_batch(arena, epoch_slots, 0ULL);
@@ -1010,28 +1017,38 @@ void test_triton_kernel_artifact_runner_and_verified_cubin_contracts() {
         std::vector<PackedKernelArg> oob_args = {{a_in.data_ptr, 8, true}, {a_out.data_ptr, 8, true}, {256ULL, 4, false}, {16ULL, 4, false}};
 
         // launch_naked_direct: timing + dead-context negative return
-        const double naked_ms = runner.launch_naked_direct(art, LaunchDims{1, 1, 1, 128, 1, 1, 0}, ok_args, true, true, 0ULL);
+        TritonLaunchOptions t_ok_opts;
+        t_ok_opts.dims = LaunchDims{1, 1, 1, 128, 1, 1, 0};
+        t_ok_opts.cycle_budget = 50000000ULL;
+        t_ok_opts.lock_ref = true;
+        t_ok_opts.record_timing = true;
+        t_ok_opts.sync_after = true;
+        t_ok_opts.stream_handle = 0ULL;
+
+        const double naked_ms = runner.launch_naked_direct(art, ok_args, t_ok_opts);
         KG_ASSERT(std::fabs(naked_ms - 0.15) < 1e-6, "launch_naked_direct timing mismatch");
         fake->set_sync_error_code(700);
-        KG_ASSERT(runner.launch_naked_direct(art, LaunchDims{1, 1, 1, 128, 1, 1, 0}, ok_args, true, true, 0ULL) < 0.0,
+        KG_ASSERT(runner.launch_naked_direct(art, ok_args, t_ok_opts) < 0.0,
                   "launch_naked_direct must return -1.0 when context sync fails");
         fake->set_sync_error_code(0);
 
         // launch_and_audit: clean Fast + faulted Checked
-        auto [r_ok, ms_ok] = runner.launch_and_audit(art, arena, LaunchDims{1, 1, 1, 128, 1, 1, 0}, ok_args, 50000000ULL, true, true, 0ULL);
+        auto [r_ok, ms_ok] = runner.launch_and_audit(art, arena, ok_args, t_ok_opts);
         KG_ASSERT(r_ok.is_clean() && std::fabs(ms_ok - 0.15) < 1e-6, "launch_and_audit clean fast failed");
 
+        TritonLaunchOptions t_oob_opts = t_ok_opts;
+        t_oob_opts.dims = LaunchDims{2, 1, 1, 128, 1, 1, 0};
         fake->set_next_launch_fault(KG_FAULT_GLOBAL_WRITE_OOB, a_out.data_ptr + 512ULL + 4ULL, 55u);
-        auto [r_bad, ms_bad] = runner.launch_and_audit(art, arena, LaunchDims{2, 1, 1, 128, 1, 1, 0}, oob_args, 50000000ULL, true, true, 0ULL);
+        auto [r_bad, ms_bad] = runner.launch_and_audit(art, arena, oob_args, t_oob_opts);
         KG_ASSERT(!r_bad.is_clean() && r_bad.has_oob() && r_bad.first_fault_pc_id == 55u &&
                       r_bad.fault_detail.find("tr_out") != std::string::npos && ms_bad >= 0.0,
                   "launch_and_audit checked fault injection must report semantic diagnosis");
 
         // launch_async_guarded + audit_epoch_batch
-        uint64_t s_fast = runner.launch_async_guarded(art, arena, LaunchDims{1, 1, 1, 128, 1, 1, 0}, ok_args, 50000000ULL, 0ULL);
+        uint64_t s_fast = runner.launch_async_guarded(art, arena, ok_args, t_ok_opts);
         KG_ASSERT(s_fast == 0ULL, "100% SACE fast async Triton launch elides ctx slot (returns 0)");
         fake->set_next_launch_fault(KG_FAULT_GLOBAL_READ_OOB, a_in.data_ptr + 512ULL + 12ULL, 88u);
-        uint64_t s_chk = runner.launch_async_guarded(art, arena, LaunchDims{2, 1, 1, 128, 1, 1, 0}, oob_args, 50000000ULL, 0ULL);
+        uint64_t s_chk = runner.launch_async_guarded(art, arena, oob_args, t_oob_opts);
         KG_ASSERT(s_chk != 0ULL, "Checked async Triton launch must return non-zero dctx slot");
         FaultReport batch = runner.audit_epoch_batch(arena, {s_fast, s_chk}, 0ULL);
         KG_ASSERT(!batch.is_clean() && (batch.fault_bitmap & KG_FAULT_GLOBAL_READ_OOB) != 0 &&

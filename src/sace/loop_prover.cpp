@@ -238,1990 +238,2001 @@ std::vector<NaturalLoop> detect_natural_loops(const PtxFunction& fn) {
     return loops;
 }
 
-void analyze_counted_loops(LoopAnalysisContext& ctx) {
+namespace {
+
+struct UpdateUseQuery {
+    std::string reg;
+    int upd_bb = -1;
+    int upd_sid = -1;
+    int ignore_sid1 = -1;
+    int ignore_sid2 = -1;
+};
+
+struct PrimaryIvState {
+    bool is_upward_lt = false;
+    bool is_exact_ne = false;
+    bool is_downward_gt0 = false;
+    std::string iv_cand;
+    std::string bound_cand;
+    int latch_setp_id = -1;
+    int shifted_cmp_stmt_id = -1;
+    int64_t iv_cmp_bias = 0;
+    bool unwrapped_u64_to_u32_cmp = false;
+
+    bool init_ok = false;
+    S32UpperBound init_s32_ub;
+    std::string init_src;
+    bool init_is_const = false;
+    int64_t init_const_val = 0;
+    bool init_cta_uni = true;
+    bool update_ok = false;
+    int update_bb = -1;
+    int update_stmt_id = -1;
+    int phi_add_bb = -1;
+    bool update_is_shr = false;
+    bool update_shr_unsigned = false;
+    int64_t shr_amt = 1;
+    bool update_is_shl = false;
+    int64_t shl_amt = 0;
+    bool update_is_pos_const_step = false;
+    bool update_is_neg_const_step = false;
+    bool update_is_pos_uniform_step = false;
+    bool update_is_ntid_step = false;
+    int grid_stride_step_axis = -1;
+    int64_t step_const = 0;
+    int64_t step_max_bound = 0;
+    int in_loop_defs = 0;
+    int out_loop_defs = 0;
+    int init_bb = -1;
+    int init_stmt_id = -1;
+    bool bound_mutated_in_loop = false;
+    bool is_unroll_zero_cand = false;
+    bool iv_used_after_upd = false;
+};
+
+struct SecIvInfo {
+    std::string reg;
+    int64_t step = 0;
+    int upd_bb = -1;
+    int upd_sid = -1;
+};
+
+bool reg_used_after_update(const LoopAnalysisContext& ctx, const NaturalLoop& lp, const UpdateUseQuery& q) {
+    if (q.upd_bb < 0 || q.upd_sid < 0) return true;
     const auto& fn = ctx.fn;
-    const auto& stmt_to_bb = ctx.stmt_to_bb;
-    const auto& shared_map = ctx.shared_map;
-    const auto& pred_defs = ctx.pred_defs;
-    const auto& reg_is_tid_axis = ctx.reg_is_tid_axis;
-    const auto& reg_is_ntid_axis = ctx.reg_is_ntid_axis;
-    const auto& reg_is_grid_stride_axis = ctx.reg_is_grid_stride_axis;
-    const auto& exprs = ctx.exprs;
-    auto& natural_loops = ctx.natural_loops;
-    auto& iv_facts = ctx.iv_facts;
-    auto& co_evolving_ivs = ctx.co_evolving_ivs;
-    auto& loop_ptr_ivs = ctx.loop_ptr_ivs;
-    auto& lockstep_2d_facts = ctx.lockstep_2d_facts;
-    auto& unroll_ptr_facts = ctx.unroll_ptr_facts;
+    auto stmt_uses_reg = [&](const PtxStmt& s) -> bool {
+        if (s.kind != PtxStmtKind::Instruction) return false;
+        if (s.id == q.ignore_sid1 || s.id == q.ignore_sid2) return false;
+        for (const auto& u : s.uses) {
+            if (u == q.reg) return true;
+        }
+        if (s.mem.kind != PtxMemKind::None) {
+            if (s.mem.base_reg == q.reg || s.mem.cp_src_reg == q.reg || s.mem.cp_mbar_reg == q.reg) return true;
+        }
+        return false;
+    };
+    const auto& ubb = fn.blocks[q.upd_bb];
+    for (int si = ubb.start_stmt; si < ubb.end_stmt; ++si) {
+        if (fn.stmts[si].id > q.upd_sid && stmt_uses_reg(fn.stmts[si])) return true;
+    }
+    std::queue<int> bfs;
+    std::unordered_set<int> vis;
+    for (int nxt : ubb.succs) {
+        if (lp.body_blocks.count(nxt) && nxt != lp.header_block && !vis.count(nxt)) {
+            vis.insert(nxt);
+            bfs.push(nxt);
+        }
+    }
+    while (!bfs.empty()) {
+        int cur = bfs.front();
+        bfs.pop();
+        const auto& cbb = fn.blocks[cur];
+        for (int si = cbb.start_stmt; si < cbb.end_stmt; ++si) {
+            if (stmt_uses_reg(fn.stmts[si])) return true;
+        }
+        for (int nxt : cbb.succs) {
+            if (lp.body_blocks.count(nxt) && nxt != lp.header_block && !vis.count(nxt)) {
+                vis.insert(nxt);
+                bfs.push(nxt);
+            }
+        }
+    }
+    return false;
+}
 
-    for (auto& lp : natural_loops) {
-        if (lp.is_irreducible || lp.is_multi_latch) continue;
-        const auto& br = fn.stmts[lp.latch_branch_stmt];
-        if (br.guard_pred.empty() || br.is_brx_idx) continue;
+// Soundness (W1.2): a block inside `lp.body_blocks` that can reach itself without
+// passing through `lp.header_block` lies in an inner cycle (natural or irreducible)
+// and may execute multiple times per outer iteration!
+bool is_in_inner_cycle(const PtxFunction& fn, const NaturalLoop& lp, int check_bb) {
+    if (check_bb == lp.header_block) return false;
+    std::unordered_set<int> vis;
+    std::queue<int> q;
+    for (int nxt : fn.blocks[check_bb].succs) {
+        if (nxt == check_bb) return true;
+        if (lp.body_blocks.count(nxt) && nxt != lp.header_block && vis.insert(nxt).second) {
+            q.push(nxt);
+        }
+    }
+    while (!q.empty()) {
+        int cur = q.front();
+        q.pop();
+        for (int nxt : fn.blocks[cur].succs) {
+            if (nxt == check_bb) return true;
+            if (lp.body_blocks.count(nxt) && nxt != lp.header_block && vis.insert(nxt).second) {
+                q.push(nxt);
+            }
+        }
+    }
+    return false;
+}
 
-        // Soundness: verify latch branch actually controls continuation to lp.header_block!
+bool in_nested_inner_loop(const LoopAnalysisContext& ctx, const NaturalLoop& lp, int check_bb) {
+    if (is_in_inner_cycle(ctx.fn, lp, check_bb)) return true;
+    for (const auto& other : ctx.natural_loops) {
+        if (&other == &lp) continue;
+        if (other.is_irreducible && other.body_blocks.count(check_bb)) {
+            return true;
+        }
+        if (other.header_block != lp.header_block &&
+            lp.body_blocks.count(other.header_block) &&
+            other.body_blocks.count(check_bb)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool reg_is_loop_invar(const LoopAnalysisContext& ctx, const NaturalLoop& lp, const std::string& r) {
+    if (r.empty() || r[0] != '%') return true;
+    for (const auto& s_chk : ctx.fn.stmts) {
+        if (s_chk.kind == PtxStmtKind::Instruction && stmt_defs_reg(s_chk, r) &&
+            lp.body_blocks.count(ctx.stmt_to_bb[s_chk.id])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+const PtxStmt* find_single_fn_def(const PtxFunction& fn, const std::string& r) {
+    const PtxStmt* d = nullptr;
+    for (const auto& s_u : fn.stmts) {
+        if (s_u.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s_u, r)) continue;
+        if (d) return nullptr;
+        d = &s_u;
+    }
+    return d;
+}
+
+const PtxStmt* find_unique_unpred_def(const PtxFunction& fn, const std::string& r) {
+    if (r.empty() || r[0] != '%') return nullptr;
+    const PtxStmt* d = find_single_fn_def(fn, r);
+    return (d && d->guard_pred.empty()) ? d : nullptr;
+}
+
+bool is_unique_param_reg(const LoopAnalysisContext& ctx, const std::string& r, int& out_p) {
+    if (!find_unique_unpred_def(ctx.fn, r)) return false;
+    auto it = ctx.exprs.find(r);
+    if (it != ctx.exprs.end() && it->second.bound_param_index >= 0) {
+        out_p = it->second.bound_param_index;
+        return true;
+    }
+    return false;
+}
+
+// Sound unique reaching definition at `(target_bb, target_sid)`:
+// handles NVCC register reuse in post-loop epilogues (e.g. `%r31 = K & 3` before main loop,
+// later decremented `add %r31, %r31, -1` in the post-loop epilogue block that cannot reach `target_bb`!).
+const PtxStmt* find_unique_reaching_def_at(
+    const LoopAnalysisContext& ctx, const std::string& r, int target_bb, int target_sid) {
+    const auto& fn = ctx.fn;
+    if (r.empty() || r[0] != '%' || target_bb < 0) return nullptr;
+    std::vector<const PtxStmt*> defs;
+    for (const auto& s_u : fn.stmts) {
+        if (s_u.kind == PtxStmtKind::Instruction && stmt_defs_reg(s_u, r)) {
+            defs.push_back(&s_u);
+        }
+    }
+    if (defs.empty()) return nullptr;
+    if (defs.size() == 1) {
+        const PtxStmt* d = defs[0];
+        int dbb = ctx.stmt_to_bb[d->id];
+        bool dom = (dbb == target_bb) ? (d->id < target_sid) : fn.dominates(dbb, target_bb);
+        return (dom && d->guard_pred.empty()) ? d : nullptr;
+    }
+    const PtxStmt* best = nullptr;
+    int best_bb = -1;
+    for (const PtxStmt* d : defs) {
+        int dbb = ctx.stmt_to_bb[d->id];
+        if (dbb == target_bb) {
+            if (d->id < target_sid) {
+                if (!best || d->id > best->id) {
+                    best = d;
+                    best_bb = dbb;
+                }
+            }
+        } else if (fn.dominates(dbb, target_bb)) {
+            if (!best || (best_bb != target_bb && fn.dominates(best_bb, dbb)) ||
+                (best_bb == dbb && d->id > best->id)) {
+                best = d;
+                best_bb = dbb;
+            }
+        }
+    }
+    if (!best || !best->guard_pred.empty()) return nullptr;
+    std::vector<uint8_t> vis(fn.blocks.size(), 0);
+    std::queue<int> bq;
+    if (best_bb != target_bb) {
+        for (int p : fn.blocks[target_bb].preds) {
+            if (p != best_bb && !vis[p]) {
+                vis[p] = 1;
+                bq.push(p);
+            }
+        }
+        while (!bq.empty()) {
+            int cur = bq.front();
+            bq.pop();
+            for (int p : fn.blocks[cur].preds) {
+                if (p != best_bb && !vis[p]) {
+                    vis[p] = 1;
+                    bq.push(p);
+                }
+            }
+        }
+    }
+    for (const PtxStmt* d : defs) {
+        if (d == best) continue;
+        int dbb = ctx.stmt_to_bb[d->id];
+        if (dbb == target_bb) {
+            if (d->id < target_sid && (best_bb != target_bb || d->id > best->id)) return nullptr;
+            if (vis[target_bb]) return nullptr;
+        } else if (dbb == best_bb) {
+            if (d->id > best->id) return nullptr;
+        } else if (vis[dbb]) {
+            return nullptr;
+        }
+    }
+    return best;
+}
+
+bool has_dominating_param_ge_step_guard(
+    const LoopAnalysisContext& ctx, const NaturalLoop& lp, int target_p, int64_t step_S) {
+    const auto& fn = ctx.fn;
+    const int64_t rem_mask = step_S - 1;
+    auto is_param_minus_1 = [&](const std::string& r) -> bool {
+        const PtxStmt* sd = find_unique_unpred_def(fn, r);
+        if (!sd || sd->operands.size() < 3) return false;
+        int p1 = -1;
+        int64_t cv = 0;
+        if (sd->base_opcode == "add" && is_unique_param_reg(ctx, trim_ws(sd->operands[1]), p1) &&
+            p1 == target_p && parse_ptx_int64(sd->operands[2], cv) &&
+            (cv == -1 || static_cast<uint32_t>(cv) == 0xFFFFFFFFu)) {
+            return true;
+        }
+        if (sd->base_opcode == "sub" && is_unique_param_reg(ctx, trim_ws(sd->operands[1]), p1) &&
+            p1 == target_p && parse_ptx_int64(sd->operands[2], cv) && cv == 1) {
+            return true;
+        }
+        return false;
+    };
+    bool has_ge_S = false;
+    bool has_ge_1 = false;
+    bool has_u_pm1_ge_Sm1 = false;
+    auto check_dom_branch = [&](const std::string& raw_p, bool pred_true_means_dom) {
+        auto pit = ctx.pred_defs.find(raw_p);
+        if (pit == ctx.pred_defs.end()) return;
+        const auto& pf = pit->second;
+        int64_t cv = 0;
+        if (!pf.is_unsigned) {
+            int rp = -1;
+            int64_t lb = -1;
+            if (pred_true_means_dom) {
+                if ((pf.cmp == "ge" || pf.cmp == "hs") && is_unique_param_reg(ctx, pf.lhs, rp) &&
+                    rp == target_p && parse_ptx_int64(pf.rhs, cv)) lb = cv;
+                else if ((pf.cmp == "gt" || pf.cmp == "hi") && is_unique_param_reg(ctx, pf.lhs, rp) &&
+                         rp == target_p && parse_ptx_int64(pf.rhs, cv)) lb = cv + 1;
+            } else {
+                if ((pf.cmp == "lt" || pf.cmp == "lo") && is_unique_param_reg(ctx, pf.lhs, rp) &&
+                    rp == target_p && parse_ptx_int64(pf.rhs, cv)) lb = cv;
+                else if ((pf.cmp == "le" || pf.cmp == "ls") && is_unique_param_reg(ctx, pf.lhs, rp) &&
+                         rp == target_p && parse_ptx_int64(pf.rhs, cv)) lb = cv + 1;
+            }
+            if (lb >= step_S) has_ge_S = true;
+            if (lb >= 1) has_ge_1 = true;
+        } else {
+            if (!pred_true_means_dom && (pf.cmp == "lt" || pf.cmp == "lo") &&
+                is_param_minus_1(pf.lhs) && parse_ptx_int64(pf.rhs, cv) && cv >= rem_mask) {
+                has_u_pm1_ge_Sm1 = true;
+            } else if (pred_true_means_dom && (pf.cmp == "ge" || pf.cmp == "hs") &&
+                       is_param_minus_1(pf.lhs) && parse_ptx_int64(pf.rhs, cv) && cv >= rem_mask) {
+                has_u_pm1_ge_Sm1 = true;
+            }
+        }
+    };
+    for (const auto& b_dom : fn.blocks) {
+        if (b_dom.succs.size() != 2 || lp.body_blocks.count(b_dom.id)) continue;
+        int br_i = -1;
+        for (int si = b_dom.end_stmt - 1; si >= b_dom.start_stmt; --si) {
+            if (fn.stmts[si].kind == PtxStmtKind::Instruction && fn.stmts[si].is_branch) {
+                br_i = si;
+                break;
+            }
+        }
+        if (br_i < 0) continue;
+        const auto& br = fn.stmts[br_i];
+        if (br.guard_pred.empty()) continue;
         auto tit = fn.label_to_block.find(br.branch_target);
         if (tit == fn.label_to_block.end()) continue;
-        int taken_bb = tit->second;
-        bool cond_true_continues = false;
-        if (taken_bb == lp.header_block) {
-            cond_true_continues = !br.guard_negated;
-        } else if (lp.latch_block + 1 == lp.header_block && !br.is_unconditional_branch) {
-            cond_true_continues = br.guard_negated;
-        } else {
-            continue;
+        int t_bb = tit->second;
+        int f_bb = b_dom.id + 1;
+        if (f_bb >= static_cast<int>(fn.blocks.size())) continue;
+        if (fn.blocks[t_bb].preds.size() == 1 && fn.dominates(t_bb, lp.header_block)) {
+            check_dom_branch(br.guard_pred, !br.guard_negated);
         }
+        if (fn.blocks[f_bb].preds.size() == 1 && fn.dominates(f_bb, lp.header_block)) {
+            check_dom_branch(br.guard_pred, br.guard_negated);
+        }
+    }
+    return has_ge_S || (has_ge_1 && has_u_pm1_ge_Sm1);
+}
 
-        // Helper: check if `reg` is used AFTER its in-loop update within the SAME iteration
-        auto reg_used_after_update = [&](const std::string& reg, int upd_bb, int upd_sid,
-                                         int ignore_sid1, int ignore_sid2) -> bool {
-            if (upd_bb < 0 || upd_sid < 0) return true;
-            auto stmt_uses_reg = [&](const PtxStmt& s) -> bool {
-                if (s.kind != PtxStmtKind::Instruction) return false;
-                if (s.id == ignore_sid1 || s.id == ignore_sid2) return false;
-                for (const auto& u : s.uses) {
-                    if (u == reg) return true;
-                }
-                if (s.mem.kind != PtxMemKind::None) {
-                    if (s.mem.base_reg == reg || s.mem.cp_src_reg == reg || s.mem.cp_mbar_reg == reg) return true;
-                }
-                return false;
-            };
-            const auto& ubb = fn.blocks[upd_bb];
-            for (int si = ubb.start_stmt; si < ubb.end_stmt; ++si) {
-                if (fn.stmts[si].id > upd_sid && stmt_uses_reg(fn.stmts[si])) return true;
-            }
-            std::queue<int> q;
-            std::unordered_set<int> vis;
-            for (int nxt : ubb.succs) {
-                if (lp.body_blocks.count(nxt) && nxt != lp.header_block && !vis.count(nxt)) {
-                    vis.insert(nxt);
-                    q.push(nxt);
-                }
-            }
-            while (!q.empty()) {
-                int cur = q.front();
-                q.pop();
-                const auto& cbb = fn.blocks[cur];
-                for (int si = cbb.start_stmt; si < cbb.end_stmt; ++si) {
-                    if (stmt_uses_reg(fn.stmts[si])) return true;
-                }
-                for (int nxt : cbb.succs) {
-                    if (lp.body_blocks.count(nxt) && nxt != lp.header_block && !vis.count(nxt)) {
-                        vis.insert(nxt);
-                        q.push(nxt);
-                    }
-                }
-            }
-            return false;
+bool is_valid_elem_scale(int64_t esc) {
+    return esc == 1 || esc == 2 || esc == 4 || esc == 8 || esc == 16;
+}
+
+// Verify candidate `reg` has exact 1 in-loop def and exact 1 dominating out-of-loop unpredicated int def.
+bool find_single_loop_init_def(
+    const LoopAnalysisContext& ctx, const NaturalLoop& lp, const std::string& reg, int& out_init_sid) {
+    int in_defs = 0, out_defs = 0, init_bb = -1, init_sid = -1;
+    for (const auto& s2 : ctx.fn.stmts) {
+        if (s2.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s2, reg)) continue;
+        int s2bb = ctx.stmt_to_bb[s2.id];
+        if (lp.body_blocks.count(s2bb)) {
+            ++in_defs;
+        } else {
+            ++out_defs;
+            init_bb = s2bb;
+            init_sid = s2.id;
+        }
+    }
+    if (in_defs != 1 || out_defs != 1 || init_bb < 0 || init_sid < 0) return false;
+    if (!ctx.fn.dominates(init_bb, lp.header_block)) return false;
+    const auto& s_init = ctx.fn.stmts[init_sid];
+    if (!s_init.guard_pred.empty() || is_non_32_64_int_loop_op(s_init)) return false;
+    out_init_sid = init_sid;
+    return true;
+}
+
+struct UnrollPtrCand {
+    const PtxStmt* cs = nullptr;
+    const PtxStmt* s_init = nullptr;
+    int bb_id = -1;
+    int bound_p = -1;
+    int64_t unroll_S = 0;
+};
+
+bool try_detect_unroll_u1_ptr(LoopAnalysisContext& ctx, const NaturalLoop& lp, const UnrollPtrCand& c) {
+    const auto& cs = *c.cs;
+    const auto& s_init = *c.s_init;
+    const std::string& p = cs.defs[0];
+    std::string op1 = trim_ws(cs.operands[1]);
+    std::string op2 = trim_ws(cs.operands[2]);
+    if (op1 != p) return false;
+
+    auto se = lookup_symbolic_expr(op2, ctx.exprs, ctx.shared_map);
+    if (!se.is_const || se.const_val <= 0 || (se.const_val % c.unroll_S != 0)) return false;
+    int64_t esc = se.const_val / c.unroll_S;
+    if (!is_valid_elem_scale(esc)) return true;
+
+    // U1a: s_init is `add p, ParamPtr(base), row_bytes`
+    if (s_init.base_opcode == "add" && s_init.operands.size() >= 3) {
+        auto ia = lookup_symbolic_expr(s_init.operands[1], ctx.exprs, ctx.shared_map);
+        auto ib = lookup_symbolic_expr(s_init.operands[2], ctx.exprs, ctx.shared_map);
+        auto try_u1a = [&](const SymbolicExpr& bp, const SymbolicExpr& ro) -> bool {
+            if (bp.prov != RegProvenanceKind::ParamPtr || !bp.is_exact_const_offset ||
+                bp.byte_offset != 0 || bp.param_index < 0) return false;
+            if (ro.stride_param_index != c.bound_p || ro.index_scale != esc || ro.byte_offset != 0) return false;
+            bool is_row2d = ro.is_2d_index && ro.col_reg.empty() && ro.row_const_shift == 0 &&
+                            !ro.row_reg.empty() && reg_is_loop_invar(ctx, lp, ro.row_reg);
+            bool is_divmul = !ro.div_mul_num_reg.empty() && reg_is_loop_invar(ctx, lp, ro.div_mul_num_reg);
+            if (!is_row2d && !is_divmul) return false;
+            UnrollPtrFact uf;
+            uf.loop_header = lp.header_block;
+            uf.is_strided_col = false;
+            uf.ptr_param_index = bp.param_index;
+            uf.bound_param_index = c.bound_p;
+            uf.stride_param_index = c.bound_p;
+            uf.unroll_S = c.unroll_S;
+            uf.elem_scale = esc;
+            if (is_row2d) uf.row_reg = ro.row_reg;
+            if (is_divmul) uf.div_mul_num_reg = ro.div_mul_num_reg;
+            uf.update_stmt_id = cs.id;
+            uf.offset_align_mult = std::min(bp.offset_align_mult, ro.known_align_mult);
+            uf.uses_32bit_byte_offset = ro.uses_32bit_byte_offset;
+            ctx.unroll_ptr_facts[p] = std::move(uf);
+            return true;
         };
+        if (try_u1a(ia, ib) || try_u1a(ib, ia)) return true;
+    }
 
-        // Soundness (W1.2): a block inside `lp.body_blocks` that can reach itself without
-        // passing through `lp.header_block` lies in an inner cycle (natural or irreducible)
-        // and may execute multiple times per outer iteration!
-        auto is_in_inner_cycle = [&](int check_bb) -> bool {
-            if (check_bb == lp.header_block) return false;
-            std::unordered_set<int> vis;
-            std::queue<int> q;
-            for (int nxt : fn.blocks[check_bb].succs) {
-                if (nxt == check_bb) return true;
-                if (lp.body_blocks.count(nxt) && nxt != lp.header_block && vis.insert(nxt).second) {
-                    q.push(nxt);
-                }
-            }
-            while (!q.empty()) {
-                int cur = q.front();
-                q.pop();
-                for (int nxt : fn.blocks[cur].succs) {
-                    if (nxt == check_bb) return true;
-                    if (lp.body_blocks.count(nxt) && nxt != lp.header_block && vis.insert(nxt).second) {
-                        q.push(nxt);
-                    }
-                }
-            }
-            return false;
-        };
-
-        auto in_nested_inner_loop_fn = [&](int check_bb) -> bool {
-            if (is_in_inner_cycle(check_bb)) return true;
-            for (const auto& other : natural_loops) {
-                if (&other == &lp) continue;
-                if (other.is_irreducible && other.body_blocks.count(check_bb)) {
-                    return true;
-                }
-                if (other.header_block != lp.header_block &&
-                    lp.body_blocks.count(other.header_block) &&
-                    other.body_blocks.count(check_bb)) {
-                    return true;
-                }
-            }
-            return false;
-        };
-
-        auto reg_is_loop_invar = [&](const std::string& r) -> bool {
-            if (r.empty() || r[0] != '%') return true;
-            for (const auto& s_chk : fn.stmts) {
-                if (s_chk.kind == PtxStmtKind::Instruction && stmt_defs_reg(s_chk, r) &&
-                    lp.body_blocks.count(stmt_to_bb[s_chk.id])) {
-                    return false;
+    // U1b: s_init is `mov p, ParamPtr(base)` and in-loop `add q, p, row_bytes`
+    if (s_init.base_opcode == "mov" && s_init.operands.size() >= 2) {
+        auto bp = lookup_symbolic_expr(s_init.operands[1], ctx.exprs, ctx.shared_map);
+        if (bp.prov == RegProvenanceKind::ParamPtr && bp.is_exact_const_offset &&
+            bp.byte_offset == 0 && bp.param_index >= 0) {
+            for (int qbb : lp.body_blocks) {
+                if (in_nested_inner_loop(ctx, lp, qbb)) continue;
+                const auto& qblk = ctx.fn.blocks[qbb];
+                for (int qi = qblk.start_stmt; qi < qblk.end_stmt; ++qi) {
+                    const auto& qs = ctx.fn.stmts[qi];
+                    if (qs.kind != PtxStmtKind::Instruction || !qs.guard_pred.empty() ||
+                        qs.base_opcode != "add" || is_non_32_64_int_loop_op(qs) ||
+                        qs.operands.size() < 3 || qs.defs.empty()) continue;
+                    const std::string& q = qs.defs[0];
+                    if (q == p || find_single_fn_def(ctx.fn, q) != &qs) continue;
+                    std::string qo1 = trim_ws(qs.operands[1]);
+                    std::string qo2 = trim_ws(qs.operands[2]);
+                    std::string ro_tok;
+                    if (qo1 == p) ro_tok = qo2;
+                    else if (qo2 == p) ro_tok = qo1;
+                    else continue;
+                    if (!reg_is_loop_invar(ctx, lp, ro_tok)) continue;
+                    auto ro = lookup_symbolic_expr(ro_tok, ctx.exprs, ctx.shared_map);
+                    if (ro.stride_param_index != c.bound_p || ro.index_scale != esc || ro.byte_offset != 0) continue;
+                    bool is_row2d = ro.is_2d_index && ro.col_reg.empty() && ro.row_const_shift == 0 &&
+                                    !ro.row_reg.empty() && reg_is_loop_invar(ctx, lp, ro.row_reg);
+                    bool is_divmul = !ro.div_mul_num_reg.empty() && reg_is_loop_invar(ctx, lp, ro.div_mul_num_reg);
+                    if (!is_row2d && !is_divmul) continue;
+                    UnrollPtrFact uf;
+                    uf.loop_header = lp.header_block;
+                    uf.is_strided_col = false;
+                    uf.ptr_param_index = bp.param_index;
+                    uf.bound_param_index = c.bound_p;
+                    uf.stride_param_index = c.bound_p;
+                    uf.unroll_S = c.unroll_S;
+                    uf.elem_scale = esc;
+                    if (is_row2d) uf.row_reg = ro.row_reg;
+                    if (is_divmul) uf.div_mul_num_reg = ro.div_mul_num_reg;
+                    uf.needs_inloop_row_add = true;
+                    uf.update_stmt_id = cs.id;
+                    uf.offset_align_mult = std::min(bp.offset_align_mult, ro.known_align_mult);
+                    uf.uses_32bit_byte_offset = ro.uses_32bit_byte_offset;
+                    ctx.unroll_ptr_facts[q] = std::move(uf);
                 }
             }
             return true;
-        };
+        }
+    }
+    return false;
+}
 
-        // Detect NVCC unroll-by-S main-loop pointer induction (Shapes U1 contiguous + U2 strided-col chain)
-        auto detect_unroll_main_ptrs = [&](int bound_p, int64_t unroll_S) {
-            if (bound_p < 0 || unroll_S < 2 || unroll_S > 16 || (unroll_S & (unroll_S - 1)) != 0) return;
-            auto is_valid_esc = [](int64_t esc) {
-                return esc == 1 || esc == 2 || esc == 4 || esc == 8 || esc == 16;
-            };
-            auto dom_before = [&](int b1, int s1, int b2, int s2) {
-                if (b1 < 0 || b2 < 0) return false;
-                return (b1 == b2) ? (s1 < s2) : fn.dominates(b1, b2);
-            };
-            auto find_single_fn_def = [&](const std::string& r) -> const PtxStmt* {
-                const PtxStmt* d = nullptr;
-                for (const auto& s_u : fn.stmts) {
-                    if (s_u.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s_u, r)) continue;
-                    if (d) return nullptr;
-                    d = &s_u;
+bool try_detect_unroll_u2_ptr(
+    LoopAnalysisContext& ctx, const NaturalLoop& lp, const UnrollPtrCand& c,
+    const std::string& prev_r, const std::string& stride_r) {
+    const auto& fn = ctx.fn;
+    const auto& cs = *c.cs;
+    const auto& s_init = *c.s_init;
+    const std::string& p = cs.defs[0];
+    if (prev_r.empty() || prev_r[0] != '%' || prev_r == p) return false;
+    if (stride_r.empty() || stride_r[0] != '%' || !reg_is_loop_invar(ctx, lp, stride_r)) return false;
+    auto st_e = lookup_symbolic_expr(stride_r, ctx.exprs, ctx.shared_map);
+    if (st_e.scaled_param_index < 0 || !is_valid_elem_scale(st_e.scaled_param_bytes)) return false;
+    const int stride_M = st_e.scaled_param_index;
+    const int64_t esc = st_e.scaled_param_bytes;
+
+    auto dom_before = [&](int b1, int s1, int b2, int s2) {
+        if (b1 < 0 || b2 < 0) return false;
+        return (b1 == b2) ? (s1 < s2) : fn.dominates(b1, b2);
+    };
+    // Walk back S - 1 single-def unpredicated adds of the exact same stride_r
+    std::vector<std::string> chain(static_cast<size_t>(c.unroll_S));
+    std::string cur = prev_r;
+    int next_bb = c.bb_id;
+    int next_sid = cs.id;
+    for (int64_t step_i = c.unroll_S - 1; step_i >= 1; --step_i) {
+        const PtxStmt* sd = find_single_fn_def(fn, cur);
+        if (!sd || !sd->guard_pred.empty() || sd->base_opcode != "add" ||
+            is_non_32_64_int_loop_op(*sd) || sd->operands.size() < 3) return false;
+        int sdbb = ctx.stmt_to_bb[sd->id];
+        if (!lp.body_blocks.count(sdbb) || in_nested_inner_loop(ctx, lp, sdbb)) return false;
+        if (!dom_before(sdbb, sd->id, next_bb, next_sid)) return false;
+        std::string a1 = trim_ws(sd->operands[1]);
+        std::string a2 = trim_ws(sd->operands[2]);
+        std::string parent;
+        if (a2 == stride_r) parent = a1;
+        else if (a1 == stride_r) parent = a2;
+        else return false;
+        chain[static_cast<size_t>(step_i)] = cur;
+        cur = parent;
+        next_bb = sdbb;
+        next_sid = sd->id;
+    }
+    if (cur != p) return false;
+    chain[0] = p;
+
+    // Verify s_init is `add p, ParamPtr(base), col_off`
+    if (s_init.base_opcode != "add" || s_init.operands.size() < 3) return false;
+    auto ia = lookup_symbolic_expr(s_init.operands[1], ctx.exprs, ctx.shared_map);
+    auto ib = lookup_symbolic_expr(s_init.operands[2], ctx.exprs, ctx.shared_map);
+    auto match_col_init = [&](const SymbolicExpr& bp, const SymbolicExpr& co,
+                              int& out_ptr_p, std::string& out_col,
+                              uint32_t& out_align, bool& out_u32) -> bool {
+        if (bp.prov != RegProvenanceKind::ParamPtr || !bp.is_exact_const_offset ||
+            bp.byte_offset != 0 || bp.param_index < 0) return false;
+        if (co.index_reg.empty() || co.is_2d_index || co.index_scale != esc ||
+            co.byte_offset != 0 || !reg_is_loop_invar(ctx, lp, co.index_reg)) return false;
+        out_ptr_p = bp.param_index;
+        out_col = co.index_reg;
+        out_align = std::min(bp.offset_align_mult, std::min(co.known_align_mult, low_pow2_factor(esc)));
+        out_u32 = co.uses_32bit_byte_offset;
+        return true;
+    };
+    int ptr_p = -1;
+    std::string col_r;
+    uint32_t aln = 1u;
+    bool u32off = false;
+    if (!match_col_init(ia, ib, ptr_p, col_r, aln, u32off) &&
+        !match_col_init(ib, ia, ptr_p, col_r, aln, u32off)) {
+        return false;
+    }
+    for (int64_t j = 0; j < c.unroll_S; ++j) {
+        UnrollPtrFact uf;
+        uf.loop_header = lp.header_block;
+        uf.is_strided_col = true;
+        uf.ptr_param_index = ptr_p;
+        uf.bound_param_index = c.bound_p;
+        uf.stride_param_index = stride_M;
+        uf.unroll_S = c.unroll_S;
+        uf.elem_scale = esc;
+        uf.chain_step = j;
+        uf.col_reg = col_r;
+        uf.update_stmt_id = cs.id;
+        uf.offset_align_mult = aln;
+        uf.uses_32bit_byte_offset = u32off;
+        ctx.unroll_ptr_facts[chain[static_cast<size_t>(j)]] = std::move(uf);
+    }
+    return true;
+}
+
+// Detect NVCC unroll-by-S main-loop pointer induction (Shapes U1 contiguous + U2 strided-col chain)
+void analyze_unroll_ptr_ivs(LoopAnalysisContext& ctx, const NaturalLoop& lp, int bound_p, int64_t unroll_S) {
+    if (bound_p < 0 || unroll_S < 2 || unroll_S > 16 || (unroll_S & (unroll_S - 1)) != 0) return;
+    for (int bb_id : lp.body_blocks) {
+        if (in_nested_inner_loop(ctx, lp, bb_id)) continue;
+        const auto& blk = ctx.fn.blocks[bb_id];
+        for (int si = blk.start_stmt; si < blk.end_stmt; ++si) {
+            const auto& cs = ctx.fn.stmts[si];
+            if (cs.kind != PtxStmtKind::Instruction || !cs.guard_pred.empty() ||
+                cs.base_opcode != "add" || is_non_32_64_int_loop_op(cs) ||
+                cs.operands.size() < 3 || cs.defs.empty()) continue;
+            const std::string& p = cs.defs[0];
+            if (!ctx.fn.dominates(bb_id, lp.latch_block)) continue;
+            int p_init_sid = -1;
+            if (!find_single_loop_init_def(ctx, lp, p, p_init_sid)) continue;
+            if (reg_used_after_update(ctx, lp, {p, bb_id, cs.id, -1, -1})) continue;
+
+            UnrollPtrCand cand{&cs, &ctx.fn.stmts[p_init_sid], bb_id, bound_p, unroll_S};
+            if (try_detect_unroll_u1_ptr(ctx, lp, cand)) continue;
+            std::string op1 = trim_ws(cs.operands[1]);
+            std::string op2 = trim_ws(cs.operands[2]);
+            if (!try_detect_unroll_u2_ptr(ctx, lp, cand, op1, op2)) {
+                try_detect_unroll_u2_ptr(ctx, lp, cand, op2, op1);
+            }
+        }
+    }
+}
+
+bool parse_latch_comparison(const LoopAnalysisContext& ctx, const NaturalLoop& lp, PrimaryIvState& st) {
+    const auto& fn = ctx.fn;
+    const auto& br = fn.stmts[lp.latch_branch_stmt];
+    if (br.guard_pred.empty() || br.is_brx_idx) return false;
+
+    // Soundness: verify latch branch actually controls continuation to lp.header_block!
+    auto tit = fn.label_to_block.find(br.branch_target);
+    if (tit == fn.label_to_block.end()) return false;
+    int taken_bb = tit->second;
+    bool cond_true_continues = false;
+    if (taken_bb == lp.header_block) {
+        cond_true_continues = !br.guard_negated;
+    } else if (lp.latch_block + 1 == lp.header_block && !br.is_unconditional_branch) {
+        cond_true_continues = br.guard_negated;
+    } else {
+        return false;
+    }
+
+    auto pit = ctx.pred_defs.find(br.guard_pred);
+    if (pit == ctx.pred_defs.end()) return false;
+    const auto& f = pit->second;
+    if (f.def_stmt < 0 || f.def_stmt >= static_cast<int>(fn.stmts.size()) ||
+        is_non_32_64_int_loop_op(fn.stmts[f.def_stmt])) {
+        return false;
+    }
+
+    if (cond_true_continues) {
+        if (f.cmp == "lt" || f.cmp == "lo") { st.iv_cand = f.lhs; st.bound_cand = f.rhs; st.is_upward_lt = true; }
+        else if (f.cmp == "gt" || f.cmp == "hi") { st.iv_cand = f.rhs; st.bound_cand = f.lhs; st.is_upward_lt = true; }
+        else if (f.cmp == "ne") { st.iv_cand = f.lhs; st.bound_cand = f.rhs; st.is_exact_ne = true; }
+    } else {
+        if (f.cmp == "ge" || f.cmp == "hs") { st.iv_cand = f.lhs; st.bound_cand = f.rhs; st.is_upward_lt = true; }
+        else if (f.cmp == "le" || f.cmp == "ls") { st.iv_cand = f.rhs; st.bound_cand = f.lhs; st.is_upward_lt = true; }
+        else if (f.cmp == "eq") { st.iv_cand = f.lhs; st.bound_cand = f.rhs; st.is_exact_ne = true; }
+    }
+
+    if (!st.is_upward_lt && !st.is_exact_ne) {
+        int64_t z = 1;
+        if (cond_true_continues && (f.cmp == "gt" || f.cmp == "ne") && parse_ptx_int64(f.rhs, z) && z == 0) {
+            st.iv_cand = f.lhs;
+            st.is_downward_gt0 = true;
+        } else if (!cond_true_continues && (f.cmp == "le" || f.cmp == "eq") && parse_ptx_int64(f.rhs, z) && z == 0) {
+            st.iv_cand = f.lhs;
+            st.is_downward_gt0 = true;
+        }
+    }
+    if (st.iv_cand.empty()) return false;
+    if (!is_reg_32_or_64_int(fn, st.iv_cand) || !is_reg_32_or_64_int(fn, st.bound_cand)) return false;
+
+    // Handle LLVM/Triton shifted loop latch comparison:
+    //   add.s32 %r_cmp, %r_iv, C_bias; setp.lt.s32 %p, %r_cmp, %bound;
+    st.latch_setp_id = f.def_stmt;
+    int cmp_in_defs = 0;
+    int cmp_out_defs = 0;
+    std::string shifted_src;
+    int64_t shifted_bias = 0;
+    int shifted_sid = -1;
+    bool shifted_ok = false;
+    bool cvt_narrow_ok = false;
+    for (const auto& s_sh : fn.stmts) {
+        if (s_sh.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s_sh, st.iv_cand)) continue;
+        int sbb = ctx.stmt_to_bb[s_sh.id];
+        if (lp.body_blocks.count(sbb)) {
+            ++cmp_in_defs;
+            if (s_sh.guard_pred.empty() && s_sh.base_opcode == "add" &&
+                !is_non_32_64_int_loop_op(s_sh) && s_sh.operands.size() >= 3) {
+                std::string o1 = trim_ws(s_sh.operands[1]);
+                int64_t bval = 0;
+                if (!o1.empty() && o1[0] == '%' && o1 != st.iv_cand &&
+                    parse_ptx_int64(s_sh.operands[2], bval) && std::abs(bval) <= 4096) {
+                    shifted_src = o1;
+                    shifted_bias = bval;
+                    shifted_sid = s_sh.id;
+                    shifted_ok = true;
                 }
-                return d;
-            };
-            for (int bb_id : lp.body_blocks) {
-                if (in_nested_inner_loop_fn(bb_id)) continue;
-                const auto& blk = fn.blocks[bb_id];
-                for (int si = blk.start_stmt; si < blk.end_stmt; ++si) {
-                    const auto& cs = fn.stmts[si];
-                    if (cs.kind != PtxStmtKind::Instruction || !cs.guard_pred.empty() ||
-                        cs.base_opcode != "add" || is_non_32_64_int_loop_op(cs) ||
-                        cs.operands.size() < 3 || cs.defs.empty()) continue;
-                    const std::string& p = cs.defs[0];
-                    if (!fn.dominates(bb_id, lp.latch_block)) continue;
-
-                    // Verify p has exact 1 in-loop def (cs) and exact 1 dominating out-of-loop def (s_init)
-                    int p_in = 0, p_out = 0, p_init_bb = -1, p_init_sid = -1;
-                    for (const auto& s2 : fn.stmts) {
-                        if (s2.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s2, p)) continue;
-                        int s2bb = stmt_to_bb[s2.id];
-                        if (lp.body_blocks.count(s2bb)) ++p_in;
-                        else { ++p_out; p_init_bb = s2bb; p_init_sid = s2.id; }
-                    }
-                    if (p_in != 1 || p_out != 1 || p_init_bb < 0 || p_init_sid < 0) continue;
-                    if (!fn.dominates(p_init_bb, lp.header_block)) continue;
-                    const auto& s_init = fn.stmts[p_init_sid];
-                    if (!s_init.guard_pred.empty() || is_non_32_64_int_loop_op(s_init)) continue;
-                    if (reg_used_after_update(p, bb_id, cs.id, -1, -1)) continue;
-
-                    std::string op1 = trim_ws(cs.operands[1]);
-                    std::string op2 = trim_ws(cs.operands[2]);
-
-                    // Shape U1: contiguous row pointer `add.s64 p, p, S * elem_scale`
-                    if (op1 == p) {
-                        auto se = lookup_symbolic_expr(op2, exprs, shared_map);
-                        if (se.is_const && se.const_val > 0 && (se.const_val % unroll_S == 0)) {
-                            int64_t esc = se.const_val / unroll_S;
-                            if (!is_valid_esc(esc)) continue;
-                            // U1a: s_init is `add p, ParamPtr(base), row_bytes`
-                            if (s_init.base_opcode == "add" && s_init.operands.size() >= 3) {
-                                auto ia = lookup_symbolic_expr(s_init.operands[1], exprs, shared_map);
-                                auto ib = lookup_symbolic_expr(s_init.operands[2], exprs, shared_map);
-                                auto try_u1a = [&](const SymbolicExpr& bp, const SymbolicExpr& ro) -> bool {
-                                    if (bp.prov != RegProvenanceKind::ParamPtr || !bp.is_exact_const_offset ||
-                                        bp.byte_offset != 0 || bp.param_index < 0) return false;
-                                    if (ro.stride_param_index != bound_p || ro.index_scale != esc ||
-                                        ro.byte_offset != 0) return false;
-                                    bool is_row2d = ro.is_2d_index && ro.col_reg.empty() &&
-                                                    ro.row_const_shift == 0 && !ro.row_reg.empty() &&
-                                                    reg_is_loop_invar(ro.row_reg);
-                                    bool is_divmul = !ro.div_mul_num_reg.empty() &&
-                                                     reg_is_loop_invar(ro.div_mul_num_reg);
-                                    if (!is_row2d && !is_divmul) return false;
-                                    UnrollPtrFact uf;
-                                    uf.loop_header = lp.header_block;
-                                    uf.is_strided_col = false;
-                                    uf.ptr_param_index = bp.param_index;
-                                    uf.bound_param_index = bound_p;
-                                    uf.stride_param_index = bound_p;
-                                    uf.unroll_S = unroll_S;
-                                    uf.elem_scale = esc;
-                                    if (is_row2d) uf.row_reg = ro.row_reg;
-                                    if (is_divmul) uf.div_mul_num_reg = ro.div_mul_num_reg;
-                                    uf.update_stmt_id = cs.id;
-                                    uf.offset_align_mult = std::min(bp.offset_align_mult, ro.known_align_mult);
-                                    uf.uses_32bit_byte_offset = ro.uses_32bit_byte_offset;
-                                    unroll_ptr_facts[p] = std::move(uf);
-                                    return true;
-                                };
-                                if (try_u1a(ia, ib) || try_u1a(ib, ia)) continue;
-                            }
-                            // U1b: s_init is `mov p, ParamPtr(base)` and in-loop `add q, p, row_bytes`
-                            if (s_init.base_opcode == "mov" && s_init.operands.size() >= 2) {
-                                auto bp = lookup_symbolic_expr(s_init.operands[1], exprs, shared_map);
-                                if (bp.prov == RegProvenanceKind::ParamPtr && bp.is_exact_const_offset &&
-                                    bp.byte_offset == 0 && bp.param_index >= 0) {
-                                    for (int qbb : lp.body_blocks) {
-                                        if (in_nested_inner_loop_fn(qbb)) continue;
-                                        const auto& qblk = fn.blocks[qbb];
-                                        for (int qi = qblk.start_stmt; qi < qblk.end_stmt; ++qi) {
-                                            const auto& qs = fn.stmts[qi];
-                                            if (qs.kind != PtxStmtKind::Instruction || !qs.guard_pred.empty() ||
-                                                qs.base_opcode != "add" || is_non_32_64_int_loop_op(qs) ||
-                                                qs.operands.size() < 3 || qs.defs.empty()) continue;
-                                            const std::string& q = qs.defs[0];
-                                            if (q == p || find_single_fn_def(q) != &qs) continue;
-                                            std::string qo1 = trim_ws(qs.operands[1]);
-                                            std::string qo2 = trim_ws(qs.operands[2]);
-                                            std::string ro_tok;
-                                            if (qo1 == p) ro_tok = qo2;
-                                            else if (qo2 == p) ro_tok = qo1;
-                                            else continue;
-                                            if (!reg_is_loop_invar(ro_tok)) continue;
-                                            auto ro = lookup_symbolic_expr(ro_tok, exprs, shared_map);
-                                            if (ro.stride_param_index != bound_p || ro.index_scale != esc ||
-                                                ro.byte_offset != 0) continue;
-                                            bool is_row2d = ro.is_2d_index && ro.col_reg.empty() &&
-                                                            ro.row_const_shift == 0 && !ro.row_reg.empty() &&
-                                                            reg_is_loop_invar(ro.row_reg);
-                                            bool is_divmul = !ro.div_mul_num_reg.empty() &&
-                                                             reg_is_loop_invar(ro.div_mul_num_reg);
-                                            if (!is_row2d && !is_divmul) continue;
-                                            UnrollPtrFact uf;
-                                            uf.loop_header = lp.header_block;
-                                            uf.is_strided_col = false;
-                                            uf.ptr_param_index = bp.param_index;
-                                            uf.bound_param_index = bound_p;
-                                            uf.stride_param_index = bound_p;
-                                            uf.unroll_S = unroll_S;
-                                            uf.elem_scale = esc;
-                                            if (is_row2d) uf.row_reg = ro.row_reg;
-                                            if (is_divmul) uf.div_mul_num_reg = ro.div_mul_num_reg;
-                                            uf.needs_inloop_row_add = true;
-                                            uf.update_stmt_id = cs.id;
-                                            uf.offset_align_mult = std::min(bp.offset_align_mult, ro.known_align_mult);
-                                            uf.uses_32bit_byte_offset = ro.uses_32bit_byte_offset;
-                                            unroll_ptr_facts[q] = std::move(uf);
-                                        }
-                                    }
-                                    continue;
-                                }
-                            }
-                        }
-                    }
-
-                    // Shape U2: chained S-step strided column pointer
-                    //   `p_1 = p + stride; ...; p_{S-1} = p_{S-2} + stride; p = p_{S-1} + stride;`
-                    auto try_u2 = [&](const std::string& prev_r, const std::string& stride_r) -> bool {
-                        if (prev_r.empty() || prev_r[0] != '%' || prev_r == p) return false;
-                        if (stride_r.empty() || stride_r[0] != '%' || !reg_is_loop_invar(stride_r)) return false;
-                        auto st_e = lookup_symbolic_expr(stride_r, exprs, shared_map);
-                        if (st_e.scaled_param_index < 0 || !is_valid_esc(st_e.scaled_param_bytes)) return false;
-                        const int stride_M = st_e.scaled_param_index;
-                        const int64_t esc = st_e.scaled_param_bytes;
-
-                        // Walk back S - 1 single-def unpredicated adds of the exact same stride_r
-                        std::vector<std::string> chain(static_cast<size_t>(unroll_S));
-                        std::string cur = prev_r;
-                        int next_bb = bb_id;
-                        int next_sid = cs.id;
-                        for (int64_t step_i = unroll_S - 1; step_i >= 1; --step_i) {
-                            const PtxStmt* sd = find_single_fn_def(cur);
-                            if (!sd || !sd->guard_pred.empty() || sd->base_opcode != "add" ||
-                                is_non_32_64_int_loop_op(*sd) || sd->operands.size() < 3) return false;
-                            int sdbb = stmt_to_bb[sd->id];
-                            if (!lp.body_blocks.count(sdbb) || in_nested_inner_loop_fn(sdbb)) return false;
-                            if (!dom_before(sdbb, sd->id, next_bb, next_sid)) return false;
-                            std::string a1 = trim_ws(sd->operands[1]);
-                            std::string a2 = trim_ws(sd->operands[2]);
-                            std::string parent;
-                            if (a2 == stride_r) parent = a1;
-                            else if (a1 == stride_r) parent = a2;
-                            else return false;
-                            chain[static_cast<size_t>(step_i)] = cur;
-                            cur = parent;
-                            next_bb = sdbb;
-                            next_sid = sd->id;
-                        }
-                        if (cur != p) return false;
-                        chain[0] = p;
-
-                        // Verify s_init is `add p, ParamPtr(base), col_off`
-                        if (s_init.base_opcode != "add" || s_init.operands.size() < 3) return false;
-                        auto ia = lookup_symbolic_expr(s_init.operands[1], exprs, shared_map);
-                        auto ib = lookup_symbolic_expr(s_init.operands[2], exprs, shared_map);
-                        auto match_col_init = [&](const SymbolicExpr& bp, const SymbolicExpr& co,
-                                                  int& out_ptr_p, std::string& out_col,
-                                                  uint32_t& out_align, bool& out_u32) -> bool {
-                            if (bp.prov != RegProvenanceKind::ParamPtr || !bp.is_exact_const_offset ||
-                                bp.byte_offset != 0 || bp.param_index < 0) return false;
-                            if (co.index_reg.empty() || co.is_2d_index || co.index_scale != esc ||
-                                co.byte_offset != 0 || !reg_is_loop_invar(co.index_reg)) return false;
-                            out_ptr_p = bp.param_index;
-                            out_col = co.index_reg;
-                            out_align = std::min(bp.offset_align_mult, std::min(co.known_align_mult, low_pow2_factor(esc)));
-                            out_u32 = co.uses_32bit_byte_offset;
-                            return true;
-                        };
-                        int ptr_p = -1;
-                        std::string col_r;
-                        uint32_t aln = 1u;
-                        bool u32off = false;
-                        if (!match_col_init(ia, ib, ptr_p, col_r, aln, u32off) &&
-                            !match_col_init(ib, ia, ptr_p, col_r, aln, u32off)) {
-                            return false;
-                        }
-                        for (int64_t j = 0; j < unroll_S; ++j) {
-                            UnrollPtrFact uf;
-                            uf.loop_header = lp.header_block;
-                            uf.is_strided_col = true;
-                            uf.ptr_param_index = ptr_p;
-                            uf.bound_param_index = bound_p;
-                            uf.stride_param_index = stride_M;
-                            uf.unroll_S = unroll_S;
-                            uf.elem_scale = esc;
-                            uf.chain_step = j;
-                            uf.col_reg = col_r;
-                            uf.update_stmt_id = cs.id;
-                            uf.offset_align_mult = aln;
-                            uf.uses_32bit_byte_offset = u32off;
-                            unroll_ptr_facts[chain[static_cast<size_t>(j)]] = std::move(uf);
-                        }
-                        return true;
-                    };
-                    if (!try_u2(op1, op2)) try_u2(op2, op1);
+            } else if (st.is_exact_ne && s_sh.guard_pred.empty() && s_sh.base_opcode == "cvt" &&
+                       s_sh.operands.size() >= 2 && s_sh.modifiers.size() >= 2 &&
+                       (s_sh.modifiers[0] == "u32" || s_sh.modifiers[0] == "s32" || s_sh.modifiers[0] == "b32") &&
+                       (s_sh.modifiers[1] == "u64" || s_sh.modifiers[1] == "s64" || s_sh.modifiers[1] == "b64")) {
+                std::string o1 = trim_ws(s_sh.operands[1]);
+                if (!o1.empty() && o1[0] == '%' && o1 != st.iv_cand) {
+                    shifted_src = o1;
+                    shifted_bias = 0;
+                    shifted_sid = s_sh.id;
+                    cvt_narrow_ok = true;
                 }
             }
-        };
-
-        auto pit = pred_defs.find(br.guard_pred);
-        if (pit == pred_defs.end()) continue;
-        const auto& f = pit->second;
-        if (f.def_stmt < 0 || f.def_stmt >= static_cast<int>(fn.stmts.size()) ||
-            is_non_32_64_int_loop_op(fn.stmts[f.def_stmt])) {
-            continue;
-        }
-
-        bool is_upward_lt = false;
-        bool is_exact_ne = false;
-        bool is_downward_gt0 = false;
-        std::string iv_cand, bound_cand;
-
-        if (cond_true_continues) {
-            if (f.cmp == "lt" || f.cmp == "lo") { iv_cand = f.lhs; bound_cand = f.rhs; is_upward_lt = true; }
-            else if (f.cmp == "gt" || f.cmp == "hi") { iv_cand = f.rhs; bound_cand = f.lhs; is_upward_lt = true; }
-            else if (f.cmp == "ne") { iv_cand = f.lhs; bound_cand = f.rhs; is_exact_ne = true; }
         } else {
-            if (f.cmp == "ge" || f.cmp == "hs") { iv_cand = f.lhs; bound_cand = f.rhs; is_upward_lt = true; }
-            else if (f.cmp == "le" || f.cmp == "ls") { iv_cand = f.rhs; bound_cand = f.lhs; is_upward_lt = true; }
-            else if (f.cmp == "eq") { iv_cand = f.lhs; bound_cand = f.rhs; is_exact_ne = true; }
+            ++cmp_out_defs;
         }
+    }
+    if (cmp_in_defs == 1 && cmp_out_defs == 0 && (shifted_ok || cvt_narrow_ok)) {
+        int sh_bb = ctx.stmt_to_bb[shifted_sid];
+        bool doms_setp = (f.def_bb >= 0) &&
+                         ((sh_bb == f.def_bb) ? (shifted_sid < f.def_stmt) : fn.dominates(sh_bb, f.def_bb));
+        if (doms_setp && fn.dominates(sh_bb, lp.latch_block)) {
+            st.iv_cand = shifted_src;
+            st.iv_cmp_bias = shifted_bias;
+            st.shifted_cmp_stmt_id = shifted_sid;
+            st.unwrapped_u64_to_u32_cmp = cvt_narrow_ok;
+        }
+    }
+    return true;
+}
 
-        if (!is_upward_lt && !is_exact_ne) {
-            int64_t z = 1;
-            if (cond_true_continues && (f.cmp == "gt" || f.cmp == "ne") && parse_ptx_int64(f.rhs, z) && z == 0) {
-                iv_cand = f.lhs;
-                is_downward_gt0 = true;
-            } else if (!cond_true_continues && (f.cmp == "le" || f.cmp == "eq") && parse_ptx_int64(f.rhs, z) && z == 0) {
-                iv_cand = f.lhs;
-                is_downward_gt0 = true;
+// Pattern 2b: NVCC unroll-by-S shifted-from-zero counter:
+//   `r_neg = (P & (S-1)) - P` (loop-invariant), `r_iv = 0`, `r_iv += S`, `r_cmp = r_neg + r_iv`, `while (r_cmp != 0)`
+//   with dominating pre-header guard proving `P >= S`!
+bool try_match_shifted_zero_unroll_iv(LoopAnalysisContext& ctx, NaturalLoop& lp, const PrimaryIvState& st) {
+    if (!st.is_exact_ne) return false;
+    const auto& fn = ctx.fn;
+    auto b0 = lookup_symbolic_expr(st.bound_cand, ctx.exprs, ctx.shared_map);
+    if (!b0.is_const || b0.const_val != 0) return false;
+
+    const auto& br = fn.stmts[lp.latch_branch_stmt];
+    const auto& f = ctx.pred_defs.at(br.guard_pred);
+
+    int c_in = 0, c_out = 0;
+    const PtxStmt* s_cmp_add = nullptr;
+    for (const auto& s_c : fn.stmts) {
+        if (s_c.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s_c, st.iv_cand)) continue;
+        if (lp.body_blocks.count(ctx.stmt_to_bb[s_c.id])) {
+            ++c_in;
+            s_cmp_add = &s_c;
+        } else {
+            ++c_out;
+        }
+    }
+    const bool cmp_add_doms =
+        s_cmp_add != nullptr &&
+        fn.dominates(ctx.stmt_to_bb[s_cmp_add->id], lp.latch_block) &&
+        (f.def_bb >= 0) &&
+        ((ctx.stmt_to_bb[s_cmp_add->id] == f.def_bb)
+             ? (s_cmp_add->id < f.def_stmt)
+             : fn.dominates(ctx.stmt_to_bb[s_cmp_add->id], f.def_bb));
+    if (c_in != 1 || c_out != 0 || !cmp_add_doms || !s_cmp_add->guard_pred.empty() ||
+        s_cmp_add->base_opcode != "add" || is_non_32_64_int_loop_op(*s_cmp_add) ||
+        s_cmp_add->operands.size() < 3) {
+        return false;
+    }
+
+    auto try_pair = [&](const std::string& r_neg, const std::string& r_iv) -> bool {
+        const PtxStmt* s_neg = find_unique_unpred_def(fn, r_neg);
+        if (!s_neg || lp.body_blocks.count(ctx.stmt_to_bb[s_neg->id]) ||
+            !fn.dominates(ctx.stmt_to_bb[s_neg->id], lp.header_block) ||
+            s_neg->base_opcode != "sub" || is_non_32_64_int_loop_op(*s_neg) ||
+            s_neg->operands.size() < 3) return false;
+        int iv_in = 0, iv_out = 0, iv_upd_bb = -1;
+        int64_t S = 0;
+        bool all_out_zero = true, has_dom_init = false;
+        for (const auto& si : fn.stmts) {
+            if (si.kind != PtxStmtKind::Instruction || !stmt_defs_reg(si, r_iv)) continue;
+            int sbb = ctx.stmt_to_bb[si.id];
+            if (lp.body_blocks.count(sbb)) {
+                ++iv_in;
+                iv_upd_bb = sbb;
+                int64_t stp = 0;
+                if (si.guard_pred.empty() && si.base_opcode == "add" && !is_non_32_64_int_loop_op(si) &&
+                    si.operands.size() >= 3 && trim_ws(si.operands[1]) == r_iv &&
+                    parse_ptx_int64(si.operands[2], stp) && stp >= 2 && stp <= 16 &&
+                    (stp & (stp - 1)) == 0) {
+                    S = stp;
+                }
+            } else {
+                ++iv_out;
+                int64_t z = -1;
+                if (!si.guard_pred.empty() || si.base_opcode != "mov" || is_non_32_64_int_loop_op(si) ||
+                    si.operands.size() < 2 || !parse_ptx_int64(si.operands[1], z) || z != 0) {
+                    all_out_zero = false;
+                }
+                if (fn.dominates(sbb, lp.header_block)) has_dom_init = true;
             }
         }
-        if (iv_cand.empty()) continue;
-        if (!is_reg_32_or_64_int(fn, iv_cand) || !is_reg_32_or_64_int(fn, bound_cand)) continue;
-
-        // Handle LLVM/Triton shifted loop latch comparison:
-        //   add.s32 %r_cmp, %r_iv, C_bias; setp.lt.s32 %p, %r_cmp, %bound;
-        // Trace back single-def in-loop shifted comparison register to the true loop IV `%r_iv`.
-        const int latch_setp_id = f.def_stmt;
-        int shifted_cmp_stmt_id = -1;
-        int64_t iv_cmp_bias = 0;
-        bool unwrapped_u64_to_u32_cmp = false;
-        {
-            int cmp_in_defs = 0;
-            int cmp_out_defs = 0;
-            std::string shifted_src;
-            int64_t shifted_bias = 0;
-            int shifted_sid = -1;
-            bool shifted_ok = false;
-            bool cvt_narrow_ok = false;
-            for (const auto& s_sh : fn.stmts) {
-                if (s_sh.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s_sh, iv_cand)) continue;
-                int sbb = stmt_to_bb[s_sh.id];
-                if (lp.body_blocks.count(sbb)) {
-                    ++cmp_in_defs;
-                    if (s_sh.guard_pred.empty() && s_sh.base_opcode == "add" &&
-                        !is_non_32_64_int_loop_op(s_sh) && s_sh.operands.size() >= 3) {
-                        std::string o1 = trim_ws(s_sh.operands[1]);
-                        int64_t bval = 0;
-                        if (!o1.empty() && o1[0] == '%' && o1 != iv_cand &&
-                            parse_ptx_int64(s_sh.operands[2], bval) && std::abs(bval) <= 4096) {
-                            shifted_src = o1;
-                            shifted_bias = bval;
-                            shifted_sid = s_sh.id;
-                            shifted_ok = true;
-                        }
-                    } else if (is_exact_ne && s_sh.guard_pred.empty() && s_sh.base_opcode == "cvt" &&
-                               s_sh.operands.size() >= 2 && s_sh.modifiers.size() >= 2 &&
-                               (s_sh.modifiers[0] == "u32" || s_sh.modifiers[0] == "s32" || s_sh.modifiers[0] == "b32") &&
-                               (s_sh.modifiers[1] == "u64" || s_sh.modifiers[1] == "s64" || s_sh.modifiers[1] == "b64")) {
-                        std::string o1 = trim_ws(s_sh.operands[1]);
-                        if (!o1.empty() && o1[0] == '%' && o1 != iv_cand) {
-                            shifted_src = o1;
-                            shifted_bias = 0;
-                            shifted_sid = s_sh.id;
-                            cvt_narrow_ok = true;
-                        }
-                    }
-                } else {
-                    ++cmp_out_defs;
-                }
-            }
-            if (cmp_in_defs == 1 && cmp_out_defs == 0 && (shifted_ok || cvt_narrow_ok)) {
-                int sh_bb = stmt_to_bb[shifted_sid];
-                bool doms_setp = (f.def_bb >= 0) &&
-                                 ((sh_bb == f.def_bb) ? (shifted_sid < f.def_stmt) : fn.dominates(sh_bb, f.def_bb));
-                if (doms_setp && fn.dominates(sh_bb, lp.latch_block)) {
-                    iv_cand = shifted_src;
-                    iv_cmp_bias = shifted_bias;
-                    shifted_cmp_stmt_id = shifted_sid;
-                    unwrapped_u64_to_u32_cmp = cvt_narrow_ok;
-                }
+        if (iv_in != 1 || iv_out < 1 || !all_out_zero || !has_dom_init || S == 0 ||
+            iv_upd_bb < 0 || !fn.dominates(iv_upd_bb, lp.latch_block)) return false;
+        int P = -1;
+        if (!is_unique_param_reg(ctx, trim_ws(s_neg->operands[2]), P)) return false;
+        // Find unique reaching def of r_rem at s_neg (allows r_rem to be reused as epilogue counter later!)
+        std::string r_rem = trim_ws(s_neg->operands[1]);
+        int neg_bb = ctx.stmt_to_bb[s_neg->id];
+        const PtxStmt* s_rem = nullptr;
+        std::unordered_set<int> other_rem_bbs;
+        for (const auto& sr : fn.stmts) {
+            if (sr.kind != PtxStmtKind::Instruction || !stmt_defs_reg(sr, r_rem)) continue;
+            int sbb = ctx.stmt_to_bb[sr.id];
+            bool doms_neg = (sbb == neg_bb) ? (sr.id < s_neg->id) : fn.dominates(sbb, neg_bb);
+            if (doms_neg && sr.guard_pred.empty() && sr.base_opcode == "and" &&
+                !is_non_32_64_int_loop_op(sr) && sr.operands.size() >= 3) {
+                s_rem = &sr;
+            } else {
+                other_rem_bbs.insert(sbb);
             }
         }
-
-        // Pattern 2b: NVCC unroll-by-S shifted-from-zero counter:
-        //   `r_neg = (P & (S-1)) - P` (loop-invariant), `r_iv = 0`, `r_iv += S`, `r_cmp = r_neg + r_iv`, `while (r_cmp != 0)`
-        //   with dominating pre-header guard proving `P >= S`!
-        if (is_exact_ne) {
-            auto b0 = lookup_symbolic_expr(bound_cand, exprs, shared_map);
-            if (b0.is_const && b0.const_val == 0) {
-                int c_in = 0, c_out = 0;
-                const PtxStmt* s_cmp_add = nullptr;
-                for (const auto& s_c : fn.stmts) {
-                    if (s_c.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s_c, iv_cand)) continue;
-                    if (lp.body_blocks.count(stmt_to_bb[s_c.id])) { ++c_in; s_cmp_add = &s_c; }
-                    else ++c_out;
+        if (!s_rem) return false;
+        int rem_bb = ctx.stmt_to_bb[s_rem->id];
+        bool clobbered = false;
+        for (const auto& sr : fn.stmts) {
+            if (sr.kind != PtxStmtKind::Instruction || &sr == s_rem || !stmt_defs_reg(sr, r_rem)) continue;
+            int sbb = ctx.stmt_to_bb[sr.id];
+            if (sbb == rem_bb && sr.id > s_rem->id && (rem_bb != neg_bb || sr.id < s_neg->id)) clobbered = true;
+            if (sbb == neg_bb && sbb != rem_bb && sr.id < s_neg->id) clobbered = true;
+        }
+        if (!clobbered && rem_bb != neg_bb && !other_rem_bbs.empty()) {
+            std::queue<int> bq;
+            std::unordered_set<int> bvis;
+            for (int pr : fn.blocks[neg_bb].preds) {
+                if (pr != rem_bb && bvis.insert(pr).second) bq.push(pr);
+            }
+            while (!bq.empty() && !clobbered) {
+                int cur = bq.front();
+                bq.pop();
+                if (other_rem_bbs.count(cur)) {
+                    clobbered = true;
+                    break;
                 }
-                const bool cmp_add_doms =
-                    s_cmp_add != nullptr &&
-                    fn.dominates(stmt_to_bb[s_cmp_add->id], lp.latch_block) &&
-                    (f.def_bb >= 0) &&
-                    ((stmt_to_bb[s_cmp_add->id] == f.def_bb)
-                         ? (s_cmp_add->id < f.def_stmt)
-                         : fn.dominates(stmt_to_bb[s_cmp_add->id], f.def_bb));
-                if (c_in == 1 && c_out == 0 && cmp_add_doms && s_cmp_add->guard_pred.empty() &&
-                    s_cmp_add->base_opcode == "add" && !is_non_32_64_int_loop_op(*s_cmp_add) &&
-                    s_cmp_add->operands.size() >= 3) {
-                    auto find_unique_def = [&](const std::string& r) -> const PtxStmt* {
-                        if (r.empty() || r[0] != '%') return nullptr;
-                        const PtxStmt* found = nullptr;
-                        for (const auto& su : fn.stmts) {
-                            if (su.kind != PtxStmtKind::Instruction || !stmt_defs_reg(su, r)) continue;
-                            if (found) return nullptr;
-                            found = &su;
-                        }
-                        return (found && found->guard_pred.empty()) ? found : nullptr;
-                    };
-                    auto is_param_reg = [&](const std::string& r, int& out_p) -> bool {
-                        if (!find_unique_def(r)) return false;
-                        auto it = exprs.find(r);
-                        if (it != exprs.end() && it->second.bound_param_index >= 0) {
-                            out_p = it->second.bound_param_index;
-                            return true;
-                        }
-                        return false;
-                    };
-                    auto try_pair = [&](const std::string& r_neg, const std::string& r_iv) -> bool {
-                        const PtxStmt* s_neg = find_unique_def(r_neg);
-                        if (!s_neg || lp.body_blocks.count(stmt_to_bb[s_neg->id]) ||
-                            !fn.dominates(stmt_to_bb[s_neg->id], lp.header_block) ||
-                            s_neg->base_opcode != "sub" || is_non_32_64_int_loop_op(*s_neg) ||
-                            s_neg->operands.size() < 3) return false;
-                        int iv_in = 0, iv_out = 0, iv_upd_bb = -1;
-                        int64_t S = 0;
-                        bool all_out_zero = true, has_dom_init = false;
-                        for (const auto& si : fn.stmts) {
-                            if (si.kind != PtxStmtKind::Instruction || !stmt_defs_reg(si, r_iv)) continue;
-                            int sbb = stmt_to_bb[si.id];
-                            if (lp.body_blocks.count(sbb)) {
-                                ++iv_in;
-                                iv_upd_bb = sbb;
-                                int64_t stp = 0;
-                                if (si.guard_pred.empty() && si.base_opcode == "add" && !is_non_32_64_int_loop_op(si) &&
-                                    si.operands.size() >= 3 && trim_ws(si.operands[1]) == r_iv &&
-                                    parse_ptx_int64(si.operands[2], stp) && stp >= 2 && stp <= 16 &&
-                                    (stp & (stp - 1)) == 0) {
-                                    S = stp;
-                                }
-                            } else {
-                                ++iv_out;
-                                int64_t z = -1;
-                                if (!si.guard_pred.empty() || si.base_opcode != "mov" || is_non_32_64_int_loop_op(si) ||
-                                    si.operands.size() < 2 || !parse_ptx_int64(si.operands[1], z) || z != 0) {
-                                    all_out_zero = false;
-                                }
-                                if (fn.dominates(sbb, lp.header_block)) has_dom_init = true;
-                            }
-                        }
-                        if (iv_in != 1 || iv_out < 1 || !all_out_zero || !has_dom_init || S == 0 ||
-                            iv_upd_bb < 0 || !fn.dominates(iv_upd_bb, lp.latch_block)) return false;
-                        int P = -1;
-                        if (!is_param_reg(trim_ws(s_neg->operands[2]), P)) return false;
-                        // Find unique reaching def of r_rem at s_neg (allows r_rem to be reused as epilogue counter later!)
-                        std::string r_rem = trim_ws(s_neg->operands[1]);
-                        int neg_bb = stmt_to_bb[s_neg->id];
-                        const PtxStmt* s_rem = nullptr;
-                        std::unordered_set<int> other_rem_bbs;
-                        for (const auto& sr : fn.stmts) {
-                            if (sr.kind != PtxStmtKind::Instruction || !stmt_defs_reg(sr, r_rem)) continue;
-                            int sbb = stmt_to_bb[sr.id];
-                            bool doms_neg = (sbb == neg_bb) ? (sr.id < s_neg->id) : fn.dominates(sbb, neg_bb);
-                            if (doms_neg && sr.guard_pred.empty() && sr.base_opcode == "and" &&
-                                !is_non_32_64_int_loop_op(sr) && sr.operands.size() >= 3) {
-                                s_rem = &sr;
-                            } else {
-                                other_rem_bbs.insert(sbb);
-                            }
-                        }
-                        if (!s_rem) return false;
-                        int rem_bb = stmt_to_bb[s_rem->id];
-                        bool clobbered = false;
-                        for (const auto& sr : fn.stmts) {
-                            if (sr.kind != PtxStmtKind::Instruction || &sr == s_rem || !stmt_defs_reg(sr, r_rem)) continue;
-                            int sbb = stmt_to_bb[sr.id];
-                            if (sbb == rem_bb && sr.id > s_rem->id && (rem_bb != neg_bb || sr.id < s_neg->id)) clobbered = true;
-                            if (sbb == neg_bb && sbb != rem_bb && sr.id < s_neg->id) clobbered = true;
-                        }
-                        if (!clobbered && rem_bb != neg_bb && !other_rem_bbs.empty()) {
-                            std::queue<int> bq;
-                            std::unordered_set<int> bvis;
-                            for (int pr : fn.blocks[neg_bb].preds) {
-                                if (pr != rem_bb && bvis.insert(pr).second) bq.push(pr);
-                            }
-                            while (!bq.empty() && !clobbered) {
-                                int cur = bq.front(); bq.pop();
-                                if (other_rem_bbs.count(cur)) { clobbered = true; break; }
-                                for (int pr : fn.blocks[cur].preds) {
-                                    if (pr != rem_bb && bvis.insert(pr).second) bq.push(pr);
-                                }
-                            }
-                        }
-                        if (clobbered) return false;
-                        int p_r = -1;
-                        int64_t m_r = 0;
-                        bool rem_ok = (is_param_reg(trim_ws(s_rem->operands[1]), p_r) && p_r == P &&
-                                       parse_ptx_int64(s_rem->operands[2], m_r) && m_r == S - 1) ||
-                                      (is_param_reg(trim_ws(s_rem->operands[2]), p_r) && p_r == P &&
-                                       parse_ptx_int64(s_rem->operands[1], m_r) && m_r == S - 1);
-                        if (!rem_ok) return false;
-                        // Verify dominating P >= S pre-header guard
-                        auto is_p_minus_1 = [&](const std::string& r) -> bool {
-                            const PtxStmt* sd = find_unique_def(r);
-                            if (!sd || sd->operands.size() < 3) return false;
-                            int p1 = -1; int64_t cv = 0;
-                            if (sd->base_opcode == "add" && is_param_reg(trim_ws(sd->operands[1]), p1) &&
-                                p1 == P && parse_ptx_int64(sd->operands[2], cv) &&
-                                (cv == -1 || static_cast<uint32_t>(cv) == 0xFFFFFFFFu)) return true;
-                            if (sd->base_opcode == "sub" && is_param_reg(trim_ws(sd->operands[1]), p1) &&
-                                p1 == P && parse_ptx_int64(sd->operands[2], cv) && cv == 1) return true;
-                            return false;
-                        };
-                        bool has_ge_S = false, has_ge_1 = false, has_u_pm1 = false;
-                        auto chk = [&](const std::string& raw_p, bool t_dom) {
-                            auto pit = pred_defs.find(raw_p);
-                            if (pit == pred_defs.end()) return;
-                            const auto& pf = pit->second;
-                            int64_t cv = 0;
-                            if (!pf.is_unsigned) {
-                                int rp = -1; int64_t lb = -1;
-                                if (t_dom) {
-                                    if ((pf.cmp == "ge" || pf.cmp == "hs") && is_param_reg(pf.lhs, rp) && rp == P && parse_ptx_int64(pf.rhs, cv)) lb = cv;
-                                    else if ((pf.cmp == "gt" || pf.cmp == "hi") && is_param_reg(pf.lhs, rp) && rp == P && parse_ptx_int64(pf.rhs, cv)) lb = cv + 1;
-                                } else {
-                                    if ((pf.cmp == "lt" || pf.cmp == "lo") && is_param_reg(pf.lhs, rp) && rp == P && parse_ptx_int64(pf.rhs, cv)) lb = cv;
-                                    else if ((pf.cmp == "le" || pf.cmp == "ls") && is_param_reg(pf.lhs, rp) && rp == P && parse_ptx_int64(pf.rhs, cv)) lb = cv + 1;
-                                }
-                                if (lb >= S) has_ge_S = true;
-                                if (lb >= 1) has_ge_1 = true;
-                            } else {
-                                if (!t_dom && (pf.cmp == "lt" || pf.cmp == "lo") && is_p_minus_1(pf.lhs) && parse_ptx_int64(pf.rhs, cv) && cv >= S - 1) has_u_pm1 = true;
-                                else if (t_dom && (pf.cmp == "ge" || pf.cmp == "hs") && is_p_minus_1(pf.lhs) && parse_ptx_int64(pf.rhs, cv) && cv >= S - 1) has_u_pm1 = true;
-                            }
-                        };
-                        for (const auto& bd : fn.blocks) {
-                            if (bd.succs.size() != 2 || lp.body_blocks.count(bd.id)) continue;
-                            int bi = -1;
-                            for (int si = bd.end_stmt - 1; si >= bd.start_stmt; --si) {
-                                if (fn.stmts[si].kind == PtxStmtKind::Instruction && fn.stmts[si].is_branch) { bi = si; break; }
-                            }
-                            if (bi < 0) continue;
-                            const auto& br = fn.stmts[bi];
-                            if (br.guard_pred.empty()) continue;
-                            auto tit = fn.label_to_block.find(br.branch_target);
-                            if (tit == fn.label_to_block.end()) continue;
-                            int t_bb = tit->second, f_bb = bd.id + 1;
-                            if (f_bb >= static_cast<int>(fn.blocks.size())) continue;
-                            if (fn.blocks[t_bb].preds.size() == 1 && fn.dominates(t_bb, lp.header_block)) chk(br.guard_pred, !br.guard_negated);
-                            if (fn.blocks[f_bb].preds.size() == 1 && fn.dominates(f_bb, lp.header_block)) chk(br.guard_pred, br.guard_negated);
-                        }
-                        if (has_ge_S || (has_ge_1 && has_u_pm1)) {
-                            lp.iv_reg = r_iv;
-                            lp.iv_finite_param_upper = P;
-                            lp.iv_step = S;
-                            lp.iv_init_s32_ub = s32_ub_const(0);
-                            lp.has_host_finite_precond = true;
-                            detect_unroll_main_ptrs(P, S);
-                            return true;
-                        }
-                        return false;
-                    };
-                    if (try_pair(trim_ws(s_cmp_add->operands[1]), trim_ws(s_cmp_add->operands[2])) ||
-                        try_pair(trim_ws(s_cmp_add->operands[2]), trim_ws(s_cmp_add->operands[1]))) {
-                        continue;
-                    }
+                for (int pr : fn.blocks[cur].preds) {
+                    if (pr != rem_bb && bvis.insert(pr).second) bq.push(pr);
                 }
             }
         }
+        if (clobbered) return false;
+        int p_r = -1;
+        int64_t m_r = 0;
+        bool rem_ok = (is_unique_param_reg(ctx, trim_ws(s_rem->operands[1]), p_r) && p_r == P &&
+                       parse_ptx_int64(s_rem->operands[2], m_r) && m_r == S - 1) ||
+                      (is_unique_param_reg(ctx, trim_ws(s_rem->operands[2]), p_r) && p_r == P &&
+                       parse_ptx_int64(s_rem->operands[1], m_r) && m_r == S - 1);
+        if (!rem_ok) return false;
+        if (has_dominating_param_ge_step_guard(ctx, lp, P, S)) {
+            lp.iv_reg = r_iv;
+            lp.iv_finite_param_upper = P;
+            lp.iv_step = S;
+            lp.iv_init_s32_ub = s32_ub_const(0);
+            lp.has_host_finite_precond = true;
+            analyze_unroll_ptr_ivs(ctx, lp, P, S);
+            return true;
+        }
+        return false;
+    };
+    return try_pair(trim_ws(s_cmp_add->operands[1]), trim_ws(s_cmp_add->operands[2])) ||
+           try_pair(trim_ws(s_cmp_add->operands[2]), trim_ws(s_cmp_add->operands[1]));
+}
 
-        // Helper for LLVM/Triton 2-step phi-copy update: `add tmp, iv, step; ...; mov iv, tmp;`
-        auto find_single_loop_add_src = [&](const std::string& tmp_reg, const std::string& target_iv,
-                                            std::string& out_step_op, int& out_add_bb) -> bool {
+// Soundness: recognize bit-exact 32->64->32 roundtrip of `iv_cand` inside the loop body:
+//   cvt.{s64,u64}.{s32,u32} %rd_w, iv_cand; ... cvt.{u32,s32,b32}.{u64,s64,b64} %r_n, %rd_w;
+bool is_iv_self_or_roundtrip(
+    const LoopAnalysisContext& ctx, const NaturalLoop& lp, const std::string& iv_cand,
+    const std::string& op_r, int upd_sid) {
+    if (op_r == iv_cand) return true;
+    if (op_r.empty() || op_r[0] != '%') return false;
+    const auto& fn = ctx.fn;
+    const int upd_bb_id = ctx.stmt_to_bb[upd_sid];
+    auto is_32_tok = [](const std::string& m) { return m == "u32" || m == "s32" || m == "b32"; };
+    auto is_64_tok = [](const std::string& m) { return m == "u64" || m == "s64" || m == "b64"; };
+    auto dom_stmt = [&](int dbb, int dsid, int tbb, int tsid) {
+        if (dbb < 0 || tbb < 0) return false;
+        return (dbb == tbb) ? (dsid < tsid) : fn.dominates(dbb, tbb);
+    };
+    int n_defs = 0, n_bb = -1, n_sid = -1;
+    std::string wide_r;
+    for (const auto& s1 : fn.stmts) {
+        if (s1.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s1, op_r)) continue;
+        ++n_defs;
+        if (s1.guard_pred.empty() && s1.base_opcode == "cvt" && s1.operands.size() >= 2 &&
+            s1.modifiers.size() >= 2 && is_32_tok(s1.modifiers[0]) && is_64_tok(s1.modifiers[1])) {
+            wide_r = trim_ws(s1.operands[1]);
+            n_bb = ctx.stmt_to_bb[s1.id];
+            n_sid = s1.id;
+        }
+    }
+    if (n_defs != 1 || wide_r.empty() || wide_r[0] != '%' || !lp.body_blocks.count(n_bb) ||
+        !dom_stmt(n_bb, n_sid, upd_bb_id, upd_sid)) {
+        return false;
+    }
+    int w_defs = 0, w_bb = -1, w_sid = -1;
+    bool w_ok = false;
+    for (const auto& s2 : fn.stmts) {
+        if (s2.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s2, wide_r)) continue;
+        ++w_defs;
+        if (s2.guard_pred.empty() && s2.base_opcode == "cvt" && s2.operands.size() >= 2 &&
+            s2.modifiers.size() >= 2 && is_64_tok(s2.modifiers[0]) && is_32_tok(s2.modifiers[1]) &&
+            trim_ws(s2.operands[1]) == iv_cand) {
+            w_bb = ctx.stmt_to_bb[s2.id];
+            w_sid = s2.id;
+            w_ok = true;
+        }
+    }
+    return w_defs == 1 && w_ok && lp.body_blocks.count(w_bb) && dom_stmt(w_bb, w_sid, n_bb, n_sid);
+}
+
+void scan_iv_init_def(const LoopAnalysisContext& ctx, const PtxStmt& st, int bb, PrimaryIvState& iv) {
+    iv.out_loop_defs++;
+    iv.init_bb = bb;
+    iv.init_stmt_id = st.id;
+    if (!st.guard_pred.empty()) {
+        iv.init_ok = false;
+        return;
+    }
+    if (st.base_opcode == "mov" && st.operands.size() >= 2 && !is_non_32_64_int_loop_op(st)) {
+        std::string msrc = trim_ws(st.operands[1]);
+        if (!msrc.empty() && msrc[0] == '%') iv.init_src = msrc;
+        auto se = lookup_symbolic_expr(st.operands[1], ctx.exprs, ctx.shared_map);
+        if (se.is_const && se.const_val >= 0 && se.const_val < (1LL << 31)) {
+            iv.init_ok = true;
+            iv.init_s32_ub = s32_ub_const(static_cast<uint64_t>(se.const_val));
+            iv.init_is_const = true;
+            iv.init_const_val = se.const_val;
+            iv.init_cta_uni = true;
+        } else if (se.is_known_nonneg) {
+            iv.init_ok = true;
+            iv.init_s32_ub = se.s32_ub;
+            iv.init_cta_uni = se.is_cta_uniform;
+        } else if (se.s32_ub.valid) {
+            iv.init_ok = true;
+            iv.init_s32_ub = se.s32_ub;
+            iv.init_cta_uni = se.is_cta_uniform;
+        }
+    } else if (!is_non_32_64_int_loop_op(st)) {
+        // For multi-def IVs (e.g. grid-stride `mad.lo.s32 %i, %ctaid.x, %ntid.x, %tid.x`),
+        // `exprs[iv_cand]` may have been conservatively cleared; reconstruct `s32_ub` from init operands!
+        auto it = ctx.exprs.find(iv.iv_cand);
+        if (it != ctx.exprs.end() && (it->second.is_known_nonneg || it->second.s32_ub.valid)) {
+            iv.init_ok = true;
+            iv.init_s32_ub = it->second.s32_ub;
+            iv.init_cta_uni = it->second.is_cta_uniform;
+        } else if (st.base_opcode == "mad" && st.operands.size() >= 4) {
+            auto ea = lookup_symbolic_expr(st.operands[1], ctx.exprs, ctx.shared_map);
+            auto eb = lookup_symbolic_expr(st.operands[2], ctx.exprs, ctx.shared_map);
+            auto ec = lookup_symbolic_expr(st.operands[3], ctx.exprs, ctx.shared_map);
+            if (ea.s32_ub.valid && eb.s32_ub.valid && ec.s32_ub.valid) {
+                S32UpperBound prod = s32_ub_mul(ea.s32_ub, eb.s32_ub);
+                S32UpperBound sum = prod.valid ? s32_ub_add(prod, ec.s32_ub) : S32UpperBound{};
+                if (sum.valid) {
+                    iv.init_ok = true;
+                    iv.init_s32_ub = sum;
+                    iv.init_cta_uni = ea.is_cta_uniform && eb.is_cta_uniform && ec.is_cta_uniform;
+                }
+            }
+        } else if (st.base_opcode == "add" && st.operands.size() >= 3) {
+            auto ea = lookup_symbolic_expr(st.operands[1], ctx.exprs, ctx.shared_map);
+            auto eb = lookup_symbolic_expr(st.operands[2], ctx.exprs, ctx.shared_map);
+            if (ea.s32_ub.valid && eb.s32_ub.valid) {
+                S32UpperBound sum = s32_ub_add(ea.s32_ub, eb.s32_ub);
+                if (sum.valid) {
+                    iv.init_ok = true;
+                    iv.init_s32_ub = sum;
+                    iv.init_cta_uni = ea.is_cta_uniform && eb.is_cta_uniform;
+                }
+            }
+        } else if (st.base_opcode == "mul" && st.operands.size() >= 3) {
+            auto ea = lookup_symbolic_expr(st.operands[1], ctx.exprs, ctx.shared_map);
+            auto eb = lookup_symbolic_expr(st.operands[2], ctx.exprs, ctx.shared_map);
+            if (ea.s32_ub.valid && eb.s32_ub.valid) {
+                S32UpperBound prod = s32_ub_mul(ea.s32_ub, eb.s32_ub);
+                if (prod.valid) {
+                    iv.init_ok = true;
+                    iv.init_s32_ub = prod;
+                    iv.init_cta_uni = ea.is_cta_uniform && eb.is_cta_uniform;
+                }
+            }
+        } else if (st.base_opcode == "shl" && st.operands.size() >= 3) {
+            auto ea = lookup_symbolic_expr(st.operands[1], ctx.exprs, ctx.shared_map);
+            auto eb = lookup_symbolic_expr(st.operands[2], ctx.exprs, ctx.shared_map);
+            if (ea.s32_ub.valid && eb.is_const && eb.const_val >= 0 && eb.const_val <= 30) {
+                S32UpperBound sc = s32_ub_scale(ea.s32_ub, 1ULL << eb.const_val);
+                if (sc.valid) {
+                    iv.init_ok = true;
+                    iv.init_s32_ub = sc;
+                    iv.init_cta_uni = ea.is_cta_uniform;
+                }
+            }
+        }
+    }
+}
+
+void scan_iv_update_def(
+    const LoopAnalysisContext& ctx, const NaturalLoop& lp, const PtxStmt& st, int bb, PrimaryIvState& iv) {
+    iv.in_loop_defs++;
+    iv.update_bb = bb;
+    iv.update_stmt_id = st.id;
+    if (!st.guard_pred.empty() || is_non_32_64_int_loop_op(st)) {
+        iv.update_ok = false;
+        return;
+    }
+    if (st.base_opcode == "add" && st.operands.size() >= 3 &&
+        is_iv_self_or_roundtrip(ctx, lp, iv.iv_cand, trim_ws(st.operands[1]), st.id)) {
+        std::string op2 = trim_ws(st.operands[2]);
+        if (op2 == iv.iv_cand && trim_ws(st.operands[1]) == iv.iv_cand) {
+            // `add.s32 s, s, s` is `s *= 2` (`shl 1`) common in reduction loops!
+            iv.update_ok = true;
+            iv.update_is_shl = true;
+            iv.shl_amt = 1;
+        } else {
+            auto se = lookup_symbolic_expr(st.operands[2], ctx.exprs, ctx.shared_map);
+            if (se.is_const && se.const_val > 0 && se.const_val < (1LL << 30)) {
+                iv.update_ok = true;
+                iv.update_is_pos_const_step = true;
+                iv.step_const = se.const_val;
+                iv.step_max_bound = se.const_val;
+            } else if (se.is_const && se.const_val < 0 && -se.const_val <= 16 &&
+                       ((-se.const_val) & ((-se.const_val) - 1)) == 0) {
+                iv.update_ok = true;
+                iv.update_is_neg_const_step = true;
+                iv.step_const = -se.const_val;
+                iv.step_max_bound = iv.step_const;
+            } else if (ctx.reg_is_ntid_axis.count(op2) > 0) {
+                iv.update_ok = true;
+                iv.update_is_pos_uniform_step = true;
+                iv.update_is_ntid_step = true;
+                iv.step_max_bound = 1024;
+            } else if (ctx.reg_is_grid_stride_axis.count(op2) > 0) {
+                iv.update_ok = true;
+                iv.update_is_pos_uniform_step = true;
+                iv.grid_stride_step_axis = ctx.reg_is_grid_stride_axis.at(op2);
+                iv.step_max_bound = 0;
+            } else if (se.has_const_range && se.min_val > 0 && se.max_val < (1LL << 30) && se.is_cta_uniform) {
+                iv.update_ok = true;
+                iv.update_is_pos_uniform_step = true;
+                iv.step_max_bound = se.max_val;
+            }
+        }
+    } else if (st.base_opcode == "sub" && st.operands.size() >= 3 && trim_ws(st.operands[1]) == iv.iv_cand) {
+        auto se = lookup_symbolic_expr(st.operands[2], ctx.exprs, ctx.shared_map);
+        if (se.is_const && se.const_val >= 1 && se.const_val <= 16 && (se.const_val & (se.const_val - 1)) == 0) {
+            iv.update_ok = true;
+            iv.update_is_neg_const_step = true;
+            iv.step_const = se.const_val;
+            iv.step_max_bound = iv.step_const;
+        }
+    } else if (st.base_opcode == "shr" && st.operands.size() >= 3 && trim_ws(st.operands[1]) == iv.iv_cand) {
+        int64_t sh = 0;
+        if (parse_ptx_int64(st.operands[2], sh) && sh >= 1 && sh <= 16) {
+            iv.update_ok = true;
+            iv.update_is_shr = true;
+            iv.shr_amt = sh;
+            iv.update_shr_unsigned = (!st.modifiers.empty() &&
+                                      (st.modifiers[0] == "u32" || st.modifiers[0] == "b32" ||
+                                       st.modifiers[0] == "u64" || st.modifiers[0] == "b64"));
+        }
+    } else if (st.base_opcode == "mov" && st.operands.size() >= 2) {
+        // LLVM/Triton 2-step phi-copy update: `add tmp, iv, step; ...; mov iv, tmp;`
+        std::string msrc = trim_ws(st.operands[1]);
+        if (!msrc.empty() && msrc[0] == '%' && msrc != iv.iv_cand) {
             int t_defs = 0;
             bool ok = false;
-            out_add_bb = -1;
-            for (const auto& s_t : fn.stmts) {
-                if (s_t.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s_t, tmp_reg)) continue;
+            std::string step_op;
+            int add_bb = -1;
+            for (const auto& s_t : ctx.fn.stmts) {
+                if (s_t.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s_t, msrc)) continue;
                 ++t_defs;
-                int sbb = stmt_to_bb[s_t.id];
+                int sbb = ctx.stmt_to_bb[s_t.id];
                 if (lp.body_blocks.count(sbb) && s_t.guard_pred.empty() &&
                     s_t.base_opcode == "add" && !is_non_32_64_int_loop_op(s_t) &&
-                    s_t.operands.size() >= 3 && trim_ws(s_t.operands[1]) == target_iv) {
-                    out_step_op = trim_ws(s_t.operands[2]);
-                    out_add_bb = sbb;
+                    s_t.operands.size() >= 3 && trim_ws(s_t.operands[1]) == iv.iv_cand) {
+                    step_op = trim_ws(s_t.operands[2]);
+                    add_bb = sbb;
                     ok = true;
                 }
             }
-            return t_defs == 1 && ok;
-        };
-
-        bool init_ok = false;
-        S32UpperBound init_s32_ub;
-        std::string init_src = iv_cand;
-        bool init_is_const = false;
-        int64_t init_const_val = 0;
-        bool init_cta_uni = true;
-        bool update_ok = false;
-        int update_bb = -1;
-        int update_stmt_id = -1;
-        int phi_add_bb = -1;
-        bool update_is_shr = false;
-        bool update_shr_unsigned = false;
-        int64_t shr_amt = 1;
-        bool update_is_shl = false;
-        int64_t shl_amt = 0;
-        bool update_is_pos_const_step = false;
-        bool update_is_neg_const_step = false;
-        bool update_is_pos_uniform_step = false;
-        bool update_is_ntid_step = false;
-        int grid_stride_step_axis = -1;
-        int64_t step_const = 0;
-        int64_t step_max_bound = 0;
-        int in_loop_defs = 0;
-        int out_loop_defs = 0;
-        int init_bb = -1;
-        int init_stmt_id = -1;
-        bool bound_mutated_in_loop = false;
-
-        // Soundness: recognize bit-exact 32->64->32 roundtrip of `iv_cand` inside the loop body:
-        //   cvt.{s64,u64}.{s32,u32} %rd_w, iv_cand; ... cvt.{u32,s32,b32}.{u64,s64,b64} %r_n, %rd_w;
-        // Both defs must be single-def, unpredicated, and dominate the IV update statement.
-        auto is_iv_self_or_roundtrip = [&](const std::string& op_r, int upd_bb_id, int upd_sid) -> bool {
-            if (op_r == iv_cand) return true;
-            if (op_r.empty() || op_r[0] != '%') return false;
-            auto is_32_tok = [](const std::string& m) { return m == "u32" || m == "s32" || m == "b32"; };
-            auto is_64_tok = [](const std::string& m) { return m == "u64" || m == "s64" || m == "b64"; };
-            auto dom_stmt = [&](int dbb, int dsid, int tbb, int tsid) {
-                if (dbb < 0 || tbb < 0) return false;
-                return (dbb == tbb) ? (dsid < tsid) : fn.dominates(dbb, tbb);
-            };
-            int n_defs = 0, n_bb = -1, n_sid = -1;
-            std::string wide_r;
-            for (const auto& s1 : fn.stmts) {
-                if (s1.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s1, op_r)) continue;
-                ++n_defs;
-                if (s1.guard_pred.empty() && s1.base_opcode == "cvt" && s1.operands.size() >= 2 &&
-                    s1.modifiers.size() >= 2 && is_32_tok(s1.modifiers[0]) && is_64_tok(s1.modifiers[1])) {
-                    wide_r = trim_ws(s1.operands[1]);
-                    n_bb = stmt_to_bb[s1.id];
-                    n_sid = s1.id;
-                }
-            }
-            if (n_defs != 1 || wide_r.empty() || wide_r[0] != '%' || !lp.body_blocks.count(n_bb) ||
-                !dom_stmt(n_bb, n_sid, upd_bb_id, upd_sid)) {
-                return false;
-            }
-            int w_defs = 0, w_bb = -1, w_sid = -1;
-            bool w_ok = false;
-            for (const auto& s2 : fn.stmts) {
-                if (s2.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s2, wide_r)) continue;
-                ++w_defs;
-                if (s2.guard_pred.empty() && s2.base_opcode == "cvt" && s2.operands.size() >= 2 &&
-                    s2.modifiers.size() >= 2 && is_64_tok(s2.modifiers[0]) && is_32_tok(s2.modifiers[1]) &&
-                    trim_ws(s2.operands[1]) == iv_cand) {
-                    w_bb = stmt_to_bb[s2.id];
-                    w_sid = s2.id;
-                    w_ok = true;
-                }
-            }
-            return w_defs == 1 && w_ok && lp.body_blocks.count(w_bb) && dom_stmt(w_bb, w_sid, n_bb, n_sid);
-        };
-
-        int bound_total_defs = 0;
-        bool bound_only_param_ld = true;
-        if (!bound_cand.empty() && bound_cand[0] == '%') {
-            for (const auto& s_chk : fn.stmts) {
-                if (s_chk.kind != PtxStmtKind::Instruction) continue;
-                for (const auto& dr : s_chk.defs) {
-                    if (dr == bound_cand) {
-                        ++bound_total_defs;
-                        if (!(s_chk.base_opcode == "ld" && s_chk.mem.space == PtxSpace::Param && s_chk.guard_pred.empty())) {
-                            bound_only_param_ld = false;
-                        }
-                    }
+            iv.phi_add_bb = add_bb;
+            if (t_defs == 1 && ok) {
+                auto se = lookup_symbolic_expr(step_op, ctx.exprs, ctx.shared_map);
+                if (se.is_const && se.const_val > 0 && se.const_val < (1LL << 30)) {
+                    iv.update_ok = true;
+                    iv.update_is_pos_const_step = true;
+                    iv.step_const = se.const_val;
+                    iv.step_max_bound = se.const_val;
+                } else if (ctx.reg_is_ntid_axis.count(step_op) > 0) {
+                    iv.update_ok = true;
+                    iv.update_is_pos_uniform_step = true;
+                    iv.update_is_ntid_step = true;
+                    iv.step_max_bound = 1024;
+                } else if (ctx.reg_is_grid_stride_axis.count(step_op) > 0) {
+                    iv.update_ok = true;
+                    iv.update_is_pos_uniform_step = true;
+                    iv.grid_stride_step_axis = ctx.reg_is_grid_stride_axis.at(step_op);
+                    iv.step_max_bound = 0;
                 }
             }
         }
-
-        for (const auto& st : fn.stmts) {
-            if (st.kind != PtxStmtKind::Instruction || st.defs.empty()) continue;
-            int bb = stmt_to_bb[st.id];
-            if (!bound_cand.empty() && bound_cand[0] == '%' && lp.body_blocks.count(bb)) {
-                for (const auto& dr : st.defs) {
-                    if (dr == bound_cand && !(bound_total_defs == 1 && bound_only_param_ld)) {
-                        bound_mutated_in_loop = true;
-                    }
-                }
-            }
-            if (!stmt_defs_reg(st, iv_cand)) continue;
-            if (!lp.body_blocks.count(bb)) {
-                out_loop_defs++;
-                init_bb = bb;
-                init_stmt_id = st.id;
-                if (!st.guard_pred.empty()) { init_ok = false; continue; }
-                if (st.base_opcode == "mov" && st.operands.size() >= 2 && !is_non_32_64_int_loop_op(st)) {
-                    std::string msrc = trim_ws(st.operands[1]);
-                    if (!msrc.empty() && msrc[0] == '%') init_src = msrc;
-                    auto se = lookup_symbolic_expr(st.operands[1], exprs, shared_map);
-                    if (se.is_const && se.const_val >= 0 && se.const_val < (1LL << 31)) {
-                        init_ok = true;
-                        init_s32_ub = s32_ub_const(static_cast<uint64_t>(se.const_val));
-                        init_is_const = true;
-                        init_const_val = se.const_val;
-                        init_cta_uni = true;
-                    } else if (se.is_known_nonneg) {
-                        init_ok = true;
-                        init_s32_ub = se.s32_ub;
-                        init_cta_uni = se.is_cta_uniform;
-                    } else if (se.s32_ub.valid) {
-                        init_ok = true;
-                        init_s32_ub = se.s32_ub;
-                        init_cta_uni = se.is_cta_uniform;
-                    }
-                } else if (!is_non_32_64_int_loop_op(st)) {
-                    // For multi-def IVs (e.g. grid-stride `mad.lo.s32 %i, %ctaid.x, %ntid.x, %tid.x`),
-                    // `exprs[iv_cand]` may have been conservatively cleared; reconstruct `s32_ub` from init operands!
-                    auto it = exprs.find(iv_cand);
-                    if (it != exprs.end() && (it->second.is_known_nonneg || it->second.s32_ub.valid)) {
-                        init_ok = true;
-                        init_s32_ub = it->second.s32_ub;
-                        init_cta_uni = it->second.is_cta_uniform;
-                    } else if (st.base_opcode == "mad" && st.operands.size() >= 4) {
-                        auto ea = lookup_symbolic_expr(st.operands[1], exprs, shared_map);
-                        auto eb = lookup_symbolic_expr(st.operands[2], exprs, shared_map);
-                        auto ec = lookup_symbolic_expr(st.operands[3], exprs, shared_map);
-                        if (ea.s32_ub.valid && eb.s32_ub.valid && ec.s32_ub.valid) {
-                            S32UpperBound prod = s32_ub_mul(ea.s32_ub, eb.s32_ub);
-                            S32UpperBound sum = prod.valid ? s32_ub_add(prod, ec.s32_ub) : S32UpperBound{};
-                            if (sum.valid) {
-                                init_ok = true;
-                                init_s32_ub = sum;
-                                init_cta_uni = ea.is_cta_uniform && eb.is_cta_uniform && ec.is_cta_uniform;
-                            }
-                        }
-                    } else if (st.base_opcode == "add" && st.operands.size() >= 3) {
-                        auto ea = lookup_symbolic_expr(st.operands[1], exprs, shared_map);
-                        auto eb = lookup_symbolic_expr(st.operands[2], exprs, shared_map);
-                        if (ea.s32_ub.valid && eb.s32_ub.valid) {
-                            S32UpperBound sum = s32_ub_add(ea.s32_ub, eb.s32_ub);
-                            if (sum.valid) {
-                                init_ok = true;
-                                init_s32_ub = sum;
-                                init_cta_uni = ea.is_cta_uniform && eb.is_cta_uniform;
-                            }
-                        }
-                    } else if (st.base_opcode == "mul" && st.operands.size() >= 3) {
-                        auto ea = lookup_symbolic_expr(st.operands[1], exprs, shared_map);
-                        auto eb = lookup_symbolic_expr(st.operands[2], exprs, shared_map);
-                        if (ea.s32_ub.valid && eb.s32_ub.valid) {
-                            S32UpperBound prod = s32_ub_mul(ea.s32_ub, eb.s32_ub);
-                            if (prod.valid) {
-                                init_ok = true;
-                                init_s32_ub = prod;
-                                init_cta_uni = ea.is_cta_uniform && eb.is_cta_uniform;
-                            }
-                        }
-                    } else if (st.base_opcode == "shl" && st.operands.size() >= 3) {
-                        auto ea = lookup_symbolic_expr(st.operands[1], exprs, shared_map);
-                        auto eb = lookup_symbolic_expr(st.operands[2], exprs, shared_map);
-                        if (ea.s32_ub.valid && eb.is_const && eb.const_val >= 0 && eb.const_val <= 30) {
-                            S32UpperBound sc = s32_ub_scale(ea.s32_ub, 1ULL << eb.const_val);
-                            if (sc.valid) {
-                                init_ok = true;
-                                init_s32_ub = sc;
-                                init_cta_uni = ea.is_cta_uniform;
-                            }
-                        }
-                    }
-                }
-            } else {
-                in_loop_defs++;
-                update_bb = bb;
-                update_stmt_id = st.id;
-                if (!st.guard_pred.empty() || is_non_32_64_int_loop_op(st)) { update_ok = false; continue; }
-                if (st.base_opcode == "add" && st.operands.size() >= 3 &&
-                    is_iv_self_or_roundtrip(trim_ws(st.operands[1]), bb, st.id)) {
-                    std::string op2 = trim_ws(st.operands[2]);
-                    if (op2 == iv_cand && trim_ws(st.operands[1]) == iv_cand) {
-                        // `add.s32 s, s, s` is `s *= 2` (`shl 1`) common in reduction loops!
-                        update_ok = true;
-                        update_is_shl = true;
-                        shl_amt = 1;
-                    } else {
-                        auto se = lookup_symbolic_expr(st.operands[2], exprs, shared_map);
-                        if (se.is_const && se.const_val > 0 && se.const_val < (1LL << 30)) {
-                            update_ok = true;
-                            update_is_pos_const_step = true;
-                            step_const = se.const_val;
-                            step_max_bound = se.const_val;
-                        } else if (se.is_const && se.const_val < 0 && -se.const_val <= 16 &&
-                                   ((-se.const_val) & ((-se.const_val) - 1)) == 0) {
-                            update_ok = true;
-                            update_is_neg_const_step = true;
-                            step_const = -se.const_val;
-                            step_max_bound = step_const;
-                        } else if (reg_is_ntid_axis.count(op2) > 0) {
-                            update_ok = true;
-                            update_is_pos_uniform_step = true;
-                            update_is_ntid_step = true;
-                            step_max_bound = 1024;
-                        } else if (reg_is_grid_stride_axis.count(op2) > 0) {
-                            update_ok = true;
-                            update_is_pos_uniform_step = true;
-                            grid_stride_step_axis = reg_is_grid_stride_axis.at(op2);
-                            step_max_bound = 0;
-                        } else if (se.has_const_range && se.min_val > 0 && se.max_val < (1LL << 30) && se.is_cta_uniform) {
-                            update_ok = true;
-                            update_is_pos_uniform_step = true;
-                            step_max_bound = se.max_val;
-                        }
-                    }
-                } else if (st.base_opcode == "sub" && st.operands.size() >= 3 &&
-                           trim_ws(st.operands[1]) == iv_cand) {
-                    auto se = lookup_symbolic_expr(st.operands[2], exprs, shared_map);
-                    if (se.is_const && se.const_val >= 1 && se.const_val <= 16 &&
-                        (se.const_val & (se.const_val - 1)) == 0) {
-                        update_ok = true;
-                        update_is_neg_const_step = true;
-                        step_const = se.const_val;
-                        step_max_bound = step_const;
-                    }
-                } else if (st.base_opcode == "shr" && st.operands.size() >= 3 &&
-                           trim_ws(st.operands[1]) == iv_cand) {
-                    int64_t sh = 0;
-                    if (parse_ptx_int64(st.operands[2], sh) && sh >= 1 && sh <= 16) {
-                        update_ok = true;
-                        update_is_shr = true;
-                        shr_amt = sh;
-                        update_shr_unsigned = (!st.modifiers.empty() &&
-                                               (st.modifiers[0] == "u32" || st.modifiers[0] == "b32" ||
-                                                st.modifiers[0] == "u64" || st.modifiers[0] == "b64"));
-                    }
-                } else if (st.base_opcode == "mov" && st.operands.size() >= 2) {
-                    std::string step_op;
-                    std::string msrc = trim_ws(st.operands[1]);
-                    if (!msrc.empty() && msrc[0] == '%' && msrc != iv_cand &&
-                        find_single_loop_add_src(msrc, iv_cand, step_op, phi_add_bb)) {
-                        auto se = lookup_symbolic_expr(step_op, exprs, shared_map);
-                        if (se.is_const && se.const_val > 0 && se.const_val < (1LL << 30)) {
-                            update_ok = true;
-                            update_is_pos_const_step = true;
-                            step_const = se.const_val;
-                            step_max_bound = se.const_val;
-                        } else if (reg_is_ntid_axis.count(step_op) > 0) {
-                            update_ok = true;
-                            update_is_pos_uniform_step = true;
-                            update_is_ntid_step = true;
-                            step_max_bound = 1024;
-                        } else if (reg_is_grid_stride_axis.count(step_op) > 0) {
-                            update_ok = true;
-                            update_is_pos_uniform_step = true;
-                            grid_stride_step_axis = reg_is_grid_stride_axis.at(step_op);
-                            step_max_bound = 0;
-                        }
-                    }
-                } else if (st.base_opcode == "shl" && st.operands.size() >= 3 &&
-                           trim_ws(st.operands[1]) == iv_cand) {
-                    int64_t sh = 0;
-                    if (parse_ptx_int64(st.operands[2], sh) && sh >= 1 && sh <= 14) {
-                        update_ok = true;
-                        update_is_shl = true;
-                        shl_amt = sh;
-                    }
-                }
-            }
+    } else if (st.base_opcode == "shl" && st.operands.size() >= 3 && trim_ws(st.operands[1]) == iv.iv_cand) {
+        int64_t sh = 0;
+        if (parse_ptx_int64(st.operands[2], sh) && sh >= 1 && sh <= 14) {
+            iv.update_ok = true;
+            iv.update_is_shl = true;
+            iv.shl_amt = sh;
         }
+    }
+}
 
-        // Soundness: IV update MUST dominate the loop latch (cannot hide behind a conditional branch inside the loop!)
-        if (!update_ok || in_loop_defs != 1 || out_loop_defs != 1 ||
-            bound_mutated_in_loop || !fn.dominates(init_bb, lp.header_block) ||
-            update_bb < 0 || !fn.dominates(update_bb, lp.latch_block) ||
-            (phi_add_bb >= 0 && !fn.dominates(phi_add_bb, update_bb))) {
-            continue;
-        }
-        const bool is_unroll_zero_cand =
-            is_exact_ne && iv_cmp_bias == 0 && (update_is_pos_const_step || update_is_neg_const_step) &&
-            step_const >= 1 && step_const <= 16 && (step_const & (step_const - 1)) == 0;
-        if (!init_ok && !(is_downward_gt0 && update_is_shr && update_shr_unsigned) && !is_unroll_zero_cand) {
-            continue;
-        }
-
-        lp.iv_init_bb = init_bb;
-        lp.iv_update_bb = update_bb;
-        lp.iv_init_src = init_src;
-        lp.iv_init_is_const = init_is_const;
-        if (init_is_const) lp.iv_init = init_const_val;
-        lp.iv_bound_reg = bound_cand;
-        lp.iv_init_s32_ub = init_s32_ub;
-
-        const bool iv_used_after_upd = reg_used_after_update(
-            iv_cand, update_bb, update_stmt_id, latch_setp_id, shifted_cmp_stmt_id);
-
-        auto bound_coevolving_shared_ptrs = [&](int64_t max_trips) {
-            if (max_trips <= 0 || max_trips > 4096) return;
-            for (int bb_id : lp.body_blocks) {
-                if (in_nested_inner_loop_fn(bb_id)) continue;
-                const auto& bb = fn.blocks[bb_id];
-                for (int si = bb.start_stmt; si < bb.end_stmt; ++si) {
-                    const auto& st = fn.stmts[si];
-                    if (st.kind != PtxStmtKind::Instruction || st.base_opcode != "add" ||
-                        is_non_32_64_int_loop_op(st) || st.operands.size() < 3 || st.defs.empty() || !st.guard_pred.empty()) continue;
-                    const std::string& r = st.defs[0];
-                    if (r == iv_cand || trim_ws(st.operands[1]) != r) continue;
-                    int64_t pstep = 0;
-                    if (!parse_ptx_int64(st.operands[2], pstep) || pstep <= 0 || pstep >= (1LL << 30)) continue;
-
-                    int in_defs = 0;
-                    int out_defs = 0;
-                    int r_init_bb = -1;
-                    SymbolicExpr init_e;
-                    bool found_init = false;
-                    for (const auto& s2 : fn.stmts) {
-                        if (s2.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s2, r)) continue;
-                        int s2_bb = stmt_to_bb[s2.id];
-                        if (lp.body_blocks.count(s2_bb)) {
-                            ++in_defs;
-                        } else {
-                            ++out_defs;
-                            r_init_bb = s2_bb;
-                            if (!s2.guard_pred.empty()) { found_init = false; continue; }
-                            if (s2.base_opcode == "add" && s2.operands.size() >= 3 && !is_non_32_64_int_loop_op(s2)) {
-                                auto ea = lookup_symbolic_expr(s2.operands[1], exprs, shared_map);
-                                auto eb = lookup_symbolic_expr(s2.operands[2], exprs, shared_map);
-                                if (ea.prov == RegProvenanceKind::SharedSymbol && eb.is_const && ea.has_const_range) {
-                                    init_e = ea;
-                                    init_e.min_val += eb.const_val;
-                                    init_e.max_val += eb.const_val;
-                                    init_e.known_align_mult = std::min(ea.known_align_mult, low_pow2_factor(eb.const_val));
-                                    found_init = true;
-                                }
-                            } else if (s2.base_opcode == "mov" && s2.operands.size() >= 2 && !is_non_32_64_int_loop_op(s2)) {
-                                auto ea = lookup_symbolic_expr(s2.operands[1], exprs, shared_map);
-                                if (ea.prov == RegProvenanceKind::SharedSymbol && ea.has_const_range) {
-                                    init_e = ea;
-                                    found_init = true;
-                                }
-                            }
-                        }
-                    }
-                    if (in_defs == 1 && out_defs == 1 && found_init && fn.dominates(r_init_bb, lp.header_block)) {
-                        const bool ptr_used_after_upd = reg_used_after_update(r, bb_id, st.id, -1, -1);
-                        const int64_t step_mult = ptr_used_after_upd ? max_trips : (max_trips - 1);
-                        if (init_e.max_val <= 0x7FFFFFFFLL && step_mult <= (0x7FFFFFFFLL - init_e.max_val) / pstep) {
-                            IvFact pf;
-                            pf.is_nonneg = (init_e.min_val >= 0);
-                            pf.has_const_range = true;
-                            pf.min_val = init_e.min_val;
-                            pf.max_val = init_e.max_val + step_mult * pstep;
-                            pf.known_align_mult = std::min(init_e.known_align_mult, low_pow2_factor(pstep));
-                            pf.prov = init_e.prov;
-                            pf.addr_form = init_e.addr_form;
-                            pf.symbol_name = init_e.symbol_name;
-                            iv_facts[r] = pf;
-                        }
-                    }
-                }
-            }
-        };
-
-        // 1. Downward bit-shift reduction loops: `for (s = init; s > 0; s >>= sh)` (<= 32/64 iters)
-        if (is_downward_gt0 && update_is_shr && (update_shr_unsigned || init_ok)) {
-            lp.has_proven_finite_bound = true;
-            lp.iv_is_shl_or_shr = true;
-            lp.iv_reg = iv_cand;
-            lp.iv_init = init_is_const ? init_const_val : 64;
-            const int64_t s_amt = std::max<int64_t>(1, shr_amt);
-            if (init_is_const && init_const_val > 0 && init_const_val <= 65536) {
-                int64_t v = init_const_val, t = 0;
-                while (v > 0 && t < 64) { v >>= s_amt; ++t; }
-                lp.iv_exact_const_trips = std::max<int64_t>(1, t);
-            } else if (reg_is_ntid_axis.count(init_src) > 0) {
-                int64_t v = 1024, t = 0;
-                while (v > 0 && t < 64) { v >>= s_amt; ++t; }
-                lp.iv_exact_const_trips = std::max<int64_t>(1, t);
-            }
-            IvFact ivf;
-            ivf.is_nonneg = true;
-            ivf.is_cta_uniform = init_cta_uni;
-            if (init_is_const && init_const_val > 0 && init_const_val <= 65536) {
-                ivf.has_const_range = true;
-                ivf.min_val = 0;
-                ivf.max_val = init_const_val;
-            }
-            iv_facts[iv_cand] = ivf;
-            continue;
-        }
-
-        // 2. Upward power-of-2 doubling reduction loops: `for (s = 1; s < blockDim.x / bound; s <<= sh)`
-        if (is_upward_lt && update_is_shl && init_is_const && init_const_val > 0 && init_const_val <= 65536) {
-            auto be = lookup_symbolic_expr(bound_cand, exprs, shared_map);
-            const bool bound_is_ntid = (reg_is_ntid_axis.count(bound_cand) > 0);
-            if ((bound_is_ntid && init_const_val <= 1023) ||
-                (be.is_const && be.const_val > init_const_val && be.const_val <= 65536)) {
-                lp.has_proven_finite_bound = true;
-                lp.iv_is_shl_or_shr = true;
-                lp.iv_reg = iv_cand;
-                lp.iv_init = init_const_val;
-                int64_t lim_excl = be.is_const ? be.const_val : 1024;
-                int64_t v = init_const_val, t = 0;
-                const int64_t s_amt = std::max<int64_t>(1, shl_amt);
-                while (v < lim_excl && t < 64) { v <<= s_amt; ++t; }
-                lp.iv_exact_const_trips = std::max<int64_t>(1, t);
-                IvFact ivf;
-                ivf.is_nonneg = true;
-                ivf.has_const_range = true;
-                ivf.min_val = init_const_val;
-                int64_t base_max = be.is_const ? (be.const_val - 1) : 1023;
-                ivf.max_val = iv_used_after_upd ? (base_max << shl_amt) : base_max;
-                ivf.is_cta_uniform = init_cta_uni;
-                iv_facts[iv_cand] = ivf;
-                continue;
-            } else if (be.bound_param_index >= 0 && shl_amt == 1) {
-                lp.iv_reg = iv_cand;
-                lp.iv_param_upper = be.bound_param_index;
-                lp.iv_finite_param_upper = be.bound_param_index;
-                lp.has_host_finite_precond = true;
-                lp.iv_is_shl_or_shr = true;
-                IvFact ivf;
-                ivf.is_nonneg = true;
-                // Do NOT grant bound_param_index here unconditionally; Stage 2 requires entry guard!
-                ivf.is_cta_uniform = init_cta_uni;
-                iv_facts[iv_cand] = ivf;
-                continue;
-            }
-        }
-
-        if (is_exact_ne && init_is_const && update_is_pos_const_step && iv_cmp_bias == 0) {
-            auto be = lookup_symbolic_expr(bound_cand, exprs, shared_map);
-            const bool cvt_range_ok = !unwrapped_u64_to_u32_cmp ||
-                                      (init_const_val >= 0 && be.const_val <= 0x7FFFFFFFLL);
-            if (be.is_const && cvt_range_ok && be.const_val > init_const_val &&
-                ((be.const_val - init_const_val) % step_const == 0)) {
-                int64_t trips = (be.const_val - init_const_val) / step_const;
-                if (trips > 0 && trips <= 4096) {
-                    lp.has_proven_finite_bound = true;
-                    lp.iv_reg = iv_cand;
-                    lp.iv_init = init_const_val;
-                    lp.iv_step = step_const;
-                    lp.iv_has_const_upper = true;
-                    lp.iv_const_upper = be.const_val;
-
-                    IvFact ivf;
-                    ivf.is_nonneg = (init_const_val >= 0);
-                    ivf.has_const_range = true;
-                    ivf.min_val = init_const_val;
-                    ivf.max_val = iv_used_after_upd ? be.const_val : (be.const_val - step_const);
-                    ivf.is_cta_uniform = init_cta_uni;
-                    ivf.known_align_mult = std::min(low_pow2_factor(init_const_val), low_pow2_factor(step_const));
-                    iv_facts[iv_cand] = ivf;
-                    bound_coevolving_shared_ptrs(trips);
-                    continue;
-                }
-            }
-        }
-
-        // NVCC/LLVM unroll-by-S remainder epilogue & zero-terminated counters:
-        //   (A) Remainder epilogue down-counter: `cnt = x & M` (M in [1, 4095]), dominating `cnt != 0`, `cnt -= 1`, `while (cnt != 0)`
-        //   (B) Unroll-by-S (S in {2,4,8,16}) zero-terminated counter:
-        //       Down-counter: `cnt = P - (P & (S-1))` (or `P & -S`), `cnt -= S`, `while (cnt != 0)`
-        //       Up-counter:   `cnt = (P & (S-1)) - P`,               `cnt += S`, `while (cnt != 0)`
-        //       Requires dominating pre-header guard proving `P >= S`!
-        if (is_unroll_zero_cand && init_stmt_id >= 0 && init_stmt_id < static_cast<int>(fn.stmts.size())) {
-            auto be = lookup_symbolic_expr(bound_cand, exprs, shared_map);
-            if (be.is_const && be.const_val == 0) {
-                auto find_unique_def = [&](const std::string& r) -> const PtxStmt* {
-                    if (r.empty() || r[0] != '%') return nullptr;
-                    const PtxStmt* found = nullptr;
-                    for (const auto& s_u : fn.stmts) {
-                        if (s_u.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s_u, r)) continue;
-                        if (found) return nullptr;
-                        found = &s_u;
-                    }
-                    return (found && found->guard_pred.empty()) ? found : nullptr;
-                };
-                // Sound unique reaching definition at `(target_bb, target_sid)`:
-                // handles NVCC register reuse in post-loop epilogues (e.g. `%r31 = K & 3` before main loop,
-                // later decremented `add %r31, %r31, -1` in the post-loop epilogue block that cannot reach `target_bb`!).
-                auto find_unique_reaching_def_at = [&](const std::string& r, int target_bb, int target_sid) -> const PtxStmt* {
-                    if (r.empty() || r[0] != '%' || target_bb < 0) return nullptr;
-                    std::vector<const PtxStmt*> defs;
-                    for (const auto& s_u : fn.stmts) {
-                        if (s_u.kind == PtxStmtKind::Instruction && stmt_defs_reg(s_u, r)) {
-                            defs.push_back(&s_u);
-                        }
-                    }
-                    if (defs.empty()) return nullptr;
-                    if (defs.size() == 1) {
-                        const PtxStmt* d = defs[0];
-                        int dbb = stmt_to_bb[d->id];
-                        bool dom = (dbb == target_bb) ? (d->id < target_sid) : fn.dominates(dbb, target_bb);
-                        return (dom && d->guard_pred.empty()) ? d : nullptr;
-                    }
-                    // Find unique unpredicated dominating def `best` in same BB (< target_sid) or strictly dominating target_bb
-                    const PtxStmt* best = nullptr;
-                    int best_bb = -1;
-                    for (const PtxStmt* d : defs) {
-                        int dbb = stmt_to_bb[d->id];
-                        if (dbb == target_bb) {
-                            if (d->id < target_sid) {
-                                if (!best || d->id > best->id) { best = d; best_bb = dbb; }
-                            }
-                        } else if (fn.dominates(dbb, target_bb)) {
-                            if (!best || (best_bb != target_bb && fn.dominates(best_bb, dbb)) ||
-                                (best_bb == dbb && d->id > best->id)) {
-                                best = d;
-                                best_bb = dbb;
-                            }
-                        }
-                    }
-                    if (!best || !best->guard_pred.empty()) return nullptr;
-                    // Reverse BFS from target_bb's predecessors stopping at best_bb to verify NO other def can reach target_bb
-                    std::vector<uint8_t> vis(fn.blocks.size(), 0);
-                    std::queue<int> bq;
-                    if (best_bb != target_bb) {
-                        for (int p : fn.blocks[target_bb].preds) {
-                            if (p != best_bb && !vis[p]) { vis[p] = 1; bq.push(p); }
-                        }
-                        while (!bq.empty()) {
-                            int cur = bq.front(); bq.pop();
-                            for (int p : fn.blocks[cur].preds) {
-                                if (p != best_bb && !vis[p]) { vis[p] = 1; bq.push(p); }
-                            }
-                        }
-                    }
-                    for (const PtxStmt* d : defs) {
-                        if (d == best) continue;
-                        int dbb = stmt_to_bb[d->id];
-                        if (dbb == target_bb) {
-                            if (d->id < target_sid && (best_bb != target_bb || d->id > best->id)) return nullptr;
-                            if (vis[target_bb]) return nullptr;
-                        } else if (dbb == best_bb) {
-                            if (d->id > best->id) return nullptr;
-                        } else if (vis[dbb]) {
-                            return nullptr;
-                        }
-                    }
-                    return best;
-                };
-                // (A) Constant-masked down-counter (`cnt = x & M`, M in [1, 4095], `cnt != 0` preheader, `cnt -= 1`)
-                if (update_is_neg_const_step && step_const == 1) {
-                    const PtxStmt* s_init = &fn.stmts[init_stmt_id];
-                    int64_t max_mask = -1;
-                    if (s_init->base_opcode == "and" && s_init->operands.size() >= 3) {
-                        int64_t cv = 0;
-                        if (parse_ptx_int64(s_init->operands[2], cv) && cv >= 1 && cv <= 4095) max_mask = cv;
-                        else if (parse_ptx_int64(s_init->operands[1], cv) && cv >= 1 && cv <= 4095) max_mask = cv;
-                    }
-                    if (max_mask >= 1) {
-                        bool has_nz = false;
-                        auto check_nz = [&](const std::string& raw_p, bool pred_true_means_dom, int br_bb) {
-                            auto pit = pred_defs.find(raw_p);
-                            if (pit == pred_defs.end()) return;
-                            const auto& pf = pit->second;
-                            // Soundness: the `cnt != 0` comparison & branch MUST occur strictly AFTER `cnt = x & M`!
-                            if (pf.def_bb < 0 || lp.body_blocks.count(pf.def_bb)) return;
-                            const bool init_doms_pf = (init_bb == pf.def_bb)
-                                                          ? (init_stmt_id < pf.def_stmt)
-                                                          : fn.dominates(init_bb, pf.def_bb);
-                            if (!init_doms_pf || !fn.dominates(init_bb, br_bb)) return;
-                            int64_t cv = 0;
-                            if (!pred_true_means_dom && pf.cmp == "eq") {
-                                if ((pf.lhs == iv_cand && parse_ptx_int64(pf.rhs, cv) && cv == 0) ||
-                                    (pf.rhs == iv_cand && parse_ptx_int64(pf.lhs, cv) && cv == 0)) has_nz = true;
-                            } else if (pred_true_means_dom && pf.cmp == "ne") {
-                                if ((pf.lhs == iv_cand && parse_ptx_int64(pf.rhs, cv) && cv == 0) ||
-                                    (pf.rhs == iv_cand && parse_ptx_int64(pf.lhs, cv) && cv == 0)) has_nz = true;
-                            } else if (!pf.is_unsigned) {
-                                if (pred_true_means_dom && (pf.cmp == "gt" || pf.cmp == "hi") &&
-                                    pf.lhs == iv_cand && parse_ptx_int64(pf.rhs, cv) && cv >= 0) has_nz = true;
-                                if (pred_true_means_dom && (pf.cmp == "ge" || pf.cmp == "hs") &&
-                                    pf.lhs == iv_cand && parse_ptx_int64(pf.rhs, cv) && cv >= 1) has_nz = true;
-                                if (!pred_true_means_dom && (pf.cmp == "le" || pf.cmp == "ls") &&
-                                    pf.lhs == iv_cand && parse_ptx_int64(pf.rhs, cv) && cv >= 0) has_nz = true;
-                                if (!pred_true_means_dom && (pf.cmp == "lt" || pf.cmp == "lo") &&
-                                    pf.lhs == iv_cand && parse_ptx_int64(pf.rhs, cv) && cv >= 1) has_nz = true;
-                            }
-                        };
-                        for (const auto& b_dom : fn.blocks) {
-                            if (b_dom.succs.size() != 2 || lp.body_blocks.count(b_dom.id)) continue;
-                            int br_i = -1;
-                            for (int si = b_dom.end_stmt - 1; si >= b_dom.start_stmt; --si) {
-                                if (fn.stmts[si].kind == PtxStmtKind::Instruction && fn.stmts[si].is_branch) {
-                                    br_i = si; break;
-                                }
-                            }
-                            if (br_i < 0) continue;
-                            const auto& br = fn.stmts[br_i];
-                            if (br.guard_pred.empty()) continue;
-                            auto tit = fn.label_to_block.find(br.branch_target);
-                            if (tit == fn.label_to_block.end()) continue;
-                            int t_bb = tit->second;
-                            int f_bb = b_dom.id + 1;
-                            if (f_bb >= static_cast<int>(fn.blocks.size())) continue;
-                            if (fn.blocks[t_bb].preds.size() == 1 && fn.dominates(t_bb, lp.header_block)) {
-                                check_nz(br.guard_pred, !br.guard_negated, b_dom.id);
-                            }
-                            if (fn.blocks[f_bb].preds.size() == 1 && fn.dominates(f_bb, lp.header_block)) {
-                                check_nz(br.guard_pred, br.guard_negated, b_dom.id);
-                            }
-                        }
-                        if (has_nz) {
-                            lp.has_proven_finite_bound = true;
-                            lp.iv_reg = iv_cand;
-                            lp.iv_init = 0;
-                            lp.iv_step = 1;
-                            lp.iv_has_const_upper = true;
-                            lp.iv_const_upper = max_mask;
-                            lp.iv_init_s32_ub = s32_ub_const(0);
-                            continue;
-                        }
-                    }
-                }
-                if (step_const < 2) continue;
-                auto is_param_reg = [&](const std::string& r, int& out_p) -> bool {
-                    if (!find_unique_def(r)) return false;
-                    auto it = exprs.find(r);
-                    if (it != exprs.end() && it->second.bound_param_index >= 0) {
-                        out_p = it->second.bound_param_index;
-                        return true;
-                    }
-                    return false;
-                };
-                auto is_and_mask_of_param = [&](const std::string& r, int target_p, int64_t mask, int use_bb, int use_sid) -> bool {
-                    const PtxStmt* sd = find_unique_reaching_def_at(r, use_bb, use_sid);
-                    if (!sd || sd->base_opcode != "and" || sd->operands.size() < 3) return false;
-                    int p1 = -1, p2 = -1;
-                    int64_t c1 = 0, c2 = 0;
-                    if (is_param_reg(trim_ws(sd->operands[1]), p1) && p1 == target_p &&
-                        parse_ptx_int64(sd->operands[2], c2) && c2 == mask) return true;
-                    if (is_param_reg(trim_ws(sd->operands[2]), p2) && p2 == target_p &&
-                        parse_ptx_int64(sd->operands[1], c1) && c1 == mask) return true;
-                    return false;
-                };
-                const PtxStmt* s_init = &fn.stmts[init_stmt_id];
-                if (s_init->base_opcode == "mov" && s_init->operands.size() >= 2) {
-                    const PtxStmt* src_d = find_unique_reaching_def_at(trim_ws(s_init->operands[1]), init_bb, init_stmt_id);
-                    if (src_d && !lp.body_blocks.count(stmt_to_bb[src_d->id]) &&
-                        fn.dominates(stmt_to_bb[src_d->id], init_bb)) {
-                        s_init = src_d;
-                    }
-                }
-                const int s_init_bb = stmt_to_bb[s_init->id];
-                int matched_p = -1;
-                const int64_t rem_mask = step_const - 1;
-                if (update_is_neg_const_step) {
-                    if (s_init->base_opcode == "sub" && s_init->operands.size() >= 3) {
-                        int p_cand = -1;
-                        if (is_param_reg(trim_ws(s_init->operands[1]), p_cand) &&
-                            is_and_mask_of_param(trim_ws(s_init->operands[2]), p_cand, rem_mask, s_init_bb, s_init->id)) {
-                            matched_p = p_cand;
-                        }
-                    } else if (s_init->base_opcode == "and" && s_init->operands.size() >= 3) {
-                        int p_cand = -1;
-                        int64_t cval = 0;
-                        uint32_t neg_mask = static_cast<uint32_t>(-step_const);
-                        if (is_param_reg(trim_ws(s_init->operands[1]), p_cand) &&
-                            parse_ptx_int64(s_init->operands[2], cval) &&
-                            (static_cast<uint32_t>(cval) == neg_mask)) {
-                            matched_p = p_cand;
-                        }
-                    }
-                } else if (update_is_pos_const_step) {
-                    if (s_init->base_opcode == "sub" && s_init->operands.size() >= 3) {
-                        int p_cand = -1;
-                        if (is_param_reg(trim_ws(s_init->operands[2]), p_cand) &&
-                            is_and_mask_of_param(trim_ws(s_init->operands[1]), p_cand, rem_mask, s_init_bb, s_init->id)) {
-                            matched_p = p_cand;
-                        }
-                    }
-                }
-                if (matched_p >= 0) {
-                    auto is_param_minus_1 = [&](const std::string& r) -> bool {
-                        const PtxStmt* sd = find_unique_def(r);
-                        if (!sd || sd->operands.size() < 3) return false;
-                        int p1 = -1;
-                        int64_t cv = 0;
-                        if (sd->base_opcode == "add" && is_param_reg(trim_ws(sd->operands[1]), p1) &&
-                            p1 == matched_p && parse_ptx_int64(sd->operands[2], cv) &&
-                            (cv == -1 || static_cast<uint32_t>(cv) == 0xFFFFFFFFu)) {
-                            return true;
-                        }
-                        if (sd->base_opcode == "sub" && is_param_reg(trim_ws(sd->operands[1]), p1) &&
-                            p1 == matched_p && parse_ptx_int64(sd->operands[2], cv) && cv == 1) {
-                            return true;
-                        }
-                        return false;
-                    };
-                    bool has_ge_S = false;
-                    bool has_ge_1 = false;
-                    bool has_u_pm1_ge_Sm1 = false;
-                    auto check_dom_branch = [&](const std::string& raw_p, bool pred_true_means_dom) {
-                        auto pit = pred_defs.find(raw_p);
-                        if (pit == pred_defs.end()) return;
-                        const auto& pf = pit->second;
-                        int64_t cv = 0;
-                        if (!pf.is_unsigned) {
-                            int rp = -1;
-                            int64_t lb = -1;
-                            if (pred_true_means_dom) {
-                                if ((pf.cmp == "ge" || pf.cmp == "hs") && is_param_reg(pf.lhs, rp) &&
-                                    rp == matched_p && parse_ptx_int64(pf.rhs, cv)) lb = cv;
-                                else if ((pf.cmp == "gt" || pf.cmp == "hi") && is_param_reg(pf.lhs, rp) &&
-                                         rp == matched_p && parse_ptx_int64(pf.rhs, cv)) lb = cv + 1;
-                            } else {
-                                if ((pf.cmp == "lt" || pf.cmp == "lo") && is_param_reg(pf.lhs, rp) &&
-                                    rp == matched_p && parse_ptx_int64(pf.rhs, cv)) lb = cv;
-                                else if ((pf.cmp == "le" || pf.cmp == "ls") && is_param_reg(pf.lhs, rp) &&
-                                         rp == matched_p && parse_ptx_int64(pf.rhs, cv)) lb = cv + 1;
-                            }
-                            if (lb >= step_const) has_ge_S = true;
-                            if (lb >= 1) has_ge_1 = true;
-                        } else {
-                            if (!pred_true_means_dom && (pf.cmp == "lt" || pf.cmp == "lo") &&
-                                is_param_minus_1(pf.lhs) && parse_ptx_int64(pf.rhs, cv) && cv >= rem_mask) {
-                                has_u_pm1_ge_Sm1 = true;
-                            } else if (pred_true_means_dom && (pf.cmp == "ge" || pf.cmp == "hs") &&
-                                       is_param_minus_1(pf.lhs) && parse_ptx_int64(pf.rhs, cv) && cv >= rem_mask) {
-                                has_u_pm1_ge_Sm1 = true;
-                            }
-                        }
-                    };
-                    for (const auto& b_dom : fn.blocks) {
-                        if (b_dom.succs.size() != 2 || lp.body_blocks.count(b_dom.id)) continue;
-                        int br_i = -1;
-                        for (int si = b_dom.end_stmt - 1; si >= b_dom.start_stmt; --si) {
-                            if (fn.stmts[si].kind == PtxStmtKind::Instruction && fn.stmts[si].is_branch) {
-                                br_i = si; break;
-                            }
-                        }
-                        if (br_i < 0) continue;
-                        const auto& br = fn.stmts[br_i];
-                        if (br.guard_pred.empty()) continue;
-                        auto tit = fn.label_to_block.find(br.branch_target);
-                        if (tit == fn.label_to_block.end()) continue;
-                        int t_bb = tit->second;
-                        int f_bb = b_dom.id + 1;
-                        if (f_bb >= static_cast<int>(fn.blocks.size())) continue;
-                        if (fn.blocks[t_bb].preds.size() == 1 && fn.dominates(t_bb, lp.header_block)) {
-                            check_dom_branch(br.guard_pred, !br.guard_negated);
-                        }
-                        if (fn.blocks[f_bb].preds.size() == 1 && fn.dominates(f_bb, lp.header_block)) {
-                            check_dom_branch(br.guard_pred, br.guard_negated);
-                        }
-                    }
-                    if (has_ge_S || (has_ge_1 && has_u_pm1_ge_Sm1)) {
-                        lp.iv_reg = iv_cand;
-                        lp.iv_finite_param_upper = matched_p;
-                        lp.iv_step = step_const;
-                        lp.iv_init_s32_ub = s32_ub_const(0);
-                        lp.has_host_finite_precond = true;
-                        detect_unroll_main_ptrs(matched_p, step_const);
-                        continue;
-                    }
-                }
-            }
-        }
-
-        if (is_upward_lt && (update_is_pos_const_step || update_is_pos_uniform_step)) {
-            auto be = lookup_symbolic_expr(bound_cand, exprs, shared_map);
-            if (be.is_const && be.const_val > 0 && be.const_val <= 65536 && update_is_pos_const_step) {
-                int64_t eff_upper = be.const_val - iv_cmp_bias;
-                if (init_is_const && init_const_val >= 0 && eff_upper > 0 && eff_upper <= 65536 && init_const_val < eff_upper) {
-                    int64_t trips = (eff_upper - init_const_val + step_const - 1) / step_const;
-                    lp.has_proven_finite_bound = true;
-                    lp.iv_reg = iv_cand;
-                    lp.iv_init = init_const_val;
-                    lp.iv_step = step_const;
-                    lp.iv_has_const_upper = true;
-                    lp.iv_const_upper = eff_upper;
-
-                    IvFact ivf;
-                    ivf.is_nonneg = true;
-                    ivf.has_const_range = true;
-                    ivf.min_val = init_const_val;
-                    ivf.max_val = iv_used_after_upd ? (eff_upper - 1 + step_const) : (eff_upper - 1);
-                    ivf.is_cta_uniform = init_cta_uni;
-                    ivf.known_align_mult = std::min(low_pow2_factor(init_const_val), low_pow2_factor(step_const));
-                    iv_facts[iv_cand] = ivf;
-                    bound_coevolving_shared_ptrs(trips);
-                }
-            } else if (be.bound_param_index >= 0) {
-                lp.iv_reg = iv_cand;
-                lp.iv_finite_param_upper = be.bound_param_index;
-                lp.iv_param_upper = (iv_cmp_bias >= 0) ? be.bound_param_index : -1;
-                lp.iv_max_step = (step_max_bound > 0) ? static_cast<uint64_t>(step_max_bound) : 0ULL;
-                lp.iv_cmp_neg_bias = (iv_cmp_bias < 0) ? static_cast<uint64_t>(-iv_cmp_bias) : 0ULL;
-                if (init_ok && update_is_pos_const_step && step_const > 0) {
-                    lp.iv_step = step_const;
-                }
-                if (grid_stride_step_axis >= 0) {
-                    lp.iv_grid_stride_axis = grid_stride_step_axis;
-                }
-                if (init_ok && (update_is_pos_const_step || update_is_ntid_step || grid_stride_step_axis >= 0)) {
-                    lp.has_host_finite_precond = true;
-                }
-                IvFact ivf;
-                // Soundness: bottom-tested loops can wrap 32-bit signed if init or (N + step) > INT32_MAX,
-                // and can violate iv < N on iter 0 unless pre-header proves init < N!
-                // Therefore NEVER drop init_s32_ub; carry init_s32_ub + step_ub so NoS32Overflow enforces both!
-                ivf.is_nonneg = false;
-                if (init_s32_ub.valid && (lp.iv_max_step > 0 || grid_stride_step_axis >= 0)) {
-                    S32UpperBound step_ub;
-                    step_ub.valid = true;
-                    step_ub.param_index = be.bound_param_index;
-                    step_ub.param_scale = 1;
-                    uint64_t extra_bias = (iv_cmp_bias < 0) ? static_cast<uint64_t>(-iv_cmp_bias) : 0ULL;
-                    if (grid_stride_step_axis >= 0) {
-                        step_ub.ub_const = extra_bias;
-                        if (grid_stride_step_axis == 0) step_ub.ub_gx_bx = 1;
-                        else if (grid_stride_step_axis == 1) step_ub.ub_gy_by = 1;
-                        else step_ub.ub_gz_bz = 1;
-                    } else {
-                        step_ub.ub_const = lp.iv_max_step + extra_bias;
-                    }
-                    ivf.s32_ub = s32_ub_add(init_s32_ub, step_ub);
-                }
-                ivf.is_cta_uniform = init_cta_uni;
-                if (init_is_const && update_is_pos_const_step) {
-                    ivf.known_align_mult = std::min(low_pow2_factor(init_const_val), low_pow2_factor(step_const));
-                }
-                iv_facts[iv_cand] = ivf;
-
-                // Co-evolving strength-reduced loop IV detection (e.g. Triton FlashAttn `%r778 += 2048`
-                // and Triton GEMM `%r613 += 32 * stride_bk` advancing in 1:1 lockstep with `iv_cand += step_const`).
-                if (init_is_const && init_const_val >= 0 && update_is_pos_const_step &&
-                    step_const > 0 && !iv_used_after_upd && !in_nested_inner_loop_fn(update_bb)) {
-                    for (int bb_id : lp.body_blocks) {
-                        if (in_nested_inner_loop_fn(bb_id)) continue;
-                        const auto& blk = fn.blocks[bb_id];
-                        for (int si = blk.start_stmt; si < blk.end_stmt; ++si) {
-                            const auto& cs = fn.stmts[si];
-                            if (cs.kind != PtxStmtKind::Instruction || !cs.guard_pred.empty() ||
-                                cs.base_opcode != "add" || is_non_32_64_int_loop_op(cs) ||
-                                cs.operands.size() < 3 || cs.defs.empty()) continue;
-                            const std::string& cr = cs.defs[0];
-                            if (cr == iv_cand || trim_ws(cs.operands[1]) != cr) continue;
-                            if (!fn.dominates(bb_id, lp.latch_block)) continue;
-
-                            // Verify cr has exact 1 in-loop def (this add) and 1 dominating out-of-loop def
-                            int cr_in = 0, cr_out = 0, cr_init_bb = -1, cr_init_sid = -1;
-                            for (const auto& s2 : fn.stmts) {
-                                if (s2.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s2, cr)) continue;
-                                int s2bb = stmt_to_bb[s2.id];
-                                if (lp.body_blocks.count(s2bb)) {
-                                    ++cr_in;
-                                } else {
-                                    ++cr_out;
-                                    cr_init_bb = s2bb;
-                                    cr_init_sid = s2.id;
-                                }
-                            }
-                            if (cr_in != 1 || cr_out != 1 || cr_init_bb < 0 || cr_init_sid < 0) continue;
-                            if (!fn.dominates(cr_init_bb, lp.header_block)) continue;
-                            const auto& s_init = fn.stmts[cr_init_sid];
-                            if (!s_init.guard_pred.empty() || is_non_32_64_int_loop_op(s_init)) continue;
-                            if (reg_used_after_update(cr, bb_id, cs.id, -1, -1)) continue;
-
-                            SymbolicExpr step_e = lookup_symbolic_expr(cs.operands[2], exprs, shared_map);
-                            // Case A: Constant-scaled co-evolving IV (`cr += step_const * K`)
-                            if (step_e.is_const && step_e.const_val > step_const &&
-                                (step_e.const_val % step_const == 0)) {
-                                int64_t K = step_e.const_val / step_const;
-                                if (K < 2 || K > 65536) continue;
-                                std::string b_reg;
-                                int64_t init_unscaled_c = 0;
-                                bool init_matched = false;
-                                auto match_scaled_operand = [&](const SymbolicExpr& oe, int64_t extra_c) -> bool {
-                                    if (oe.index_scale == K && !oe.index_reg.empty() &&
-                                        ((oe.byte_offset + extra_c) % K == 0)) {
-                                        b_reg = oe.index_reg;
-                                        init_unscaled_c = (oe.byte_offset + extra_c) / K;
-                                        return true;
-                                    }
-                                    return false;
-                                };
-                                if (s_init.base_opcode == "mov" && s_init.operands.size() >= 2) {
-                                    auto ie = lookup_symbolic_expr(s_init.operands[1], exprs, shared_map);
-                                    if (ie.is_const && (ie.const_val % K == 0)) {
-                                        init_unscaled_c = ie.const_val / K;
-                                        init_matched = true;
-                                    } else {
-                                        init_matched = match_scaled_operand(ie, 0);
-                                    }
-                                } else if ((s_init.base_opcode == "add" || s_init.base_opcode == "or") &&
-                                           s_init.operands.size() >= 3) {
-                                    auto ea = lookup_symbolic_expr(s_init.operands[1], exprs, shared_map);
-                                    auto eb = lookup_symbolic_expr(s_init.operands[2], exprs, shared_map);
-                                    auto is_disj = [&](const SymbolicExpr& x, int64_t c) -> bool {
-                                        if (s_init.base_opcode == "add") return true;
-                                        if (c < 0 || c > 0x7FFFFFFFLL) return false;
-                                        uint32_t uc = static_cast<uint32_t>(c);
-                                        if ((x.known_zero_bits & uc) == uc) return true;
-                                        return x.known_align_mult > 1u &&
-                                               (x.known_align_mult & (x.known_align_mult - 1u)) == 0u &&
-                                               static_cast<uint64_t>(c) < static_cast<uint64_t>(x.known_align_mult);
-                                    };
-                                    if (eb.is_const && is_disj(ea, eb.const_val)) {
-                                        init_matched = match_scaled_operand(ea, eb.const_val);
-                                    } else if (ea.is_const && is_disj(eb, ea.const_val)) {
-                                        init_matched = match_scaled_operand(eb, ea.const_val);
-                                    }
-                                } else if (s_init.base_opcode == "shl" && s_init.operands.size() >= 3) {
-                                    auto eb = lookup_symbolic_expr(s_init.operands[2], exprs, shared_map);
-                                    if (eb.is_const && eb.const_val >= 1 && eb.const_val <= 16 &&
-                                        (1LL << eb.const_val) == K) {
-                                        b_reg = trim_ws(s_init.operands[1]);
-                                        init_unscaled_c = 0;
-                                        init_matched = !b_reg.empty() && b_reg[0] == '%';
-                                    }
-                                }
-                                if (init_matched) {
-                                    // Verify b_reg is loop-invariant
-                                    bool b_invar = true;
-                                    if (!b_reg.empty()) {
-                                        for (const auto& s3 : fn.stmts) {
-                                            if (s3.kind == PtxStmtKind::Instruction && stmt_defs_reg(s3, b_reg) &&
-                                                lp.body_blocks.count(stmt_to_bb[s3.id])) {
-                                                b_invar = false;
-                                                break;
-                                            }
-                                        }
-                                    }
-                                    if (b_invar) {
-                                        CoEvolvingIvFact cf;
-                                        cf.loop_header = lp.header_block;
-                                        cf.primary_iv = iv_cand;
-                                        cf.primary_iv_init = init_const_val;
-                                        cf.primary_iv_step = step_const;
-                                        cf.is_param_stride = false;
-                                        cf.base_reg = b_reg;
-                                        cf.init_const = init_unscaled_c;
-                                        cf.scale_const = K;
-                                        cf.update_stmt_id = cs.id;
-                                        S32UpperBound base_ub = b_reg.empty()
-                                            ? s32_ub_const(0)
-                                            : lookup_symbolic_expr(b_reg, exprs, shared_map).s32_ub;
-                                        if (base_ub.valid && ivf.s32_ub.valid && init_unscaled_c >= 0) {
-                                            S32UpperBound tot = s32_ub_add(
-                                                base_ub,
-                                                s32_ub_add(ivf.s32_ub, s32_ub_const(static_cast<uint64_t>(init_unscaled_c))));
-                                            cf.s32_ub = s32_ub_scale(tot, static_cast<uint64_t>(K));
-                                        }
-                                        co_evolving_ivs[cr] = std::move(cf);
-                                    }
-                                }
-                            }
-                            // Case B: Param-stride scaled co-evolving IV (`cr += step_const * param[P]`)
-                            else if (step_e.scaled_param_index >= 0 && step_e.scaled_param_bytes == step_const) {
-                                int P = step_e.scaled_param_index;
-                                int64_t init_unscaled_c = 0;
-                                bool init_matched = false;
-                                if (s_init.base_opcode == "mov" && s_init.operands.size() >= 2) {
-                                    auto ie = lookup_symbolic_expr(s_init.operands[1], exprs, shared_map);
-                                    if (ie.is_const && ie.const_val == 0) {
-                                        init_unscaled_c = 0;
-                                        init_matched = true;
-                                    } else if (ie.scaled_param_index == P) {
-                                        init_unscaled_c = ie.scaled_param_bytes;
-                                        init_matched = true;
-                                    }
-                                } else if ((s_init.base_opcode == "mul" || s_init.base_opcode == "shl") &&
-                                           s_init.operands.size() >= 3) {
-                                    auto ie = lookup_symbolic_expr(cr, exprs, shared_map);
-                                    if (ie.scaled_param_index == P) {
-                                        init_unscaled_c = ie.scaled_param_bytes;
-                                        init_matched = true;
-                                    }
-                                }
-                                if (init_matched) {
-                                    CoEvolvingIvFact cf;
-                                    cf.loop_header = lp.header_block;
-                                    cf.primary_iv = iv_cand;
-                                    cf.primary_iv_init = init_const_val;
-                                    cf.primary_iv_step = step_const;
-                                    cf.is_param_stride = true;
-                                    cf.init_const = init_unscaled_c;
-                                    cf.stride_param = P;
-                                    cf.update_stmt_id = cs.id;
-                                    co_evolving_ivs[cr] = std::move(cf);
-                                }
-                            }
-                            // Case C: Co-evolving 64-bit ParamPtr induction (`add.s64 p, p, S*elem_scale` or `S*stride*elem_scale`)
-                            if (init_const_val == 0 && iv_cmp_bias == 0 && lp.iv_param_upper >= 0 &&
-                                s_init.base_opcode == "add" && s_init.operands.size() >= 3) {
-                                // Reconstruct preheader expression of cr from s_init's operands
-                                auto ia = lookup_symbolic_expr(s_init.operands[1], exprs, shared_map);
-                                auto ib = lookup_symbolic_expr(s_init.operands[2], exprs, shared_map);
-                                SymbolicExpr init_pe;
-                                bool has_gb2_ptr = false;
-                                if (ia.prov == RegProvenanceKind::ParamPtr && ia.has_gb_2d && ib.is_const) {
-                                    init_pe = ia;
-                                    init_pe.byte_offset += ib.const_val;
-                                    has_gb2_ptr = true;
-                                } else if (ia.prov == RegProvenanceKind::ParamPtr && ia.is_exact_const_offset &&
-                                           ib.has_gb_2d && ib.stride_param_index >= 0) {
-                                    init_pe = ib;
-                                    init_pe.prov = ia.prov;
-                                    init_pe.param_index = ia.param_index;
-                                    init_pe.byte_offset = ia.byte_offset + ib.byte_offset;
-                                    init_pe.offset_align_mult = std::min(ia.offset_align_mult, ib.known_align_mult);
-                                    has_gb2_ptr = true;
-                                } else if (ib.prov == RegProvenanceKind::ParamPtr && ib.is_exact_const_offset &&
-                                           ia.has_gb_2d && ia.stride_param_index >= 0) {
-                                    init_pe = ia;
-                                    init_pe.prov = ib.prov;
-                                    init_pe.param_index = ib.param_index;
-                                    init_pe.byte_offset = ib.byte_offset + ia.byte_offset;
-                                    init_pe.offset_align_mult = std::min(ib.offset_align_mult, ia.known_align_mult);
-                                    has_gb2_ptr = true;
-                                }
-                                if (has_gb2_ptr && init_pe.param_index >= 0 && init_pe.stride_param_index >= 0 &&
-                                    init_pe.index_scale > 0) {
-                                    int64_t esc = init_pe.index_scale;
-                                    bool matched_ptr_step = false;
-                                    bool adv_row = false;
-                                    uint32_t step_align = 1u;
-                                    if (step_e.is_const && step_e.const_val == step_const * esc) {
-                                        matched_ptr_step = true;
-                                        adv_row = false;
-                                        step_align = low_pow2_factor(step_e.const_val);
-                                    } else if (step_e.scaled_param_index == init_pe.stride_param_index &&
-                                               step_e.scaled_param_bytes == step_const * esc) {
-                                        matched_ptr_step = true;
-                                        adv_row = true;
-                                        step_align = low_pow2_factor(step_e.scaled_param_bytes);
-                                    }
-                                    if (matched_ptr_step) {
-                                        LoopPtrIvFact lpf;
-                                        lpf.loop_header = lp.header_block;
-                                        lpf.ptr_param_index = init_pe.param_index;
-                                        lpf.stride_param_index = init_pe.stride_param_index;
-                                        lpf.bound_param_index = lp.iv_param_upper;
-                                        lpf.loop_step_elems = step_const;
-                                        lpf.elem_scale = esc;
-                                        lpf.step_advances_row = adv_row;
-                                        for (int a = 0; a < 3; ++a) {
-                                            lpf.row_ctaid_coeff[a] = init_pe.gb2_row_ctaid[a];
-                                            lpf.row_tid_coeff[a] = init_pe.gb2_row_tid[a];
-                                            lpf.col_ctaid_coeff[a] = init_pe.gb2_col_ctaid[a];
-                                            lpf.col_tid_coeff[a] = init_pe.gb2_col_tid[a];
-                                        }
-                                        lpf.row_const = init_pe.gb2_row_const;
-                                        lpf.col_const = init_pe.gb2_col_const;
-                                        lpf.init_byte_offset = init_pe.byte_offset;
-                                        lpf.offset_align_mult = std::min(init_pe.offset_align_mult, step_align);
-                                        lpf.uses_32bit_byte_offset = init_pe.uses_32bit_byte_offset;
-                                        lpf.update_stmt_id = cs.id;
-                                        loop_ptr_ivs[cr] = std::move(lpf);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            } else if (be.cdiv_param_index >= 0 && be.cdiv_shift >= 1 && be.cdiv_shift <= 16 &&
-                       init_is_const && init_const_val == 0 && update_is_pos_const_step &&
-                       step_const == 1 && iv_cmp_bias == 0 && !iv_used_after_upd) {
-                // Tiled loop `for (m = 0; m < (K + B) / 2^k; ++m)`:
-                // trips <= (K + B) / 2^k <= (K + B + 2^k - 1) / 2^k (exact host+device LoopFinite parity!).
-                const int64_t tile_D = (1LL << be.cdiv_shift);
-                lp.iv_reg = iv_cand;
-                lp.iv_finite_param_upper = be.cdiv_param_index;
-                lp.iv_step = tile_D;
-                lp.iv_max_step = static_cast<uint64_t>(tile_D);
-                lp.iv_cmp_neg_bias = (be.cdiv_bias > 0) ? static_cast<uint64_t>(be.cdiv_bias) : 0ULL;
-                lp.iv_init_s32_ub = s32_ub_const(0);
-                lp.has_host_finite_precond = true;
-
-                // Detect co-evolving secondary tid-initialized IVs (`r_k = tid.{x,y,z}; r_k += S_k`)
-                // and lockstep 2D pointers/indices (`p += S_k*scale` / `idx += S_k*stride`).
-                struct SecIvInfo {
-                    std::string reg;
-                    int64_t step = 0;
-                    int upd_bb = -1;
-                    int upd_sid = -1;
-                };
-                std::unordered_map<std::string, SecIvInfo> sec_ivs;
-                for (int bb_id : lp.body_blocks) {
-                    if (in_nested_inner_loop_fn(bb_id)) continue;
-                    const auto& blk = fn.blocks[bb_id];
-                    for (int si = blk.start_stmt; si < blk.end_stmt; ++si) {
-                        const auto& cs = fn.stmts[si];
-                        if (cs.kind != PtxStmtKind::Instruction || !cs.guard_pred.empty() ||
-                            cs.base_opcode != "add" || is_non_32_64_int_loop_op(cs) ||
-                            cs.operands.size() < 3 || cs.defs.empty()) continue;
-                        const std::string& rk = cs.defs[0];
-                        if (rk == iv_cand || trim_ws(cs.operands[1]) != rk) continue;
-                        if (!fn.dominates(bb_id, lp.latch_block)) continue;
-                        auto se = lookup_symbolic_expr(cs.operands[2], exprs, shared_map);
-                        if (!se.is_const || se.const_val < 1 || se.const_val > 256) continue;
-                        int r_in = 0, r_out = 0, r_init_bb = -1, r_init_sid = -1;
-                        for (const auto& s2 : fn.stmts) {
-                            if (s2.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s2, rk)) continue;
-                            int s2bb = stmt_to_bb[s2.id];
-                            if (lp.body_blocks.count(s2bb)) ++r_in;
-                            else { ++r_out; r_init_bb = s2bb; r_init_sid = s2.id; }
-                        }
-                        if (r_in != 1 || r_out != 1 || r_init_bb < 0 || r_init_sid < 0) continue;
-                        if (!fn.dominates(r_init_bb, lp.header_block)) continue;
-                        const auto& s_init = fn.stmts[r_init_sid];
-                        if (!s_init.guard_pred.empty() || s_init.base_opcode != "mov" ||
-                            is_non_32_64_int_loop_op(s_init) || s_init.operands.size() < 2) continue;
-                        std::string msrc = trim_ws(s_init.operands[1]);
-                        int64_t ic = 0;
-                        bool is_tid_or_const = (msrc == "%tid.x" || msrc == "%tid.y" || msrc == "%tid.z" ||
-                                                reg_is_tid_axis.count(msrc) > 0 ||
-                                                (parse_ptx_int64(msrc, ic) && ic >= 0 && ic <= 1024));
-                        if (!is_tid_or_const) continue;
-                        if (reg_used_after_update(rk, bb_id, cs.id, -1, -1)) continue;
-                        // Max value of rk across ((K + bias) / tile_D) iterations:
-                        //   1024 + ((K + bias + tile_D - 1) / tile_D) * S_k
-                        uint64_t p_scale = static_cast<uint64_t>((se.const_val + tile_D - 1) / tile_D);
-                        S32UpperBound rkub;
-                        rkub.valid = true;
-                        rkub.param_index = be.cdiv_param_index;
-                        rkub.param_scale = p_scale;
-                        rkub.ub_const = static_cast<uint64_t>(1024 + std::max<int64_t>(0, be.cdiv_bias) + tile_D + se.const_val);
-                        IvFact rk_ivf;
-                        rk_ivf.is_nonneg = false;
-                        rk_ivf.s32_ub = rkub;
-                        rk_ivf.is_cta_uniform = false;
-                        iv_facts[rk] = rk_ivf;
-                        sec_ivs[rk] = SecIvInfo{rk, se.const_val, bb_id, cs.id};
-                    }
-                }
-                if (!sec_ivs.empty()) {
-                    // Find dominating single-def `add r_sum, a, b` outside loop to match reassociated `(rk*N + a) + b`
-                    auto find_reassoc_sum = [&](const std::string& a_tok, const std::string& b_tok) -> std::string {
-                        if (a_tok.empty() || b_tok.empty()) return "";
-                        for (const auto& s_a : fn.stmts) {
-                            if (s_a.kind != PtxStmtKind::Instruction || !s_a.guard_pred.empty() ||
-                                s_a.base_opcode != "add" || is_non_32_64_int_loop_op(s_a) ||
-                                s_a.operands.size() < 3 || s_a.defs.empty()) continue;
-                            int sbb = stmt_to_bb[s_a.id];
-                            if (lp.body_blocks.count(sbb) || !fn.dominates(sbb, lp.header_block)) continue;
-                            std::string o1 = trim_ws(s_a.operands[1]);
-                            std::string o2 = trim_ws(s_a.operands[2]);
-                            if (!((o1 == a_tok && o2 == b_tok) || (o1 == b_tok && o2 == a_tok))) continue;
-                            const std::string& cand = s_a.defs[0];
-                            int cdefs = 0;
-                            for (const auto& sc2 : fn.stmts) {
-                                if (sc2.kind == PtxStmtKind::Instruction && stmt_defs_reg(sc2, cand)) ++cdefs;
-                            }
-                            if (cdefs == 1) return cand;
-                        }
-                        return "";
-                    };
-                    for (int bb_id : lp.body_blocks) {
-                        if (in_nested_inner_loop_fn(bb_id)) continue;
-                        const auto& blk = fn.blocks[bb_id];
-                        for (int si = blk.start_stmt; si < blk.end_stmt; ++si) {
-                            const auto& cs = fn.stmts[si];
-                            if (cs.kind != PtxStmtKind::Instruction || !cs.guard_pred.empty() ||
-                                cs.base_opcode != "add" || is_non_32_64_int_loop_op(cs) ||
-                                cs.operands.size() < 3 || cs.defs.empty()) continue;
-                            const std::string& cr = cs.defs[0];
-                            if (cr == iv_cand || sec_ivs.count(cr) || trim_ws(cs.operands[1]) != cr) continue;
-                            if (!fn.dominates(bb_id, lp.latch_block)) continue;
-                            int cr_in = 0, cr_out = 0, cr_init_bb = -1, cr_init_sid = -1;
-                            for (const auto& s2 : fn.stmts) {
-                                if (s2.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s2, cr)) continue;
-                                int s2bb = stmt_to_bb[s2.id];
-                                if (lp.body_blocks.count(s2bb)) ++cr_in;
-                                else { ++cr_out; cr_init_bb = s2bb; cr_init_sid = s2.id; }
-                            }
-                            if (cr_in != 1 || cr_out != 1 || cr_init_bb < 0 || cr_init_sid < 0) continue;
-                            if (!fn.dominates(cr_init_bb, lp.header_block)) continue;
-                            const auto& s_init = fn.stmts[cr_init_sid];
-                            if (!s_init.guard_pred.empty() || is_non_32_64_int_loop_op(s_init)) continue;
-                            if (reg_used_after_update(cr, bb_id, cs.id, -1, -1)) continue;
-
-                            auto step_e = lookup_symbolic_expr(cs.operands[2], exprs, shared_map);
-                            // Case L1: lockstep 2D pointer `cr = ParamPtr + (stride*row + rk)*scale; cr += S_k*scale`
-                            if (step_e.is_const && step_e.const_val > 0 &&
-                                s_init.base_opcode == "add" && s_init.operands.size() >= 3) {
-                                auto ia = lookup_symbolic_expr(s_init.operands[1], exprs, shared_map);
-                                auto ib = lookup_symbolic_expr(s_init.operands[2], exprs, shared_map);
-                                auto try_l1 = [&](const SymbolicExpr& bp, const SymbolicExpr& off) -> bool {
-                                    if (bp.prov != RegProvenanceKind::ParamPtr || !bp.is_exact_const_offset ||
-                                        bp.byte_offset != 0 || bp.param_index < 0) return false;
-                                    if (!off.is_2d_index || off.stride_param_index < 0 || off.index_scale <= 0 ||
-                                        off.byte_offset != 0 || off.row_const_shift != 0) return false;
-                                    auto sit = sec_ivs.find(off.col_reg);
-                                    if (sit == sec_ivs.end()) return false;
-                                    if (step_e.const_val != sit->second.step * off.index_scale) return false;
-                                    if (off.row_reg.empty() || !reg_is_loop_invar(off.row_reg)) return false;
-                                    if (reg_used_after_update(cr, sit->second.upd_bb, sit->second.upd_sid, cs.id, -1)) return false;
-                                    Lockstep2DFact lf;
-                                    lf.loop_header = lp.header_block;
-                                    lf.is_ptr = true;
-                                    lf.ptr_param_index = bp.param_index;
-                                    lf.stride_param_index = off.stride_param_index;
-                                    lf.elem_scale = off.index_scale;
-                                    lf.row_reg = off.row_reg;
-                                    lf.col_reg = off.col_reg;
-                                    lf.step_iv_reg = off.col_reg;
-                                    lf.update_stmt_id = cs.id;
-                                    lf.iv_update_stmt_id = sit->second.upd_sid;
-                                    lf.offset_align_mult = std::min(bp.offset_align_mult,
-                                                                    std::min(off.known_align_mult, low_pow2_factor(step_e.const_val)));
-                                    lf.uses_32bit_byte_offset = off.uses_32bit_byte_offset;
-                                    lockstep_2d_facts[cr] = std::move(lf);
-                                    return true;
-                                };
-                                if (try_l1(ia, ib) || try_l1(ib, ia)) continue;
-                            }
-                            // Case L2b: 32-bit lockstep 2D index with constant step `cr = mad(stride, row, rk); cr += S_k`
-                            if (step_e.is_const && step_e.const_val > 0 &&
-                                s_init.base_opcode == "mad" && s_init.operands.size() >= 4) {
-                                std::string m1 = trim_ws(s_init.operands[1]);
-                                std::string m2 = trim_ws(s_init.operands[2]);
-                                std::string m3 = trim_ws(s_init.operands[3]);
-                                auto sit = sec_ivs.find(m3);
-                                if (sit != sec_ivs.end() && sit->second.step == step_e.const_val) {
-                                    auto em1 = lookup_symbolic_expr(m1, exprs, shared_map);
-                                    auto em2 = lookup_symbolic_expr(m2, exprs, shared_map);
-                                    int stride_P = -1;
-                                    std::string row_r;
-                                    if (em1.bound_param_index >= 0 && reg_is_loop_invar(m2)) {
-                                        stride_P = em1.bound_param_index; row_r = m2;
-                                    } else if (em2.bound_param_index >= 0 && reg_is_loop_invar(m1)) {
-                                        stride_P = em2.bound_param_index; row_r = m1;
-                                    }
-                                    if (stride_P >= 0 && !row_r.empty() &&
-                                        !reg_used_after_update(cr, sit->second.upd_bb, sit->second.upd_sid, cs.id, -1)) {
-                                        Lockstep2DFact lf;
-                                        lf.loop_header = lp.header_block;
-                                        lf.is_ptr = false;
-                                        lf.stride_param_index = stride_P;
-                                        lf.elem_scale = 1;
-                                        lf.row_reg = row_r;
-                                        lf.col_reg = m3;
-                                        lf.step_iv_reg = m3;
-                                        lf.update_stmt_id = cs.id;
-                                        lf.iv_update_stmt_id = sit->second.upd_sid;
-                                        lockstep_2d_facts[cr] = std::move(lf);
-                                        continue;
-                                    }
-                                }
-                            }
-                            // Case L2: lockstep 2D index `cr = rk * stride + col; cr += S_k * stride`
-                            if (step_e.scaled_param_index >= 0 && step_e.scaled_param_bytes >= 1) {
-                                const int stride_P = step_e.scaled_param_index;
-                                const int64_t step_S = step_e.scaled_param_bytes;
-                                std::string matched_rk, matched_col;
-                                if (s_init.base_opcode == "mad" && s_init.operands.size() >= 4) {
-                                    std::string m1 = trim_ws(s_init.operands[1]);
-                                    std::string m2 = trim_ws(s_init.operands[2]);
-                                    std::string m3 = trim_ws(s_init.operands[3]);
-                                    auto em1 = lookup_symbolic_expr(m1, exprs, shared_map);
-                                    auto em2 = lookup_symbolic_expr(m2, exprs, shared_map);
-                                    if (em2.bound_param_index == stride_P && sec_ivs.count(m1) &&
-                                        sec_ivs[m1].step == step_S && reg_is_loop_invar(m3)) {
-                                        matched_rk = m1; matched_col = m3;
-                                    } else if (em1.bound_param_index == stride_P && sec_ivs.count(m2) &&
-                                               sec_ivs[m2].step == step_S && reg_is_loop_invar(m3)) {
-                                        matched_rk = m2; matched_col = m3;
-                                    }
-                                } else if (s_init.base_opcode == "add" && s_init.operands.size() >= 3) {
-                                    auto try_add_l2 = [&](const std::string& t2d, const std::string& toth) {
-                                        auto e2 = lookup_symbolic_expr(t2d, exprs, shared_map);
-                                        if (!e2.is_2d_index || e2.stride_param_index != stride_P ||
-                                            (e2.index_scale != 0 && e2.index_scale != 1) ||
-                                            e2.byte_offset != 0 || e2.row_const_shift != 0) return;
-                                        auto sit = sec_ivs.find(e2.row_reg);
-                                        if (sit == sec_ivs.end() || sit->second.step != step_S) return;
-                                        if (e2.col_reg.empty()) {
-                                            if (reg_is_loop_invar(toth)) { matched_rk = e2.row_reg; matched_col = toth; }
-                                        } else {
-                                            std::string rs = find_reassoc_sum(e2.col_reg, toth);
-                                            if (!rs.empty() && reg_is_loop_invar(rs)) {
-                                                matched_rk = e2.row_reg; matched_col = rs;
-                                            }
-                                        }
-                                    };
-                                    std::string a1 = trim_ws(s_init.operands[1]);
-                                    std::string a2 = trim_ws(s_init.operands[2]);
-                                    try_add_l2(a1, a2);
-                                    if (matched_rk.empty()) try_add_l2(a2, a1);
-                                }
-                                if (!matched_rk.empty() && !matched_col.empty()) {
-                                    const auto& si_info = sec_ivs[matched_rk];
-                                    if (!reg_used_after_update(cr, si_info.upd_bb, si_info.upd_sid, cs.id, -1)) {
-                                        Lockstep2DFact lf;
-                                        lf.loop_header = lp.header_block;
-                                        lf.is_ptr = false;
-                                        lf.stride_param_index = stride_P;
-                                        lf.elem_scale = 1;
-                                        lf.row_reg = matched_rk;
-                                        lf.col_reg = matched_col;
-                                        lf.step_iv_reg = matched_rk;
-                                        lf.update_stmt_id = cs.id;
-                                        lf.iv_update_stmt_id = si_info.upd_sid;
-                                        lockstep_2d_facts[cr] = std::move(lf);
-                                    }
-                                }
-                            }
-                        }
+bool analyze_primary_loop_iv(const LoopAnalysisContext& ctx, NaturalLoop& lp, PrimaryIvState& iv) {
+    const auto& fn = ctx.fn;
+    iv.init_src = iv.iv_cand;
+    int bound_total_defs = 0;
+    bool bound_only_param_ld = true;
+    if (!iv.bound_cand.empty() && iv.bound_cand[0] == '%') {
+        for (const auto& s_chk : fn.stmts) {
+            if (s_chk.kind != PtxStmtKind::Instruction) continue;
+            for (const auto& dr : s_chk.defs) {
+                if (dr == iv.bound_cand) {
+                    ++bound_total_defs;
+                    if (!(s_chk.base_opcode == "ld" && s_chk.mem.space == PtxSpace::Param && s_chk.guard_pred.empty())) {
+                        bound_only_param_ld = false;
                     }
                 }
             }
         }
     }
 
-    // Modular software-pipeline ring-buffer counter detection (e.g. Triton multi-stage smem staging):
-    //   mov.b32 r, c_init;  ... loop:  add.s32 t, r, step;  setp.gt.s32 p, t, K;  selp.b32 r, 0, t, p;
-    // Inductive proof: if c_init + step >= 0 && c_init <= K && step >= 1, then after selp, r in [0, K] always!
-    for (const auto& lp : natural_loops) {
+    for (const auto& st : fn.stmts) {
+        if (st.kind != PtxStmtKind::Instruction || st.defs.empty()) continue;
+        int bb = ctx.stmt_to_bb[st.id];
+        if (!iv.bound_cand.empty() && iv.bound_cand[0] == '%' && lp.body_blocks.count(bb)) {
+            for (const auto& dr : st.defs) {
+                if (dr == iv.bound_cand && !(bound_total_defs == 1 && bound_only_param_ld)) {
+                    iv.bound_mutated_in_loop = true;
+                }
+            }
+        }
+        if (!stmt_defs_reg(st, iv.iv_cand)) continue;
+        if (!lp.body_blocks.count(bb)) {
+            scan_iv_init_def(ctx, st, bb, iv);
+        } else {
+            scan_iv_update_def(ctx, lp, st, bb, iv);
+        }
+    }
+
+    // Soundness: IV update MUST dominate the loop latch (cannot hide behind a conditional branch inside the loop!)
+    if (!iv.update_ok || iv.in_loop_defs != 1 || iv.out_loop_defs != 1 ||
+        iv.bound_mutated_in_loop || !fn.dominates(iv.init_bb, lp.header_block) ||
+        iv.update_bb < 0 || !fn.dominates(iv.update_bb, lp.latch_block) ||
+        (iv.phi_add_bb >= 0 && !fn.dominates(iv.phi_add_bb, iv.update_bb))) {
+        return false;
+    }
+    iv.is_unroll_zero_cand =
+        iv.is_exact_ne && iv.iv_cmp_bias == 0 && (iv.update_is_pos_const_step || iv.update_is_neg_const_step) &&
+        iv.step_const >= 1 && iv.step_const <= 16 && (iv.step_const & (iv.step_const - 1)) == 0;
+    if (!iv.init_ok && !(iv.is_downward_gt0 && iv.update_is_shr && iv.update_shr_unsigned) && !iv.is_unroll_zero_cand) {
+        return false;
+    }
+
+    lp.iv_init_bb = iv.init_bb;
+    lp.iv_update_bb = iv.update_bb;
+    lp.iv_init_src = iv.init_src;
+    lp.iv_init_is_const = iv.init_is_const;
+    if (iv.init_is_const) lp.iv_init = iv.init_const_val;
+    lp.iv_bound_reg = iv.bound_cand;
+    lp.iv_init_s32_ub = iv.init_s32_ub;
+
+    iv.iv_used_after_upd = reg_used_after_update(
+        ctx, lp, {iv.iv_cand, iv.update_bb, iv.update_stmt_id, iv.latch_setp_id, iv.shifted_cmp_stmt_id});
+    return true;
+}
+
+void bound_coevolving_shared_ptrs(
+    LoopAnalysisContext& ctx, const NaturalLoop& lp, const std::string& iv_cand, int64_t max_trips) {
+    if (max_trips <= 0 || max_trips > 4096) return;
+    const auto& fn = ctx.fn;
+    for (int bb_id : lp.body_blocks) {
+        if (in_nested_inner_loop(ctx, lp, bb_id)) continue;
+        const auto& bb = fn.blocks[bb_id];
+        for (int si = bb.start_stmt; si < bb.end_stmt; ++si) {
+            const auto& st = fn.stmts[si];
+            if (st.kind != PtxStmtKind::Instruction || st.base_opcode != "add" ||
+                is_non_32_64_int_loop_op(st) || st.operands.size() < 3 || st.defs.empty() || !st.guard_pred.empty()) {
+                continue;
+            }
+            const std::string& r = st.defs[0];
+            if (r == iv_cand || trim_ws(st.operands[1]) != r) continue;
+            int64_t pstep = 0;
+            if (!parse_ptx_int64(st.operands[2], pstep) || pstep <= 0 || pstep >= (1LL << 30)) continue;
+
+            int in_defs = 0;
+            int out_defs = 0;
+            int r_init_bb = -1;
+            SymbolicExpr init_e;
+            bool found_init = false;
+            for (const auto& s2 : fn.stmts) {
+                if (s2.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s2, r)) continue;
+                int s2_bb = ctx.stmt_to_bb[s2.id];
+                if (lp.body_blocks.count(s2_bb)) {
+                    ++in_defs;
+                } else {
+                    ++out_defs;
+                    r_init_bb = s2_bb;
+                    if (!s2.guard_pred.empty()) {
+                        found_init = false;
+                        continue;
+                    }
+                    if (s2.base_opcode == "add" && s2.operands.size() >= 3 && !is_non_32_64_int_loop_op(s2)) {
+                        auto ea = lookup_symbolic_expr(s2.operands[1], ctx.exprs, ctx.shared_map);
+                        auto eb = lookup_symbolic_expr(s2.operands[2], ctx.exprs, ctx.shared_map);
+                        if (ea.prov == RegProvenanceKind::SharedSymbol && eb.is_const && ea.has_const_range) {
+                            init_e = ea;
+                            init_e.min_val += eb.const_val;
+                            init_e.max_val += eb.const_val;
+                            init_e.known_align_mult = std::min(ea.known_align_mult, low_pow2_factor(eb.const_val));
+                            found_init = true;
+                        }
+                    } else if (s2.base_opcode == "mov" && s2.operands.size() >= 2 && !is_non_32_64_int_loop_op(s2)) {
+                        auto ea = lookup_symbolic_expr(s2.operands[1], ctx.exprs, ctx.shared_map);
+                        if (ea.prov == RegProvenanceKind::SharedSymbol && ea.has_const_range) {
+                            init_e = ea;
+                            found_init = true;
+                        }
+                    }
+                }
+            }
+            if (in_defs == 1 && out_defs == 1 && found_init && fn.dominates(r_init_bb, lp.header_block)) {
+                const bool ptr_used_after_upd = reg_used_after_update(ctx, lp, {r, bb_id, st.id, -1, -1});
+                const int64_t step_mult = ptr_used_after_upd ? max_trips : (max_trips - 1);
+                if (init_e.max_val <= 0x7FFFFFFFLL && step_mult <= (0x7FFFFFFFLL - init_e.max_val) / pstep) {
+                    IvFact pf;
+                    pf.is_nonneg = (init_e.min_val >= 0);
+                    pf.has_const_range = true;
+                    pf.min_val = init_e.min_val;
+                    pf.max_val = init_e.max_val + step_mult * pstep;
+                    pf.known_align_mult = std::min(init_e.known_align_mult, low_pow2_factor(pstep));
+                    pf.prov = init_e.prov;
+                    pf.addr_form = init_e.addr_form;
+                    pf.symbol_name = init_e.symbol_name;
+                    ctx.iv_facts[r] = pf;
+                }
+            }
+        }
+    }
+}
+
+bool analyze_shift_reduction_iv(LoopAnalysisContext& ctx, NaturalLoop& lp, const PrimaryIvState& iv) {
+    // 1. Downward bit-shift reduction loops: `for (s = init; s > 0; s >>= sh)` (<= 32/64 iters)
+    if (iv.is_downward_gt0 && iv.update_is_shr && (iv.update_shr_unsigned || iv.init_ok)) {
+        lp.has_proven_finite_bound = true;
+        lp.iv_is_shl_or_shr = true;
+        lp.iv_reg = iv.iv_cand;
+        lp.iv_init = iv.init_is_const ? iv.init_const_val : 64;
+        const int64_t s_amt = std::max<int64_t>(1, iv.shr_amt);
+        if (iv.init_is_const && iv.init_const_val > 0 && iv.init_const_val <= 65536) {
+            int64_t v = iv.init_const_val, t = 0;
+            while (v > 0 && t < 64) { v >>= s_amt; ++t; }
+            lp.iv_exact_const_trips = std::max<int64_t>(1, t);
+        } else if (ctx.reg_is_ntid_axis.count(iv.init_src) > 0) {
+            int64_t v = 1024, t = 0;
+            while (v > 0 && t < 64) { v >>= s_amt; ++t; }
+            lp.iv_exact_const_trips = std::max<int64_t>(1, t);
+        }
+        IvFact ivf;
+        ivf.is_nonneg = true;
+        ivf.is_cta_uniform = iv.init_cta_uni;
+        if (iv.init_is_const && iv.init_const_val > 0 && iv.init_const_val <= 65536) {
+            ivf.has_const_range = true;
+            ivf.min_val = 0;
+            ivf.max_val = iv.init_const_val;
+        }
+        ctx.iv_facts[iv.iv_cand] = ivf;
+        return true;
+    }
+
+    // 2. Upward power-of-2 doubling reduction loops: `for (s = 1; s < blockDim.x / bound; s <<= sh)`
+    if (iv.is_upward_lt && iv.update_is_shl && iv.init_is_const &&
+        iv.init_const_val > 0 && iv.init_const_val <= 65536) {
+        auto be = lookup_symbolic_expr(iv.bound_cand, ctx.exprs, ctx.shared_map);
+        const bool bound_is_ntid = (ctx.reg_is_ntid_axis.count(iv.bound_cand) > 0);
+        if ((bound_is_ntid && iv.init_const_val <= 1023) ||
+            (be.is_const && be.const_val > iv.init_const_val && be.const_val <= 65536)) {
+            lp.has_proven_finite_bound = true;
+            lp.iv_is_shl_or_shr = true;
+            lp.iv_reg = iv.iv_cand;
+            lp.iv_init = iv.init_const_val;
+            int64_t lim_excl = be.is_const ? be.const_val : 1024;
+            int64_t v = iv.init_const_val, t = 0;
+            const int64_t s_amt = std::max<int64_t>(1, iv.shl_amt);
+            while (v < lim_excl && t < 64) { v <<= s_amt; ++t; }
+            lp.iv_exact_const_trips = std::max<int64_t>(1, t);
+            IvFact ivf;
+            ivf.is_nonneg = true;
+            ivf.has_const_range = true;
+            ivf.min_val = iv.init_const_val;
+            int64_t base_max = be.is_const ? (be.const_val - 1) : 1023;
+            ivf.max_val = iv.iv_used_after_upd ? (base_max << iv.shl_amt) : base_max;
+            ivf.is_cta_uniform = iv.init_cta_uni;
+            ctx.iv_facts[iv.iv_cand] = ivf;
+            return true;
+        }
+        if (be.bound_param_index >= 0 && iv.shl_amt == 1) {
+            lp.iv_reg = iv.iv_cand;
+            lp.iv_param_upper = be.bound_param_index;
+            lp.iv_finite_param_upper = be.bound_param_index;
+            lp.has_host_finite_precond = true;
+            lp.iv_is_shl_or_shr = true;
+            IvFact ivf;
+            ivf.is_nonneg = true;
+            // Do NOT grant bound_param_index here unconditionally; Stage 2 requires entry guard!
+            ivf.is_cta_uniform = iv.init_cta_uni;
+            ctx.iv_facts[iv.iv_cand] = ivf;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool analyze_exact_ne_const_iv(LoopAnalysisContext& ctx, NaturalLoop& lp, const PrimaryIvState& iv) {
+    if (!iv.is_exact_ne || !iv.init_is_const || !iv.update_is_pos_const_step || iv.iv_cmp_bias != 0) return false;
+    auto be = lookup_symbolic_expr(iv.bound_cand, ctx.exprs, ctx.shared_map);
+    const bool cvt_range_ok = !iv.unwrapped_u64_to_u32_cmp ||
+                              (iv.init_const_val >= 0 && be.const_val <= 0x7FFFFFFFLL);
+    if (!be.is_const || !cvt_range_ok || be.const_val <= iv.init_const_val ||
+        ((be.const_val - iv.init_const_val) % iv.step_const != 0)) {
+        return false;
+    }
+    int64_t trips = (be.const_val - iv.init_const_val) / iv.step_const;
+    if (trips <= 0 || trips > 4096) return false;
+
+    lp.has_proven_finite_bound = true;
+    lp.iv_reg = iv.iv_cand;
+    lp.iv_init = iv.init_const_val;
+    lp.iv_step = iv.step_const;
+    lp.iv_has_const_upper = true;
+    lp.iv_const_upper = be.const_val;
+
+    IvFact ivf;
+    ivf.is_nonneg = (iv.init_const_val >= 0);
+    ivf.has_const_range = true;
+    ivf.min_val = iv.init_const_val;
+    ivf.max_val = iv.iv_used_after_upd ? be.const_val : (be.const_val - iv.step_const);
+    ivf.is_cta_uniform = iv.init_cta_uni;
+    ivf.known_align_mult = std::min(low_pow2_factor(iv.init_const_val), low_pow2_factor(iv.step_const));
+    ctx.iv_facts[iv.iv_cand] = ivf;
+    bound_coevolving_shared_ptrs(ctx, lp, iv.iv_cand, trips);
+    return true;
+}
+
+// (A) Constant-masked down-counter (`cnt = x & M`, M in [1, 4095], `cnt != 0` preheader, `cnt -= 1`)
+bool try_match_masked_epilogue_iv(LoopAnalysisContext& ctx, NaturalLoop& lp, const PrimaryIvState& iv) {
+    if (!iv.update_is_neg_const_step || iv.step_const != 1) return false;
+    const auto& fn = ctx.fn;
+    const PtxStmt* s_init = &fn.stmts[iv.init_stmt_id];
+    int64_t max_mask = -1;
+    if (s_init->base_opcode == "and" && s_init->operands.size() >= 3) {
+        int64_t cv = 0;
+        if (parse_ptx_int64(s_init->operands[2], cv) && cv >= 1 && cv <= 4095) max_mask = cv;
+        else if (parse_ptx_int64(s_init->operands[1], cv) && cv >= 1 && cv <= 4095) max_mask = cv;
+    }
+    if (max_mask < 1) return false;
+
+    bool has_nz = false;
+    auto check_nz = [&](const std::string& raw_p, bool pred_true_means_dom, int br_bb) {
+        auto pit = ctx.pred_defs.find(raw_p);
+        if (pit == ctx.pred_defs.end()) return;
+        const auto& pf = pit->second;
+        // Soundness: the `cnt != 0` comparison & branch MUST occur strictly AFTER `cnt = x & M`!
+        if (pf.def_bb < 0 || lp.body_blocks.count(pf.def_bb)) return;
+        const bool init_doms_pf = (iv.init_bb == pf.def_bb) ? (iv.init_stmt_id < pf.def_stmt)
+                                                            : fn.dominates(iv.init_bb, pf.def_bb);
+        if (!init_doms_pf || !fn.dominates(iv.init_bb, br_bb)) return;
+        int64_t cv = 0;
+        if (!pred_true_means_dom && pf.cmp == "eq") {
+            if ((pf.lhs == iv.iv_cand && parse_ptx_int64(pf.rhs, cv) && cv == 0) ||
+                (pf.rhs == iv.iv_cand && parse_ptx_int64(pf.lhs, cv) && cv == 0)) has_nz = true;
+        } else if (pred_true_means_dom && pf.cmp == "ne") {
+            if ((pf.lhs == iv.iv_cand && parse_ptx_int64(pf.rhs, cv) && cv == 0) ||
+                (pf.rhs == iv.iv_cand && parse_ptx_int64(pf.lhs, cv) && cv == 0)) has_nz = true;
+        } else if (!pf.is_unsigned) {
+            if (pred_true_means_dom && (pf.cmp == "gt" || pf.cmp == "hi") &&
+                pf.lhs == iv.iv_cand && parse_ptx_int64(pf.rhs, cv) && cv >= 0) has_nz = true;
+            if (pred_true_means_dom && (pf.cmp == "ge" || pf.cmp == "hs") &&
+                pf.lhs == iv.iv_cand && parse_ptx_int64(pf.rhs, cv) && cv >= 1) has_nz = true;
+            if (!pred_true_means_dom && (pf.cmp == "le" || pf.cmp == "ls") &&
+                pf.lhs == iv.iv_cand && parse_ptx_int64(pf.rhs, cv) && cv >= 0) has_nz = true;
+            if (!pred_true_means_dom && (pf.cmp == "lt" || pf.cmp == "lo") &&
+                pf.lhs == iv.iv_cand && parse_ptx_int64(pf.rhs, cv) && cv >= 1) has_nz = true;
+        }
+    };
+    for (const auto& b_dom : fn.blocks) {
+        if (b_dom.succs.size() != 2 || lp.body_blocks.count(b_dom.id)) continue;
+        int br_i = -1;
+        for (int si = b_dom.end_stmt - 1; si >= b_dom.start_stmt; --si) {
+            if (fn.stmts[si].kind == PtxStmtKind::Instruction && fn.stmts[si].is_branch) {
+                br_i = si;
+                break;
+            }
+        }
+        if (br_i < 0) continue;
+        const auto& br = fn.stmts[br_i];
+        if (br.guard_pred.empty()) continue;
+        auto tit = fn.label_to_block.find(br.branch_target);
+        if (tit == fn.label_to_block.end()) continue;
+        int t_bb = tit->second;
+        int f_bb = b_dom.id + 1;
+        if (f_bb >= static_cast<int>(fn.blocks.size())) continue;
+        if (fn.blocks[t_bb].preds.size() == 1 && fn.dominates(t_bb, lp.header_block)) {
+            check_nz(br.guard_pred, !br.guard_negated, b_dom.id);
+        }
+        if (fn.blocks[f_bb].preds.size() == 1 && fn.dominates(f_bb, lp.header_block)) {
+            check_nz(br.guard_pred, br.guard_negated, b_dom.id);
+        }
+    }
+    if (!has_nz) return false;
+    lp.has_proven_finite_bound = true;
+    lp.iv_reg = iv.iv_cand;
+    lp.iv_init = 0;
+    lp.iv_step = 1;
+    lp.iv_has_const_upper = true;
+    lp.iv_const_upper = max_mask;
+    lp.iv_init_s32_ub = s32_ub_const(0);
+    return true;
+}
+
+// NVCC/LLVM unroll-by-S remainder epilogue & zero-terminated counters:
+//   (A) Remainder epilogue down-counter: `cnt = x & M`, `cnt != 0`, `cnt -= 1`, `while (cnt != 0)`
+//   (B) Unroll-by-S (S in {2,4,8,16}) zero-terminated counter with dominating pre-header guard `P >= S`
+bool analyze_zero_terminated_unroll_iv(LoopAnalysisContext& ctx, NaturalLoop& lp, const PrimaryIvState& iv) {
+    const auto& fn = ctx.fn;
+    if (!iv.is_unroll_zero_cand || iv.init_stmt_id < 0 || iv.init_stmt_id >= static_cast<int>(fn.stmts.size())) {
+        return false;
+    }
+    auto be = lookup_symbolic_expr(iv.bound_cand, ctx.exprs, ctx.shared_map);
+    if (!be.is_const || be.const_val != 0) return false;
+    if (try_match_masked_epilogue_iv(ctx, lp, iv)) return true;
+    if (iv.step_const < 2) return true;
+
+    auto is_and_mask_of_param = [&](const std::string& r, int target_p, int64_t mask, int use_bb, int use_sid) -> bool {
+        const PtxStmt* sd = find_unique_reaching_def_at(ctx, r, use_bb, use_sid);
+        if (!sd || sd->base_opcode != "and" || sd->operands.size() < 3) return false;
+        int p1 = -1, p2 = -1;
+        int64_t c1 = 0, c2 = 0;
+        if (is_unique_param_reg(ctx, trim_ws(sd->operands[1]), p1) && p1 == target_p &&
+            parse_ptx_int64(sd->operands[2], c2) && c2 == mask) return true;
+        if (is_unique_param_reg(ctx, trim_ws(sd->operands[2]), p2) && p2 == target_p &&
+            parse_ptx_int64(sd->operands[1], c1) && c1 == mask) return true;
+        return false;
+    };
+    const PtxStmt* s_init = &fn.stmts[iv.init_stmt_id];
+    if (s_init->base_opcode == "mov" && s_init->operands.size() >= 2) {
+        const PtxStmt* src_d = find_unique_reaching_def_at(ctx, trim_ws(s_init->operands[1]), iv.init_bb, iv.init_stmt_id);
+        if (src_d && !lp.body_blocks.count(ctx.stmt_to_bb[src_d->id]) &&
+            fn.dominates(ctx.stmt_to_bb[src_d->id], iv.init_bb)) {
+            s_init = src_d;
+        }
+    }
+    const int s_init_bb = ctx.stmt_to_bb[s_init->id];
+    int matched_p = -1;
+    const int64_t rem_mask = iv.step_const - 1;
+    if (iv.update_is_neg_const_step) {
+        if (s_init->base_opcode == "sub" && s_init->operands.size() >= 3) {
+            int p_cand = -1;
+            if (is_unique_param_reg(ctx, trim_ws(s_init->operands[1]), p_cand) &&
+                is_and_mask_of_param(trim_ws(s_init->operands[2]), p_cand, rem_mask, s_init_bb, s_init->id)) {
+                matched_p = p_cand;
+            }
+        } else if (s_init->base_opcode == "and" && s_init->operands.size() >= 3) {
+            int p_cand = -1;
+            int64_t cval = 0;
+            uint32_t neg_mask = static_cast<uint32_t>(-iv.step_const);
+            if (is_unique_param_reg(ctx, trim_ws(s_init->operands[1]), p_cand) &&
+                parse_ptx_int64(s_init->operands[2], cval) &&
+                (static_cast<uint32_t>(cval) == neg_mask)) {
+                matched_p = p_cand;
+            }
+        }
+    } else if (iv.update_is_pos_const_step) {
+        if (s_init->base_opcode == "sub" && s_init->operands.size() >= 3) {
+            int p_cand = -1;
+            if (is_unique_param_reg(ctx, trim_ws(s_init->operands[2]), p_cand) &&
+                is_and_mask_of_param(trim_ws(s_init->operands[1]), p_cand, rem_mask, s_init_bb, s_init->id)) {
+                matched_p = p_cand;
+            }
+        }
+    }
+    if (matched_p >= 0 && has_dominating_param_ge_step_guard(ctx, lp, matched_p, iv.step_const)) {
+        lp.iv_reg = iv.iv_cand;
+        lp.iv_finite_param_upper = matched_p;
+        lp.iv_step = iv.step_const;
+        lp.iv_init_s32_ub = s32_ub_const(0);
+        lp.has_host_finite_precond = true;
+        analyze_unroll_ptr_ivs(ctx, lp, matched_p, iv.step_const);
+        return true;
+    }
+    return false;
+}
+
+// Case C: Co-evolving 64-bit ParamPtr induction (`add.s64 p, p, S*elem_scale` or `S*stride*elem_scale`)
+void analyze_loop_ptr_ivs(
+    LoopAnalysisContext& ctx, const NaturalLoop& lp, const PrimaryIvState& iv,
+    const PtxStmt& cs, const PtxStmt& s_init) {
+    if (iv.init_const_val != 0 || iv.iv_cmp_bias != 0 || lp.iv_param_upper < 0 ||
+        s_init.base_opcode != "add" || s_init.operands.size() < 3) {
+        return;
+    }
+    const std::string& cr = cs.defs[0];
+    SymbolicExpr step_e = lookup_symbolic_expr(cs.operands[2], ctx.exprs, ctx.shared_map);
+    auto ia = lookup_symbolic_expr(s_init.operands[1], ctx.exprs, ctx.shared_map);
+    auto ib = lookup_symbolic_expr(s_init.operands[2], ctx.exprs, ctx.shared_map);
+    SymbolicExpr init_pe;
+    bool has_gb2_ptr = false;
+    if (ia.prov == RegProvenanceKind::ParamPtr && ia.has_gb_2d && ib.is_const) {
+        init_pe = ia;
+        init_pe.byte_offset += ib.const_val;
+        has_gb2_ptr = true;
+    } else if (ia.prov == RegProvenanceKind::ParamPtr && ia.is_exact_const_offset &&
+               ib.has_gb_2d && ib.stride_param_index >= 0) {
+        init_pe = ib;
+        init_pe.prov = ia.prov;
+        init_pe.param_index = ia.param_index;
+        init_pe.byte_offset = ia.byte_offset + ib.byte_offset;
+        init_pe.offset_align_mult = std::min(ia.offset_align_mult, ib.known_align_mult);
+        has_gb2_ptr = true;
+    } else if (ib.prov == RegProvenanceKind::ParamPtr && ib.is_exact_const_offset &&
+               ia.has_gb_2d && ia.stride_param_index >= 0) {
+        init_pe = ia;
+        init_pe.prov = ib.prov;
+        init_pe.param_index = ib.param_index;
+        init_pe.byte_offset = ib.byte_offset + ia.byte_offset;
+        init_pe.offset_align_mult = std::min(ib.offset_align_mult, ia.known_align_mult);
+        has_gb2_ptr = true;
+    }
+    if (!has_gb2_ptr || init_pe.param_index < 0 || init_pe.stride_param_index < 0 || init_pe.index_scale <= 0) {
+        return;
+    }
+    int64_t esc = init_pe.index_scale;
+    bool matched_ptr_step = false;
+    bool adv_row = false;
+    uint32_t step_align = 1u;
+    if (step_e.is_const && step_e.const_val == iv.step_const * esc) {
+        matched_ptr_step = true;
+        adv_row = false;
+        step_align = low_pow2_factor(step_e.const_val);
+    } else if (step_e.scaled_param_index == init_pe.stride_param_index &&
+               step_e.scaled_param_bytes == iv.step_const * esc) {
+        matched_ptr_step = true;
+        adv_row = true;
+        step_align = low_pow2_factor(step_e.scaled_param_bytes);
+    }
+    if (!matched_ptr_step) return;
+
+    LoopPtrIvFact lpf;
+    lpf.loop_header = lp.header_block;
+    lpf.ptr_param_index = init_pe.param_index;
+    lpf.stride_param_index = init_pe.stride_param_index;
+    lpf.bound_param_index = lp.iv_param_upper;
+    lpf.loop_step_elems = iv.step_const;
+    lpf.elem_scale = esc;
+    lpf.step_advances_row = adv_row;
+    for (int a = 0; a < 3; ++a) {
+        lpf.row_ctaid_coeff[a] = init_pe.gb2_row_ctaid[a];
+        lpf.row_tid_coeff[a] = init_pe.gb2_row_tid[a];
+        lpf.col_ctaid_coeff[a] = init_pe.gb2_col_ctaid[a];
+        lpf.col_tid_coeff[a] = init_pe.gb2_col_tid[a];
+    }
+    lpf.row_const = init_pe.gb2_row_const;
+    lpf.col_const = init_pe.gb2_col_const;
+    lpf.init_byte_offset = init_pe.byte_offset;
+    lpf.offset_align_mult = std::min(init_pe.offset_align_mult, step_align);
+    lpf.uses_32bit_byte_offset = init_pe.uses_32bit_byte_offset;
+    lpf.update_stmt_id = cs.id;
+    ctx.loop_ptr_ivs[cr] = std::move(lpf);
+}
+
+// Co-evolving strength-reduced loop IV detection (e.g. Triton FlashAttn `%r778 += 2048`
+// and Triton GEMM `%r613 += 32 * stride_bk` advancing in 1:1 lockstep with `iv_cand += step_const`).
+void analyze_co_evolving_ivs(
+    LoopAnalysisContext& ctx, const NaturalLoop& lp, const PrimaryIvState& iv, const IvFact& ivf) {
+    if (!iv.init_is_const || iv.init_const_val < 0 || !iv.update_is_pos_const_step ||
+        iv.step_const <= 0 || iv.iv_used_after_upd || in_nested_inner_loop(ctx, lp, iv.update_bb)) {
+        return;
+    }
+    const auto& fn = ctx.fn;
+    for (int bb_id : lp.body_blocks) {
+        if (in_nested_inner_loop(ctx, lp, bb_id)) continue;
+        const auto& blk = fn.blocks[bb_id];
+        for (int si = blk.start_stmt; si < blk.end_stmt; ++si) {
+            const auto& cs = fn.stmts[si];
+            if (cs.kind != PtxStmtKind::Instruction || !cs.guard_pred.empty() ||
+                cs.base_opcode != "add" || is_non_32_64_int_loop_op(cs) ||
+                cs.operands.size() < 3 || cs.defs.empty()) continue;
+            const std::string& cr = cs.defs[0];
+            if (cr == iv.iv_cand || trim_ws(cs.operands[1]) != cr) continue;
+            if (!fn.dominates(bb_id, lp.latch_block)) continue;
+            int cr_init_sid = -1;
+            if (!find_single_loop_init_def(ctx, lp, cr, cr_init_sid)) continue;
+            const auto& s_init = fn.stmts[cr_init_sid];
+            if (reg_used_after_update(ctx, lp, {cr, bb_id, cs.id, -1, -1})) continue;
+
+            SymbolicExpr step_e = lookup_symbolic_expr(cs.operands[2], ctx.exprs, ctx.shared_map);
+            // Case A: Constant-scaled co-evolving IV (`cr += step_const * K`)
+            if (step_e.is_const && step_e.const_val > iv.step_const && (step_e.const_val % iv.step_const == 0)) {
+                int64_t K = step_e.const_val / iv.step_const;
+                if (K < 2 || K > 65536) continue;
+                std::string b_reg;
+                int64_t init_unscaled_c = 0;
+                bool init_matched = false;
+                auto match_scaled_operand = [&](const SymbolicExpr& oe, int64_t extra_c) -> bool {
+                    if (oe.index_scale == K && !oe.index_reg.empty() && ((oe.byte_offset + extra_c) % K == 0)) {
+                        b_reg = oe.index_reg;
+                        init_unscaled_c = (oe.byte_offset + extra_c) / K;
+                        return true;
+                    }
+                    return false;
+                };
+                if (s_init.base_opcode == "mov" && s_init.operands.size() >= 2) {
+                    auto ie = lookup_symbolic_expr(s_init.operands[1], ctx.exprs, ctx.shared_map);
+                    if (ie.is_const && (ie.const_val % K == 0)) {
+                        init_unscaled_c = ie.const_val / K;
+                        init_matched = true;
+                    } else {
+                        init_matched = match_scaled_operand(ie, 0);
+                    }
+                } else if ((s_init.base_opcode == "add" || s_init.base_opcode == "or") && s_init.operands.size() >= 3) {
+                    auto ea = lookup_symbolic_expr(s_init.operands[1], ctx.exprs, ctx.shared_map);
+                    auto eb = lookup_symbolic_expr(s_init.operands[2], ctx.exprs, ctx.shared_map);
+                    auto is_disj = [&](const SymbolicExpr& x, int64_t c) -> bool {
+                        if (s_init.base_opcode == "add") return true;
+                        if (c < 0 || c > 0x7FFFFFFFLL) return false;
+                        uint32_t uc = static_cast<uint32_t>(c);
+                        if ((x.known_zero_bits & uc) == uc) return true;
+                        return x.known_align_mult > 1u &&
+                               (x.known_align_mult & (x.known_align_mult - 1u)) == 0u &&
+                               static_cast<uint64_t>(c) < static_cast<uint64_t>(x.known_align_mult);
+                    };
+                    if (eb.is_const && is_disj(ea, eb.const_val)) {
+                        init_matched = match_scaled_operand(ea, eb.const_val);
+                    } else if (ea.is_const && is_disj(eb, ea.const_val)) {
+                        init_matched = match_scaled_operand(eb, ea.const_val);
+                    }
+                } else if (s_init.base_opcode == "shl" && s_init.operands.size() >= 3) {
+                    auto eb = lookup_symbolic_expr(s_init.operands[2], ctx.exprs, ctx.shared_map);
+                    if (eb.is_const && eb.const_val >= 1 && eb.const_val <= 16 && (1LL << eb.const_val) == K) {
+                        b_reg = trim_ws(s_init.operands[1]);
+                        init_unscaled_c = 0;
+                        init_matched = !b_reg.empty() && b_reg[0] == '%';
+                    }
+                }
+                if (init_matched && reg_is_loop_invar(ctx, lp, b_reg)) {
+                    CoEvolvingIvFact cf;
+                    cf.loop_header = lp.header_block;
+                    cf.primary_iv = iv.iv_cand;
+                    cf.primary_iv_init = iv.init_const_val;
+                    cf.primary_iv_step = iv.step_const;
+                    cf.is_param_stride = false;
+                    cf.base_reg = b_reg;
+                    cf.init_const = init_unscaled_c;
+                    cf.scale_const = K;
+                    cf.update_stmt_id = cs.id;
+                    S32UpperBound base_ub = b_reg.empty()
+                        ? s32_ub_const(0)
+                        : lookup_symbolic_expr(b_reg, ctx.exprs, ctx.shared_map).s32_ub;
+                    if (base_ub.valid && ivf.s32_ub.valid && init_unscaled_c >= 0) {
+                        S32UpperBound tot = s32_ub_add(
+                            base_ub,
+                            s32_ub_add(ivf.s32_ub, s32_ub_const(static_cast<uint64_t>(init_unscaled_c))));
+                        cf.s32_ub = s32_ub_scale(tot, static_cast<uint64_t>(K));
+                    }
+                    ctx.co_evolving_ivs[cr] = std::move(cf);
+                }
+            } else if (step_e.scaled_param_index >= 0 && step_e.scaled_param_bytes == iv.step_const) {
+                // Case B: Param-stride scaled co-evolving IV (`cr += step_const * param[P]`)
+                int P = step_e.scaled_param_index;
+                int64_t init_unscaled_c = 0;
+                bool init_matched = false;
+                if (s_init.base_opcode == "mov" && s_init.operands.size() >= 2) {
+                    auto ie = lookup_symbolic_expr(s_init.operands[1], ctx.exprs, ctx.shared_map);
+                    if (ie.is_const && ie.const_val == 0) {
+                        init_unscaled_c = 0;
+                        init_matched = true;
+                    } else if (ie.scaled_param_index == P) {
+                        init_unscaled_c = ie.scaled_param_bytes;
+                        init_matched = true;
+                    }
+                } else if ((s_init.base_opcode == "mul" || s_init.base_opcode == "shl") && s_init.operands.size() >= 3) {
+                    auto ie = lookup_symbolic_expr(cr, ctx.exprs, ctx.shared_map);
+                    if (ie.scaled_param_index == P) {
+                        init_unscaled_c = ie.scaled_param_bytes;
+                        init_matched = true;
+                    }
+                }
+                if (init_matched) {
+                    CoEvolvingIvFact cf;
+                    cf.loop_header = lp.header_block;
+                    cf.primary_iv = iv.iv_cand;
+                    cf.primary_iv_init = iv.init_const_val;
+                    cf.primary_iv_step = iv.step_const;
+                    cf.is_param_stride = true;
+                    cf.init_const = init_unscaled_c;
+                    cf.stride_param = P;
+                    cf.update_stmt_id = cs.id;
+                    ctx.co_evolving_ivs[cr] = std::move(cf);
+                }
+            }
+            // Case C: Co-evolving 64-bit ParamPtr induction
+            analyze_loop_ptr_ivs(ctx, lp, iv, cs, s_init);
+        }
+    }
+}
+
+std::unordered_map<std::string, SecIvInfo> collect_tiled_secondary_ivs(
+    LoopAnalysisContext& ctx, const NaturalLoop& lp, const PrimaryIvState& iv, const SymbolicExpr& be) {
+    std::unordered_map<std::string, SecIvInfo> sec_ivs;
+    const auto& fn = ctx.fn;
+    const int64_t tile_D = (1LL << be.cdiv_shift);
+    for (int bb_id : lp.body_blocks) {
+        if (in_nested_inner_loop(ctx, lp, bb_id)) continue;
+        const auto& blk = fn.blocks[bb_id];
+        for (int si = blk.start_stmt; si < blk.end_stmt; ++si) {
+            const auto& cs = fn.stmts[si];
+            if (cs.kind != PtxStmtKind::Instruction || !cs.guard_pred.empty() ||
+                cs.base_opcode != "add" || is_non_32_64_int_loop_op(cs) ||
+                cs.operands.size() < 3 || cs.defs.empty()) continue;
+            const std::string& rk = cs.defs[0];
+            if (rk == iv.iv_cand || trim_ws(cs.operands[1]) != rk) continue;
+            if (!fn.dominates(bb_id, lp.latch_block)) continue;
+            auto se = lookup_symbolic_expr(cs.operands[2], ctx.exprs, ctx.shared_map);
+            if (!se.is_const || se.const_val < 1 || se.const_val > 256) continue;
+            int r_init_sid = -1;
+            if (!find_single_loop_init_def(ctx, lp, rk, r_init_sid)) continue;
+            const auto& s_init = fn.stmts[r_init_sid];
+            if (s_init.base_opcode != "mov" || s_init.operands.size() < 2) continue;
+            std::string msrc = trim_ws(s_init.operands[1]);
+            int64_t ic = 0;
+            bool is_tid_or_const = (msrc == "%tid.x" || msrc == "%tid.y" || msrc == "%tid.z" ||
+                                    ctx.reg_is_tid_axis.count(msrc) > 0 ||
+                                    (parse_ptx_int64(msrc, ic) && ic >= 0 && ic <= 1024));
+            if (!is_tid_or_const) continue;
+            if (reg_used_after_update(ctx, lp, {rk, bb_id, cs.id, -1, -1})) continue;
+            // Max value of rk across ((K + bias) / tile_D) iterations:
+            //   1024 + ((K + bias + tile_D - 1) / tile_D) * S_k
+            uint64_t p_scale = static_cast<uint64_t>((se.const_val + tile_D - 1) / tile_D);
+            S32UpperBound rkub;
+            rkub.valid = true;
+            rkub.param_index = be.cdiv_param_index;
+            rkub.param_scale = p_scale;
+            rkub.ub_const = static_cast<uint64_t>(1024 + std::max<int64_t>(0, be.cdiv_bias) + tile_D + se.const_val);
+            IvFact rk_ivf;
+            rk_ivf.is_nonneg = false;
+            rk_ivf.s32_ub = rkub;
+            rk_ivf.is_cta_uniform = false;
+            ctx.iv_facts[rk] = rk_ivf;
+            sec_ivs[rk] = SecIvInfo{rk, se.const_val, bb_id, cs.id};
+        }
+    }
+    return sec_ivs;
+}
+
+void match_lockstep_2d_candidate(
+    LoopAnalysisContext& ctx, const NaturalLoop& lp, const PtxStmt& cs, const PtxStmt& s_init,
+    const std::unordered_map<std::string, SecIvInfo>& sec_ivs) {
+    const auto& fn = ctx.fn;
+    const std::string& cr = cs.defs[0];
+    auto step_e = lookup_symbolic_expr(cs.operands[2], ctx.exprs, ctx.shared_map);
+
+    // Case L1: lockstep 2D pointer `cr = ParamPtr + (stride*row + rk)*scale; cr += S_k*scale`
+    if (step_e.is_const && step_e.const_val > 0 && s_init.base_opcode == "add" && s_init.operands.size() >= 3) {
+        auto ia = lookup_symbolic_expr(s_init.operands[1], ctx.exprs, ctx.shared_map);
+        auto ib = lookup_symbolic_expr(s_init.operands[2], ctx.exprs, ctx.shared_map);
+        auto try_l1 = [&](const SymbolicExpr& bp, const SymbolicExpr& off) -> bool {
+            if (bp.prov != RegProvenanceKind::ParamPtr || !bp.is_exact_const_offset ||
+                bp.byte_offset != 0 || bp.param_index < 0) return false;
+            if (!off.is_2d_index || off.stride_param_index < 0 || off.index_scale <= 0 ||
+                off.byte_offset != 0 || off.row_const_shift != 0) return false;
+            auto sit = sec_ivs.find(off.col_reg);
+            if (sit == sec_ivs.end()) return false;
+            if (step_e.const_val != sit->second.step * off.index_scale) return false;
+            if (off.row_reg.empty() || !reg_is_loop_invar(ctx, lp, off.row_reg)) return false;
+            if (reg_used_after_update(ctx, lp, {cr, sit->second.upd_bb, sit->second.upd_sid, cs.id, -1})) return false;
+            Lockstep2DFact lf;
+            lf.loop_header = lp.header_block;
+            lf.is_ptr = true;
+            lf.ptr_param_index = bp.param_index;
+            lf.stride_param_index = off.stride_param_index;
+            lf.elem_scale = off.index_scale;
+            lf.row_reg = off.row_reg;
+            lf.col_reg = off.col_reg;
+            lf.step_iv_reg = off.col_reg;
+            lf.update_stmt_id = cs.id;
+            lf.iv_update_stmt_id = sit->second.upd_sid;
+            lf.offset_align_mult = std::min(bp.offset_align_mult,
+                                            std::min(off.known_align_mult, low_pow2_factor(step_e.const_val)));
+            lf.uses_32bit_byte_offset = off.uses_32bit_byte_offset;
+            ctx.lockstep_2d_facts[cr] = std::move(lf);
+            return true;
+        };
+        if (try_l1(ia, ib) || try_l1(ib, ia)) return;
+    }
+
+    // Case L2b: 32-bit lockstep 2D index with constant step `cr = mad(stride, row, rk); cr += S_k`
+    if (step_e.is_const && step_e.const_val > 0 && s_init.base_opcode == "mad" && s_init.operands.size() >= 4) {
+        std::string m1 = trim_ws(s_init.operands[1]);
+        std::string m2 = trim_ws(s_init.operands[2]);
+        std::string m3 = trim_ws(s_init.operands[3]);
+        auto sit = sec_ivs.find(m3);
+        if (sit != sec_ivs.end() && sit->second.step == step_e.const_val) {
+            auto em1 = lookup_symbolic_expr(m1, ctx.exprs, ctx.shared_map);
+            auto em2 = lookup_symbolic_expr(m2, ctx.exprs, ctx.shared_map);
+            int stride_P = -1;
+            std::string row_r;
+            if (em1.bound_param_index >= 0 && reg_is_loop_invar(ctx, lp, m2)) {
+                stride_P = em1.bound_param_index;
+                row_r = m2;
+            } else if (em2.bound_param_index >= 0 && reg_is_loop_invar(ctx, lp, m1)) {
+                stride_P = em2.bound_param_index;
+                row_r = m1;
+            }
+            if (stride_P >= 0 && !row_r.empty() &&
+                !reg_used_after_update(ctx, lp, {cr, sit->second.upd_bb, sit->second.upd_sid, cs.id, -1})) {
+                Lockstep2DFact lf;
+                lf.loop_header = lp.header_block;
+                lf.is_ptr = false;
+                lf.stride_param_index = stride_P;
+                lf.elem_scale = 1;
+                lf.row_reg = row_r;
+                lf.col_reg = m3;
+                lf.step_iv_reg = m3;
+                lf.update_stmt_id = cs.id;
+                lf.iv_update_stmt_id = sit->second.upd_sid;
+                ctx.lockstep_2d_facts[cr] = std::move(lf);
+                return;
+            }
+        }
+    }
+
+    // Case L2: lockstep 2D index `cr = rk * stride + col; cr += S_k * stride`
+    if (step_e.scaled_param_index < 0 || step_e.scaled_param_bytes < 1) return;
+    const int stride_P = step_e.scaled_param_index;
+    const int64_t step_S = step_e.scaled_param_bytes;
+    std::string matched_rk, matched_col;
+    if (s_init.base_opcode == "mad" && s_init.operands.size() >= 4) {
+        std::string m1 = trim_ws(s_init.operands[1]);
+        std::string m2 = trim_ws(s_init.operands[2]);
+        std::string m3 = trim_ws(s_init.operands[3]);
+        auto em1 = lookup_symbolic_expr(m1, ctx.exprs, ctx.shared_map);
+        auto em2 = lookup_symbolic_expr(m2, ctx.exprs, ctx.shared_map);
+        if (em2.bound_param_index == stride_P && sec_ivs.count(m1) &&
+            sec_ivs.at(m1).step == step_S && reg_is_loop_invar(ctx, lp, m3)) {
+            matched_rk = m1;
+            matched_col = m3;
+        } else if (em1.bound_param_index == stride_P && sec_ivs.count(m2) &&
+                   sec_ivs.at(m2).step == step_S && reg_is_loop_invar(ctx, lp, m3)) {
+            matched_rk = m2;
+            matched_col = m3;
+        }
+    } else if (s_init.base_opcode == "add" && s_init.operands.size() >= 3) {
+        auto find_reassoc_sum = [&](const std::string& a_tok, const std::string& b_tok) -> std::string {
+            if (a_tok.empty() || b_tok.empty()) return "";
+            for (const auto& s_a : fn.stmts) {
+                if (s_a.kind != PtxStmtKind::Instruction || !s_a.guard_pred.empty() ||
+                    s_a.base_opcode != "add" || is_non_32_64_int_loop_op(s_a) ||
+                    s_a.operands.size() < 3 || s_a.defs.empty()) continue;
+                int sbb = ctx.stmt_to_bb[s_a.id];
+                if (lp.body_blocks.count(sbb) || !fn.dominates(sbb, lp.header_block)) continue;
+                std::string o1 = trim_ws(s_a.operands[1]);
+                std::string o2 = trim_ws(s_a.operands[2]);
+                if (!((o1 == a_tok && o2 == b_tok) || (o1 == b_tok && o2 == a_tok))) continue;
+                const std::string& cand = s_a.defs[0];
+                if (find_single_fn_def(fn, cand) == &s_a) return cand;
+            }
+            return "";
+        };
+        auto try_add_l2 = [&](const std::string& t2d, const std::string& toth) {
+            auto e2 = lookup_symbolic_expr(t2d, ctx.exprs, ctx.shared_map);
+            if (!e2.is_2d_index || e2.stride_param_index != stride_P ||
+                (e2.index_scale != 0 && e2.index_scale != 1) ||
+                e2.byte_offset != 0 || e2.row_const_shift != 0) return;
+            auto sit = sec_ivs.find(e2.row_reg);
+            if (sit == sec_ivs.end() || sit->second.step != step_S) return;
+            if (e2.col_reg.empty()) {
+                if (reg_is_loop_invar(ctx, lp, toth)) {
+                    matched_rk = e2.row_reg;
+                    matched_col = toth;
+                }
+            } else {
+                std::string rs = find_reassoc_sum(e2.col_reg, toth);
+                if (!rs.empty() && reg_is_loop_invar(ctx, lp, rs)) {
+                    matched_rk = e2.row_reg;
+                    matched_col = rs;
+                }
+            }
+        };
+        std::string a1 = trim_ws(s_init.operands[1]);
+        std::string a2 = trim_ws(s_init.operands[2]);
+        try_add_l2(a1, a2);
+        if (matched_rk.empty()) try_add_l2(a2, a1);
+    }
+    if (!matched_rk.empty() && !matched_col.empty()) {
+        const auto& si_info = sec_ivs.at(matched_rk);
+        if (!reg_used_after_update(ctx, lp, {cr, si_info.upd_bb, si_info.upd_sid, cs.id, -1})) {
+            Lockstep2DFact lf;
+            lf.loop_header = lp.header_block;
+            lf.is_ptr = false;
+            lf.stride_param_index = stride_P;
+            lf.elem_scale = 1;
+            lf.row_reg = matched_rk;
+            lf.col_reg = matched_col;
+            lf.step_iv_reg = matched_rk;
+            lf.update_stmt_id = cs.id;
+            lf.iv_update_stmt_id = si_info.upd_sid;
+            ctx.lockstep_2d_facts[cr] = std::move(lf);
+        }
+    }
+}
+
+void analyze_lockstep_2d_ivs(
+    LoopAnalysisContext& ctx, NaturalLoop& lp, const PrimaryIvState& iv, const SymbolicExpr& be) {
+    // Tiled loop `for (m = 0; m < (K + B) / 2^k; ++m)`:
+    // trips <= (K + B) / 2^k <= (K + B + 2^k - 1) / 2^k (exact host+device LoopFinite parity!).
+    const int64_t tile_D = (1LL << be.cdiv_shift);
+    lp.iv_reg = iv.iv_cand;
+    lp.iv_finite_param_upper = be.cdiv_param_index;
+    lp.iv_step = tile_D;
+    lp.iv_max_step = static_cast<uint64_t>(tile_D);
+    lp.iv_cmp_neg_bias = (be.cdiv_bias > 0) ? static_cast<uint64_t>(be.cdiv_bias) : 0ULL;
+    lp.iv_init_s32_ub = s32_ub_const(0);
+    lp.has_host_finite_precond = true;
+
+    auto sec_ivs = collect_tiled_secondary_ivs(ctx, lp, iv, be);
+    if (sec_ivs.empty()) return;
+
+    for (int bb_id : lp.body_blocks) {
+        if (in_nested_inner_loop(ctx, lp, bb_id)) continue;
+        const auto& blk = ctx.fn.blocks[bb_id];
+        for (int si = blk.start_stmt; si < blk.end_stmt; ++si) {
+            const auto& cs = ctx.fn.stmts[si];
+            if (cs.kind != PtxStmtKind::Instruction || !cs.guard_pred.empty() ||
+                cs.base_opcode != "add" || is_non_32_64_int_loop_op(cs) ||
+                cs.operands.size() < 3 || cs.defs.empty()) continue;
+            const std::string& cr = cs.defs[0];
+            if (cr == iv.iv_cand || sec_ivs.count(cr) || trim_ws(cs.operands[1]) != cr) continue;
+            if (!ctx.fn.dominates(bb_id, lp.latch_block)) continue;
+            int cr_init_sid = -1;
+            if (!find_single_loop_init_def(ctx, lp, cr, cr_init_sid)) continue;
+            if (reg_used_after_update(ctx, lp, {cr, bb_id, cs.id, -1, -1})) continue;
+            match_lockstep_2d_candidate(ctx, lp, cs, ctx.fn.stmts[cr_init_sid], sec_ivs);
+        }
+    }
+}
+
+void analyze_upward_lt_iv(LoopAnalysisContext& ctx, NaturalLoop& lp, const PrimaryIvState& iv) {
+    auto be = lookup_symbolic_expr(iv.bound_cand, ctx.exprs, ctx.shared_map);
+    if (be.is_const && be.const_val > 0 && be.const_val <= 65536 && iv.update_is_pos_const_step) {
+        int64_t eff_upper = be.const_val - iv.iv_cmp_bias;
+        if (iv.init_is_const && iv.init_const_val >= 0 && eff_upper > 0 && eff_upper <= 65536 &&
+            iv.init_const_val < eff_upper) {
+            int64_t trips = (eff_upper - iv.init_const_val + iv.step_const - 1) / iv.step_const;
+            lp.has_proven_finite_bound = true;
+            lp.iv_reg = iv.iv_cand;
+            lp.iv_init = iv.init_const_val;
+            lp.iv_step = iv.step_const;
+            lp.iv_has_const_upper = true;
+            lp.iv_const_upper = eff_upper;
+
+            IvFact ivf;
+            ivf.is_nonneg = true;
+            ivf.has_const_range = true;
+            ivf.min_val = iv.init_const_val;
+            ivf.max_val = iv.iv_used_after_upd ? (eff_upper - 1 + iv.step_const) : (eff_upper - 1);
+            ivf.is_cta_uniform = iv.init_cta_uni;
+            ivf.known_align_mult = std::min(low_pow2_factor(iv.init_const_val), low_pow2_factor(iv.step_const));
+            ctx.iv_facts[iv.iv_cand] = ivf;
+            bound_coevolving_shared_ptrs(ctx, lp, iv.iv_cand, trips);
+        }
+    } else if (be.bound_param_index >= 0) {
+        lp.iv_reg = iv.iv_cand;
+        lp.iv_finite_param_upper = be.bound_param_index;
+        lp.iv_param_upper = (iv.iv_cmp_bias >= 0) ? be.bound_param_index : -1;
+        lp.iv_max_step = (iv.step_max_bound > 0) ? static_cast<uint64_t>(iv.step_max_bound) : 0ULL;
+        lp.iv_cmp_neg_bias = (iv.iv_cmp_bias < 0) ? static_cast<uint64_t>(-iv.iv_cmp_bias) : 0ULL;
+        if (iv.init_ok && iv.update_is_pos_const_step && iv.step_const > 0) {
+            lp.iv_step = iv.step_const;
+        }
+        if (iv.grid_stride_step_axis >= 0) {
+            lp.iv_grid_stride_axis = iv.grid_stride_step_axis;
+        }
+        if (iv.init_ok && (iv.update_is_pos_const_step || iv.update_is_ntid_step || iv.grid_stride_step_axis >= 0)) {
+            lp.has_host_finite_precond = true;
+        }
+        IvFact ivf;
+        // Soundness: bottom-tested loops can wrap 32-bit signed if init or (N + step) > INT32_MAX,
+        // and can violate iv < N on iter 0 unless pre-header proves init < N!
+        // Therefore NEVER drop init_s32_ub; carry init_s32_ub + step_ub so NoS32Overflow enforces both!
+        ivf.is_nonneg = false;
+        if (iv.init_s32_ub.valid && (lp.iv_max_step > 0 || iv.grid_stride_step_axis >= 0)) {
+            S32UpperBound step_ub;
+            step_ub.valid = true;
+            step_ub.param_index = be.bound_param_index;
+            step_ub.param_scale = 1;
+            uint64_t extra_bias = (iv.iv_cmp_bias < 0) ? static_cast<uint64_t>(-iv.iv_cmp_bias) : 0ULL;
+            if (iv.grid_stride_step_axis >= 0) {
+                step_ub.ub_const = extra_bias;
+                if (iv.grid_stride_step_axis == 0) step_ub.ub_gx_bx = 1;
+                else if (iv.grid_stride_step_axis == 1) step_ub.ub_gy_by = 1;
+                else step_ub.ub_gz_bz = 1;
+            } else {
+                step_ub.ub_const = lp.iv_max_step + extra_bias;
+            }
+            ivf.s32_ub = s32_ub_add(iv.init_s32_ub, step_ub);
+        }
+        ivf.is_cta_uniform = iv.init_cta_uni;
+        if (iv.init_is_const && iv.update_is_pos_const_step) {
+            ivf.known_align_mult = std::min(low_pow2_factor(iv.init_const_val), low_pow2_factor(iv.step_const));
+        }
+        ctx.iv_facts[iv.iv_cand] = ivf;
+        analyze_co_evolving_ivs(ctx, lp, iv, ivf);
+    } else if (be.cdiv_param_index >= 0 && be.cdiv_shift >= 1 && be.cdiv_shift <= 16 &&
+               iv.init_is_const && iv.init_const_val == 0 && iv.update_is_pos_const_step &&
+               iv.step_const == 1 && iv.iv_cmp_bias == 0 && !iv.iv_used_after_upd) {
+        analyze_lockstep_2d_ivs(ctx, lp, iv, be);
+    }
+}
+
+// Modular software-pipeline ring-buffer counter detection (e.g. Triton multi-stage smem staging):
+//   mov.b32 r, c_init;  ... loop:  add.s32 t, r, step;  setp.gt.s32 p, t, K;  selp.b32 r, 0, t, p;
+// Inductive proof: if c_init + step >= 0 && c_init <= K && step >= 1, then after selp, r in [0, K] always!
+void analyze_ring_buffer_counters(LoopAnalysisContext& ctx) {
+    const auto& fn = ctx.fn;
+    for (const auto& lp : ctx.natural_loops) {
         if (lp.is_irreducible || lp.is_multi_latch || lp.header_block < 0) continue;
         for (int sb : lp.body_blocks) {
             const auto& blk = fn.blocks[sb];
@@ -2231,7 +2242,7 @@ void analyze_counted_loops(LoopAnalysisContext& ctx) {
                 if (st.base_opcode != "selp" || st.operands.size() < 4 || st.defs.empty()) continue;
                 if (is_non_32_64_int_loop_op(st)) continue;
                 const std::string& r = st.defs[0];
-                if (iv_facts.count(r) || !is_reg_32_or_64_int(fn, r)) continue;
+                if (ctx.iv_facts.count(r) || !is_reg_32_or_64_int(fn, r)) continue;
 
                 int64_t z1 = 1, z2 = 1;
                 std::string op1 = trim_ws(st.operands[1]);
@@ -2260,7 +2271,7 @@ void analyze_counted_loops(LoopAnalysisContext& ctx) {
                 bool init_ok = false;
                 for (const auto& s2 : fn.stmts) {
                     if (s2.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s2, r)) continue;
-                    int s2_bb = stmt_to_bb[s2.id];
+                    int s2_bb = ctx.stmt_to_bb[s2.id];
                     if (lp.body_blocks.count(s2_bb)) {
                         ++in_defs;
                     } else {
@@ -2285,7 +2296,7 @@ void analyze_counted_loops(LoopAnalysisContext& ctx) {
                 for (const auto& s2 : fn.stmts) {
                     if (s2.kind != PtxStmtKind::Instruction || !stmt_defs_reg(s2, t_reg)) continue;
                     ++t_defs;
-                    if (stmt_to_bb[s2.id] == sb && s2.id < si && s2.guard_pred.empty() &&
+                    if (ctx.stmt_to_bb[s2.id] == sb && s2.id < si && s2.guard_pred.empty() &&
                         s2.base_opcode == "add" && s2.operands.size() >= 3 && !is_non_32_64_int_loop_op(s2)) {
                         std::string a1 = trim_ws(s2.operands[1]);
                         std::string a2 = trim_ws(s2.operands[2]);
@@ -2302,8 +2313,8 @@ void analyze_counted_loops(LoopAnalysisContext& ctx) {
                 if (t_defs != 1 || add_si < 0) continue;
 
                 // Match signed comparison `p_tok` between t_reg and constant K in sb between add_si and si
-                auto pit = pred_defs.find(p_tok);
-                if (pit == pred_defs.end()) continue;
+                auto pit = ctx.pred_defs.find(p_tok);
+                if (pit == ctx.pred_defs.end()) continue;
                 const auto& pf = pit->second;
                 if (pf.is_unsigned || pf.def_bb != sb || pf.def_stmt <= add_si || pf.def_stmt >= si ||
                     is_non_32_64_int_loop_op(fn.stmts[pf.def_stmt])) continue;
@@ -2345,11 +2356,17 @@ void analyze_counted_loops(LoopAnalysisContext& ctx) {
                             if (ust.kind != PtxStmtKind::Instruction) continue;
                             bool uses_r = false;
                             for (const auto& u : ust.uses) {
-                                if (u == r) { uses_r = true; break; }
+                                if (u == r) {
+                                    uses_r = true;
+                                    break;
+                                }
                             }
                             if (!uses_r) continue;
                             if (ubb == sb) {
-                                if (usi <= si) { safe_uses = false; break; }
+                                if (usi <= si) {
+                                    safe_uses = false;
+                                    break;
+                                }
                             } else if (!fn.dominates(sb, ubb)) {
                                 safe_uses = false;
                                 break;
@@ -2368,10 +2385,31 @@ void analyze_counted_loops(LoopAnalysisContext& ctx) {
                 rf.is_cta_uniform = true;
                 rf.known_align_mult = 1;
                 rf.ring_loop_header = (c_init < 0) ? lp.header_block : -1;
-                iv_facts[r] = rf;
+                ctx.iv_facts[r] = rf;
             }
         }
     }
+}
+
+} // namespace
+
+void analyze_counted_loops(LoopAnalysisContext& ctx) {
+    for (auto& lp : ctx.natural_loops) {
+        if (lp.is_irreducible || lp.is_multi_latch) continue;
+
+        PrimaryIvState iv;
+        if (!parse_latch_comparison(ctx, lp, iv)) continue;
+        if (try_match_shifted_zero_unroll_iv(ctx, lp, iv)) continue;
+        if (!analyze_primary_loop_iv(ctx, lp, iv)) continue;
+        if (analyze_shift_reduction_iv(ctx, lp, iv)) continue;
+        if (analyze_exact_ne_const_iv(ctx, lp, iv)) continue;
+        if (analyze_zero_terminated_unroll_iv(ctx, lp, iv)) continue;
+
+        if (iv.is_upward_lt && (iv.update_is_pos_const_step || iv.update_is_pos_uniform_step)) {
+            analyze_upward_lt_iv(ctx, lp, iv);
+        }
+    }
+    analyze_ring_buffer_counters(ctx);
 }
 
 } // namespace kernelguard

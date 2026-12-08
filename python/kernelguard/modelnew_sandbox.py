@@ -10,6 +10,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import torch
 
 from kernelguard import _kernelguard_cpp as _cpp
+from kernelguard.ptx_engine import PtxRewriterEngine
 from kernelguard.telemetry import (
     FaultReport,
     KG_PERM_NONE,
@@ -358,31 +359,7 @@ def install_inductor_and_dynamo_shims() -> None:
 
 
 def _read_session_cuda_stats(bridge: Any) -> Dict[str, Any]:
-    st = bridge.session_cuda_stats()
-    total_g = int(st.total_global_mem_ops)
-    total_s = int(st.total_shared_mem_ops)
-    total_l = int(st.total_local_mem_ops)
-    ea = int(st.eliminated_static_affine)
-    es = int(st.eliminated_static_shared)
-    el = int(st.eliminated_static_local)
-    ec = int(st.eliminated_coalesced)
-    total_all = total_g + total_s
-    elim_all = ea + es + ec
-    return {
-        "total_global_mem_ops": total_g,
-        "total_shared_mem_ops": total_s,
-        "total_local_mem_ops": total_l,
-        "eliminated_static_affine": ea,
-        "eliminated_static_shared": es,
-        "eliminated_static_local": el,
-        "eliminated_coalesced": ec,
-        "dynamic_fast_checks": int(st.dynamic_fast_checks),
-        "dynamic_scan_checks": int(st.dynamic_scan_checks),
-        "uniform_barriers_kept": int(st.uniform_barriers_kept),
-        "soft_barriers_rewritten": int(st.soft_barriers_rewritten),
-        "instrumented_loop_backedges": int(st.instrumented_loop_backedges),
-        "elimination_ratio": round(elim_all / total_all, 4) if total_all > 0 else 1.0,
-    }
+    return PtxRewriterEngine.stats_to_dict(bridge.session_cuda_stats())
 
 
 def _inject_ptx_cuda_cflags(cflags: List[str], arch_num: str) -> List[str]:

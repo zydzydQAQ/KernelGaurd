@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -21,6 +22,12 @@
 namespace kernelguard {
 
 class SandboxRuntime;
+
+namespace detail {
+struct AtomicDispatchCounters;
+struct TritonSessionRegionCache;
+struct TritonArtifactAccess;
+} // namespace detail
 
 // Real two-adapter seam connecting launchers & Python control plane to either:
 //   (1) live LD_PRELOAD `libkernelguard_hook.so` (`DlSymSessionHookAdapter`), or
@@ -129,11 +136,23 @@ struct PackedKernelArg {
     bool is_ptr = false;
 };
 
-struct DispatchTotals {
-    uint64_t fast = 0;
-    uint64_t watchdog = 0;
-    uint64_t checked = 0;
-    uint64_t precondition_misses = 0;
+struct CudaLaunchOptions {
+    const RewrittenEntryPlan* plan = nullptr;
+    bool extra_param_abi = true;
+    LaunchDims dims{};
+    LaunchPolicy policy{};
+    bool lock_ref = true;
+    uint64_t stream_handle = 0;
+    bool record_timing = true;
+};
+
+struct TritonLaunchOptions {
+    LaunchDims dims{};
+    uint64_t cycle_budget = 20000000ULL;
+    bool lock_ref = true;
+    bool record_timing = false;
+    bool sync_after = true;
+    uint64_t stream_handle = 0;
 };
 
 // Process-wide unified C++ dispatch & Triton timing telemetry (replaces fragmented globals).
@@ -174,32 +193,20 @@ public:
 
     std::pair<double, bool> launch_naked(DriverModule& mod,
                                          const std::string& entry_name,
-                                         const LaunchDims& dims,
                                          const std::vector<PackedKernelArg>& args,
-                                         uint64_t stream_handle = 0,
-                                         bool record_timing = true);
+                                         const CudaLaunchOptions& opts = {});
 
     std::pair<FaultReport, double> launch_guarded(DriverModule& mod,
                                                   const std::string& entry_name,
-                                                  const RewrittenEntryPlan* plan,
-                                                  bool extra_param_abi,
                                                   VmmArena& arena,
-                                                  const LaunchDims& dims,
                                                   const std::vector<PackedKernelArg>& args,
-                                                  const LaunchPolicy& policy,
-                                                  bool lock_ref = true,
-                                                  uint64_t stream_handle = 0,
-                                                  bool record_timing = true);
+                                                  const CudaLaunchOptions& opts = {});
 
     uint64_t launch_async_guarded(DriverModule& mod,
                                   const std::string& entry_name,
-                                  const RewrittenEntryPlan* plan,
-                                  bool extra_param_abi,
                                   VmmArena& arena,
-                                  const LaunchDims& dims,
                                   const std::vector<PackedKernelArg>& args,
-                                  const LaunchPolicy& policy,
-                                  uint64_t stream_handle = 0);
+                                  const CudaLaunchOptions& opts = {});
 
     FaultReport audit_epoch_batch(VmmArena& arena,
                                   const std::vector<uint64_t>& dctx_slots,
@@ -230,6 +237,9 @@ public:
 
     explicit TritonKernelArtifact(std::shared_ptr<CudaDriverPort> driver = nullptr);
     ~TritonKernelArtifact();
+
+    TritonKernelArtifact(const TritonKernelArtifact&) = delete;
+    TritonKernelArtifact& operator=(const TritonKernelArtifact&) = delete;
 
     uint64_t mod_handle = 0;
     uint64_t ctx_sym_dptr = 0;
@@ -273,6 +283,8 @@ public:
                                  SessionHookPort* hook = nullptr);
 
 private:
+    friend struct detail::TritonArtifactAccess;
+
     struct StreamCloneEntry {
         uint64_t mod_handle = 0;
         uint64_t ctx_sym_dptr = 0;
@@ -282,6 +294,11 @@ private:
         uint64_t last_ctx_written = 0;
         uint64_t last_bound_fn = 0;
         uint64_t bound_stream = 0;
+        uint64_t last_sym_epoch = 0;
+        uint64_t last_use_tick = 0;
+        uint64_t last_launch_ev = 0;
+        bool pinned_for_graph = false;
+        uint32_t active_launchers = 0;
     };
 
     struct LazyVariantModule {
@@ -291,14 +308,34 @@ private:
         uint64_t last_ctx_written = 0;
     };
 
+    struct LazyStreamInstance {
+        std::shared_ptr<DriverModule> mod;
+        uint64_t fn = 0;
+        uint64_t sym = 0;
+        uint64_t last_ctx_written = 0;
+        bool pinned_for_graph = false;
+    };
+
     StreamCloneEntry load_clone_unlocked(SessionHookPort* hook);
 
     std::shared_ptr<CudaDriverPort> driver_;
     std::mutex clone_mu_;
-    std::vector<StreamCloneEntry> clones_;
+    // Pointer-stable per-clone storage (StreamTarget holds pointers to last_ctx_written/last_bound_fn).
+    std::deque<StreamCloneEntry> clones_;
     std::unordered_map<uint64_t, size_t> stream_to_clone_;
+    bool has_primary_stream_ = false;
+    uint64_t primary_stream_ = 0;
+    bool primary_pinned_for_graph_ = false;
+    uint64_t primary_sym_epoch_ = 0;
+    uint64_t use_clock_ = 0;
     LazyVariantModule lazy_wd_;
     LazyVariantModule lazy_checked_;
+    std::string lazy_wd_cubin_;
+    std::string lazy_wd_entry_;
+    std::string lazy_chk_cubin_;
+    std::string lazy_chk_entry_;
+    std::unordered_map<uint64_t, LazyStreamInstance> lazy_wd_by_stream_;
+    std::unordered_map<uint64_t, LazyStreamInstance> lazy_chk_by_stream_;
 };
 
 // Pure-C++ Triton guarded launcher backed by CudaDriverPort + SessionHookPort (100% CPU-testable).
@@ -320,28 +357,19 @@ public:
     // Explicit standalone guarded launch + audit against an explicit VmmArena.
     std::pair<FaultReport, double> launch_and_audit(TritonKernelArtifact& artifact,
                                                     VmmArena& arena,
-                                                    const LaunchDims& dims,
                                                     const std::vector<PackedKernelArg>& args,
-                                                    uint64_t cycle_budget,
-                                                    bool lock_ref = true,
-                                                    bool record_timing = false,
-                                                    uint64_t stream_handle = 0);
+                                                    const TritonLaunchOptions& opts = {});
 
     // Naked direct launch (Stage-2 timing).
     double launch_naked_direct(TritonKernelArtifact& artifact,
-                               const LaunchDims& dims,
                                const std::vector<PackedKernelArg>& args,
-                               bool record_timing = false,
-                               bool sync_after = true,
-                               uint64_t stream_handle = 0);
+                               const TritonLaunchOptions& opts = {});
 
     // Async guarded enqueue paired with audit_epoch_batch.
     uint64_t launch_async_guarded(TritonKernelArtifact& artifact,
                                   VmmArena& arena,
-                                  const LaunchDims& dims,
                                   const std::vector<PackedKernelArg>& args,
-                                  uint64_t cycle_budget,
-                                  uint64_t stream_handle = 0);
+                                  const TritonLaunchOptions& opts = {});
 
     FaultReport audit_epoch_batch(VmmArena& arena,
                                   const std::vector<uint64_t>& dctx_slots,
@@ -364,16 +392,9 @@ private:
     uint64_t ev1_ = 0;
     KernelGuardCtx* pinned_hdr_ = nullptr;
 
-    // Epoch-cached session regions for zero-sort launch_in_session hot path
-    uint64_t cached_sess_epoch_ = 0;
-    std::vector<KGRegionDesc> cached_sess_sorted_;
-    uint64_t cached_sess_ref_base_ = 0;
-    uint64_t cached_sess_ref_end_ = 0;
-
-    std::atomic<uint64_t> local_fast_{0};
-    std::atomic<uint64_t> local_wd_{0};
-    std::atomic<uint64_t> local_checked_{0};
-    std::atomic<uint64_t> local_misses_{0};
+    // Epoch-cached session regions & atomic dispatch counters (owned via Pimpl to avoid header clump)
+    std::unique_ptr<detail::TritonSessionRegionCache> sess_region_cache_;
+    std::unique_ptr<detail::AtomicDispatchCounters> local_dispatch_;
 };
 
 // Loads a verified Triton CUBIN module safely (enforcing mid-session H2 token gates).

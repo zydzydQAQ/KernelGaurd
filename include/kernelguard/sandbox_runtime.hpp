@@ -60,12 +60,7 @@ public:
     uint64_t rewritten_module_count() const { return rewritten_modules_.load(); }
     uint64_t intercepted_launch_count() const { return intercepted_launches_.load(); }
 
-    struct DispatchStats {
-        uint64_t fast = 0;
-        uint64_t watchdog = 0;
-        uint64_t checked = 0;
-        uint64_t precondition_misses = 0;
-    };
+    using DispatchStats = DispatchTotals;
     DispatchStats dispatch_stats() const {
         return DispatchStats{
             dispatch_fast_count_.load(std::memory_order_relaxed),

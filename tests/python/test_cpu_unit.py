@@ -66,6 +66,9 @@ def test_pure_cpu_core_modules_import_without_torch_or_triton():
 
         assert "torch" not in sys.modules or sys.modules["torch"] is None
         assert "triton" not in sys.modules or sys.modules["triton"] is None
+        assert tel._cpp is not None
+        assert not hasattr(tel, "_FALLBACK_FAULT_NAMES")
+        assert not hasattr(tel, "_format_agent_feedback_cpu")
 
         names = tel.decode_fault_bitmap(tel.KG_FAULT_GLOBAL_WRITE_OOB | tel.KG_FAULT_TIMEOUT)
         assert names == ["GLOBAL_WRITE_OOB", "INFINITE_LOOP_TIMEOUT"], names
@@ -314,6 +317,64 @@ def test_ptx_rewrite_options_defaults_dead_options_removed_and_to_cpp():
 
     rr_too_big = eng.rewrite(tiny_ptx, PtxRewriteOptions(max_source_bytes=32))
     assert not rr_too_big.success and "PTX Admission Gate" in rr_too_big.error_msg
+
+    # Zero-mem-op kernel must report elimination_ratio == 0.0 (consistent with C++ RewriteStats)
+    empty_ptx = textwrap.dedent("""
+        .version 8.0
+        .target sm_80
+        .address_size 64
+        .visible .entry empty_k() {
+            ret;
+        }
+    """)
+    rr_empty = eng.rewrite(empty_ptx)
+    assert rr_empty.success, rr_empty.error_msg
+    st_empty = PtxRewriterEngine.stats_to_dict(rr_empty.stats)
+    assert st_empty["total_global_mem_ops"] == 0
+    assert st_empty["total_shared_mem_ops"] == 0
+    assert st_empty["elimination_ratio"] == 0.0
+
+
+def test_session_cuda_stats_delegates_to_ptx_stats_to_dict():
+    pytest.importorskip("torch")
+    from kernelguard.modelnew_sandbox import _read_session_cuda_stats
+
+    eng = PtxRewriterEngine(PtxRewriteOptions(enable_sace=True))
+    empty_ptx = textwrap.dedent("""
+        .version 8.0
+        .target sm_80
+        .address_size 64
+        .visible .entry empty_k() {
+            ret;
+        }
+    """)
+    mem_ptx = textwrap.dedent("""
+        .version 8.0
+        .target sm_80
+        .address_size 64
+        .visible .entry store_k(.param .u64 p_out) {
+            .reg .b64 %rd<2>;
+            ld.param.u64 %rd1, [p_out];
+            st.global.u32 [%rd1], 1;
+            ret;
+        }
+    """)
+
+    class _FakeBridge:
+        def __init__(self, stats: Any) -> None:
+            self._stats = stats
+
+        def session_cuda_stats(self) -> Any:
+            return self._stats
+
+    for ptx_src, expect_zero_ratio in ((empty_ptx, True), (mem_ptx, False)):
+        rr = eng.rewrite(ptx_src)
+        assert rr.success, rr.error_msg
+        got = _read_session_cuda_stats(_FakeBridge(rr.stats))
+        expected = PtxRewriterEngine.stats_to_dict(rr.stats)
+        assert got == expected
+        if expect_zero_ratio:
+            assert got["elimination_ratio"] == 0.0
 
 
 # =============================================================================

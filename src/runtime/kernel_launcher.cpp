@@ -1,5 +1,6 @@
 #include "kernelguard/kernel_launcher.hpp"
 #include "kernelguard/sandbox_runtime.hpp"
+#include "triton_runtime_internal.hpp"
 
 #include <dlfcn.h>
 
@@ -510,10 +511,7 @@ private:
 // ============================================================================
 // Process-wide unified launcher dispatch, Triton timing, and session globals
 // ============================================================================
-std::atomic<uint64_t> g_dispatch_fast{0};
-std::atomic<uint64_t> g_dispatch_watchdog{0};
-std::atomic<uint64_t> g_dispatch_checked{0};
-std::atomic<uint64_t> g_dispatch_misses{0};
+detail::AtomicDispatchCounters g_launcher_dispatch;
 
 struct TimingEventPair {
     uint64_t ev0 = 0;
@@ -533,9 +531,9 @@ std::atomic<int> g_triton_guard_active{0};
 std::atomic<uint64_t> g_triton_session_launches{0};
 
 struct PackedKernelParams {
-    uint64_t s64_stack[65];
-    uint32_t s32_stack[65];
-    void* kp_stack[65];
+    uint64_t s64_stack[65] = {};
+    uint32_t s32_stack[65] = {};
+    void* kp_stack[66] = {};
     std::vector<uint64_t> s64_heap;
     std::vector<uint32_t> s32_heap;
     std::vector<void*> kp_heap;
@@ -549,12 +547,14 @@ struct PackedKernelParams {
         uint32_t* s32 = s32_stack;
         void** kp = kp_stack;
         if (count > 65) {
-            s64_heap.resize(count);
-            s32_heap.resize(count);
-            kp_heap.resize(count);
+            s64_heap.assign(count, 0ULL);
+            s32_heap.assign(count, 0u);
+            kp_heap.assign(count + 1, nullptr);
             s64 = s64_heap.data();
             s32 = s32_heap.data();
             kp = kp_heap.data();
+        } else {
+            kp[count] = nullptr;
         }
         for (size_t i = 0; i < n; ++i) {
             if (args[i].is_ptr || args[i].byte_width >= 8u) {
@@ -632,9 +632,9 @@ void DriverModule::launch(const std::string& func_name,
         drv_->func_set_max_dynamic_smem(fn, shared_mem_bytes);
     }
     const size_t n = args.size();
-    uint64_t s64_stack[64];
-    uint32_t s32_stack[64];
-    void* ptrs_stack[64];
+    uint64_t s64_stack[64] = {};
+    uint32_t s32_stack[64] = {};
+    void* ptrs_stack[65] = {};
     std::vector<uint64_t> s64_heap;
     std::vector<uint32_t> s32_heap;
     std::vector<void*> ptrs_heap;
@@ -642,9 +642,9 @@ void DriverModule::launch(const std::string& func_name,
     uint32_t* s32 = s32_stack;
     void** ptrs = ptrs_stack;
     if (n > 64) {
-        s64_heap.resize(n);
-        s32_heap.resize(n);
-        ptrs_heap.resize(n);
+        s64_heap.assign(n, 0ULL);
+        s32_heap.assign(n, 0u);
+        ptrs_heap.assign(n + 1, nullptr);
         s64 = s64_heap.data();
         s32 = s32_heap.data();
         ptrs = ptrs_heap.data();
@@ -679,32 +679,15 @@ void DriverModule::launch(const std::string& func_name,
 // Unified Dispatch Telemetry, Triton Timing Events & Session State
 // ============================================================================
 void record_launcher_dispatch(DispatchTier tier, bool precond_miss) {
-    if (precond_miss) {
-        g_dispatch_misses.fetch_add(1, std::memory_order_relaxed);
-    }
-    if (tier == DispatchTier::Watchdog) {
-        g_dispatch_watchdog.fetch_add(1, std::memory_order_relaxed);
-    } else if (tier == DispatchTier::Checked) {
-        g_dispatch_checked.fetch_add(1, std::memory_order_relaxed);
-    } else {
-        g_dispatch_fast.fetch_add(1, std::memory_order_relaxed);
-    }
+    g_launcher_dispatch.record(tier, precond_miss);
 }
 
 DispatchTotals get_launcher_dispatch_stats() {
-    return DispatchTotals{
-        g_dispatch_fast.load(std::memory_order_relaxed),
-        g_dispatch_watchdog.load(std::memory_order_relaxed),
-        g_dispatch_checked.load(std::memory_order_relaxed),
-        g_dispatch_misses.load(std::memory_order_relaxed),
-    };
+    return g_launcher_dispatch.snapshot();
 }
 
 void reset_launcher_dispatch_stats() {
-    g_dispatch_fast.store(0, std::memory_order_relaxed);
-    g_dispatch_watchdog.store(0, std::memory_order_relaxed);
-    g_dispatch_checked.store(0, std::memory_order_relaxed);
-    g_dispatch_misses.store(0, std::memory_order_relaxed);
+    g_launcher_dispatch.reset();
 }
 
 void reset_triton_timing_events(CudaDriverPort* drv) {
@@ -836,10 +819,11 @@ void CudaKernelRunner::ensure_resources() {
 
 std::pair<double, bool> CudaKernelRunner::launch_naked(DriverModule& mod,
                                                        const std::string& entry_name,
-                                                       const LaunchDims& dims,
                                                        const std::vector<PackedKernelArg>& args,
-                                                       uint64_t stream_handle,
-                                                       bool record_timing) {
+                                                       const CudaLaunchOptions& opts) {
+    const LaunchDims& dims = opts.dims;
+    const uint64_t stream_handle = opts.stream_handle;
+    const bool record_timing = opts.record_timing;
     CudaDriverPort& drv = driver_ ? *driver_ : mod.driver();
     PackedKernelParams kp;
     kp.pack(args);
@@ -900,15 +884,16 @@ std::pair<double, bool> CudaKernelRunner::launch_naked(DriverModule& mod,
 
 std::pair<FaultReport, double> CudaKernelRunner::launch_guarded(DriverModule& mod,
                                                                 const std::string& entry_name,
-                                                                const RewrittenEntryPlan* plan,
-                                                                bool extra_param_abi,
                                                                 VmmArena& arena,
-                                                                const LaunchDims& dims,
                                                                 const std::vector<PackedKernelArg>& args,
-                                                                const LaunchPolicy& policy,
-                                                                bool lock_ref,
-                                                                uint64_t stream_handle,
-                                                                bool record_timing) {
+                                                                const CudaLaunchOptions& opts) {
+    const RewrittenEntryPlan* plan = opts.plan;
+    const bool extra_param_abi = opts.extra_param_abi;
+    const LaunchDims& dims = opts.dims;
+    const LaunchPolicy& policy = opts.policy;
+    const bool lock_ref = opts.lock_ref;
+    const uint64_t stream_handle = opts.stream_handle;
+    const bool record_timing = opts.record_timing;
     if (!driver_) {
         driver_ = arena.driver_ptr() ? arena.driver_ptr() : detail::shared_default_driver_port();
     }
@@ -1087,13 +1072,14 @@ std::pair<FaultReport, double> CudaKernelRunner::launch_guarded(DriverModule& mo
 
 uint64_t CudaKernelRunner::launch_async_guarded(DriverModule& mod,
                                                 const std::string& entry_name,
-                                                const RewrittenEntryPlan* plan,
-                                                bool extra_param_abi,
                                                 VmmArena& arena,
-                                                const LaunchDims& dims,
                                                 const std::vector<PackedKernelArg>& args,
-                                                const LaunchPolicy& policy,
-                                                uint64_t stream_handle) {
+                                                const CudaLaunchOptions& opts) {
+    const RewrittenEntryPlan* plan = opts.plan;
+    const bool extra_param_abi = opts.extra_param_abi;
+    const LaunchDims& dims = opts.dims;
+    const LaunchPolicy& policy = opts.policy;
+    const uint64_t stream_handle = opts.stream_handle;
     if (!driver_) {
         driver_ = arena.driver_ptr() ? arena.driver_ptr() : detail::shared_default_driver_port();
     }

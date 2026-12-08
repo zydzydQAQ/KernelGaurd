@@ -33,6 +33,7 @@ private:
     uint64_t sandbox_green_ctx_ = 0;
     uint64_t primary_stream_ = 0;
     uint64_t sandbox_stream_ = 0;
+    uint64_t retained_primary_ctx_ = 0;
 };
 
 std::string ipc_get_mem_handle(uint64_t dev_ptr);

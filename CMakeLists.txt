@@ -188,8 +188,12 @@ if(KG_ENABLE_CUDA)
             endif()
         endif()
         if(pybind11_FOUND)
-            pybind11_add_module(_kernelguard_cpp src/bindings/pybind_module.cpp)
-            target_include_directories(_kernelguard_cpp PRIVATE include src/runtime)
+            pybind11_add_module(_kernelguard_cpp
+                src/bindings/pybind_module.cpp
+                src/bindings/py_arg_marshal.cpp
+                src/bindings/py_triton_bridge.cpp
+            )
+            target_include_directories(_kernelguard_cpp PRIVATE include src/runtime src/bindings)
             target_compile_options(_kernelguard_cpp PRIVATE ${KG_STRICT_WARNINGS})
             target_link_libraries(_kernelguard_cpp PRIVATE kernelguard_vmm ${KG_CUDA_DRIVER_LIB})
             set_target_properties(_kernelguard_cpp PROPERTIES

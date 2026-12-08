@@ -172,6 +172,14 @@ struct LaunchPolicy {
     uint64_t wall_timeout_ns = 0ULL; // 0 => derived dynamically from cycle_budget
 };
 
+// Unified 3-tier SACE dispatch telemetry counters shared across runtime and launchers
+struct DispatchTotals {
+    uint64_t fast = 0;
+    uint64_t watchdog = 0;
+    uint64_t checked = 0;
+    uint64_t precondition_misses = 0;
+};
+
 // Unified post-launch audit report shared across C++ and Python sandboxes
 struct FaultReport {
     uint32_t fault_bitmap = 0;
