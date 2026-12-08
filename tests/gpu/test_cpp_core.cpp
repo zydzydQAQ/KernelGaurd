@@ -847,8 +847,12 @@ $WAIT_LOOP:
 )";
     auto rr_hop = rewrite_ptx(hopper_ptx);
     KG_REQUIRE(rr_hop.success, "Hopper sm_90a rewrite failed: " + rr_hop.error_msg);
+#if defined(CUDA_VERSION) && CUDA_VERSION >= 12070
     ScopedTempDir tmp;
     assemble_with_ptxas(tmp, env.ptxas, rr_hop.rewritten_ptx, "sm_90a", "hopper_sm90a");
+#else
+    std::cout << "  [Note: skipping PTX 8.7 cp.async.bulk.shared::cta ptxas assembly on CUDA < 12.7]" << std::endl;
+#endif
     std::cout << "[Test 10: Soft Device Assert/Trap + Partial-CTA bar.sync + Hopper sm_90a ptxas] PASS!" << std::endl;
 }
 
@@ -1421,7 +1425,7 @@ void test_14_roadmap_soundness_regressions(const GpuTestEnv& env) {
 
     // 14c: Hopper sm_90a WGMMA trans+swizzle fail-closed by default + experimental ptxas offline assembly
     const std::string wg_ptx = R"(
-.version 8.7
+.version 8.5
 .target sm_90a
 .address_size 64
 .visible .entry wgmma_swz_k(.param .u64 da, .param .u64 db, .param .u64 out) {

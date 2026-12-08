@@ -175,6 +175,7 @@ struct HookControlApi {
 
     // Interposed CUDA Runtime / Driver symbols resolved via RTLD_DEFAULT
     void** (*reg_fatbin)(void*) = nullptr;
+    void (*reg_fatbin_end)(void**) = nullptr;
     void (*unreg_fatbin)(void**) = nullptr;
     void (*reg_func)(void**, const char*, char*, const char*, int, void*, void*, void*, void*, int*) = nullptr;
     int (*cuda_launch)(const void*, dim3, dim3, void**, size_t, void*) = nullptr;
@@ -280,6 +281,7 @@ struct HookControlApi {
         a.vmm_pending_free_count = resolve_sym<decltype(a.vmm_pending_free_count)>("kg_hook_vmm_pending_free_count", false);
 
         a.reg_fatbin = resolve_sym<decltype(a.reg_fatbin)>("__cudaRegisterFatBinary");
+        a.reg_fatbin_end = resolve_sym<decltype(a.reg_fatbin_end)>("__cudaRegisterFatBinaryEnd", false);
         a.unreg_fatbin = resolve_sym<decltype(a.unreg_fatbin)>("__cudaUnregisterFatBinary");
         a.reg_func = resolve_sym<decltype(a.reg_func)>("__cudaRegisterFunction");
         a.cuda_launch = resolve_sym<decltype(a.cuda_launch)>("cudaLaunchKernel");
@@ -370,6 +372,7 @@ struct HookTestEnv {
 struct ScopedFatbinKernel {
     const HookControlApi& api;
     std::vector<uint8_t> fb_raw;
+    std::vector<char> dev_name;
     struct FatBinWrapper {
         uint32_t magic;
         uint32_t version;
@@ -380,14 +383,21 @@ struct ScopedFatbinKernel {
     void** fb_handle = nullptr;
 
     ScopedFatbinKernel(const HookControlApi& a, const std::string& ptx, const std::string& kernel_name, int stub_id)
-        : api(a), fb_raw(wrap_ptx_as_fatbin(ptx)), host_stub(stub_id) {
-        wrapper = FatBinWrapper{0x466243B1u, 1u, fb_raw.data(), nullptr};
-        std::vector<char> dev_name(kernel_name.begin(), kernel_name.end());
+        : api(a),
+          fb_raw(wrap_ptx_as_fatbin(ptx)),
+          dev_name(kernel_name.begin(), kernel_name.end()),
+          host_stub(stub_id) {
         dev_name.push_back('\0');
+        wrapper = FatBinWrapper{0x466243B1u, 1u, fb_raw.data(), nullptr};
         api.set_capture_fatbins(1);
         fb_handle = api.reg_fatbin(&wrapper);
+        // Keep dev_name alive for the entire fatbin registration lifetime:
+        // cudart stores raw deviceFun/deviceName pointers without copying them.
         api.reg_func(fb_handle, reinterpret_cast<const char*>(&host_stub), dev_name.data(),
-                     kernel_name.c_str(), -1, nullptr, nullptr, nullptr, nullptr, nullptr);
+                     dev_name.data(), -1, nullptr, nullptr, nullptr, nullptr, nullptr);
+        // Complete the CUDA 10.1+ fatbin registration sequence so libcudart finalizes
+        // its internal registration table before a later __cudaUnregisterFatBinary().
+        if (api.reg_fatbin_end) api.reg_fatbin_end(fb_handle);
         api.set_capture_fatbins(0);
     }
 
