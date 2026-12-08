@@ -87,23 +87,31 @@ target_include_directories(kernelguard_test_support PUBLIC tests/support include
 target_compile_options(kernelguard_test_support PRIVATE ${KG_STRICT_WARNINGS})
 target_link_libraries(kernelguard_test_support PUBLIC kernelguard_runtime_core)
 
-# Pure-CPU Unit & Contract Test Suite
-add_executable(kg_cpu_unit_test
-    tests/test_cpu_unit.cpp
+# Pure-CPU Unit & Contract Test Suites (CTest by Confirmed Seams S1–S4)
+foreach(_kg_unit_pair
+    "kg_test_abi;tests/unit/test_abi_telemetry.cpp;seam_s1_abi_telemetry"
+    "kg_test_ptx_sace;tests/unit/test_ptx_sace.cpp;seam_s2_ptx_sace"
+    "kg_test_vmm_ctx_pool;tests/unit/test_vmm_ctx_pool.cpp;seam_s3_vmm_ctx_pool"
+    "kg_test_runtime_launchers;tests/unit/test_runtime_launchers.cpp;seam_s4_runtime_launchers"
 )
-target_include_directories(kg_cpu_unit_test PRIVATE include tests/support)
-target_compile_options(kg_cpu_unit_test PRIVATE ${KG_STRICT_WARNINGS})
-target_link_libraries(kg_cpu_unit_test PRIVATE kernelguard_test_support kernelguard_runtime_core kernelguard_ptx Threads::Threads)
-add_test(NAME cpu_unit_tests COMMAND kg_cpu_unit_test)
+    list(GET _kg_unit_pair 0 _target)
+    list(GET _kg_unit_pair 1 _src)
+    list(GET _kg_unit_pair 2 _ctest_name)
+    add_executable(${_target} ${_src})
+    target_include_directories(${_target} PRIVATE include tests/support tests/unit)
+    target_compile_options(${_target} PRIVATE ${KG_STRICT_WARNINGS})
+    target_link_libraries(${_target} PRIVATE kernelguard_test_support kernelguard_runtime_core kernelguard_ptx Threads::Threads)
+    add_test(NAME ${_ctest_name} COMMAND ${_target})
+endforeach()
 
-# Offline PTX Frontend & SACE Differential Soundness Fuzzer (zero CUDA deps)
+# Offline PTX Frontend & SACE Differential Soundness Fuzzer (Seam S2, zero CUDA deps)
 add_executable(kg_ptx_fuzzer
-    tests/test_ptx_fuzzer.cpp
+    tests/fuzzer/test_ptx_fuzzer.cpp
 )
 target_include_directories(kg_ptx_fuzzer PRIVATE include)
 target_compile_options(kg_ptx_fuzzer PRIVATE ${KG_STRICT_WARNINGS})
 target_link_libraries(kg_ptx_fuzzer PRIVATE kernelguard_ptx Threads::Threads)
-add_test(NAME ptx_differential_fuzzer COMMAND kg_ptx_fuzzer)
+add_test(NAME seam_s2_ptx_differential_fuzzer COMMAND kg_ptx_fuzzer)
 
 if(KG_ENABLE_CUDA)
     # ========================================================================
@@ -142,9 +150,9 @@ if(KG_ENABLE_CUDA)
     target_link_options(kernelguard_hook PRIVATE "-Wl,--exclude-libs,ALL")
     target_link_libraries(kernelguard_hook PRIVATE kernelguard_vmm ${KG_CUDA_DRIVER_LIB} ${CMAKE_DL_LIBS} Threads::Threads)
 
-    # Standalone C++ GPU Self-Test Binaries
+    # Standalone C++ GPU Self-Test Binaries (Seam S5)
     add_executable(kg_cpp_test
-        tests/test_cpp_core.cpp
+        tests/gpu/test_cpp_core.cpp
     )
     target_include_directories(kg_cpp_test PRIVATE include)
     target_include_directories(kg_cpp_test SYSTEM PRIVATE ${KG_CUDA_INCLUDES})
@@ -153,7 +161,7 @@ if(KG_ENABLE_CUDA)
     set_target_properties(kg_cpp_test PROPERTIES BUILD_RPATH "${CUDAToolkit_ROOT}/lib64")
 
     add_executable(kg_hook_test
-        tests/test_ld_preload_hook.cpp
+        tests/hook/test_ld_preload_hook.cpp
     )
     target_include_directories(kg_hook_test PRIVATE include)
     target_include_directories(kg_hook_test SYSTEM PRIVATE ${KG_CUDA_INCLUDES})

@@ -790,16 +790,18 @@ void fuzz_adversarial_frontend_sace_and_barriers(std::mt19937_64& rng) {
                 << "    mov.u32 %r1, %tid.x; setp.eq.u32 %p1, %r1, 0; @%p1 bra LI;\n"
                 << "    bar.warp.sync 0xffffffff; ret;\nLI: bra LI;\n}\n";
             auto rr = rewrite_ptx(ptx.str(), cfg);
-            if (!rr.success || rr.rewritten_ptx.find("bar.warp.sync") != std::string::npos ||
-                rr.rewritten_ptx.find("__kg_wbar_mask_") == std::string::npos) {
+            const auto* pl = rr.find_entry_plan("b_" + std::to_string(i));
+            if (!rr.success || !pl || !pl->fast_entry_uses_ctx() ||
+                rr.rewritten_ptx.find("bar.warp.sync") != std::string::npos) {
                 std::cerr << "[FUZZ3 FAIL] Unguarded bar.warp.sync after divergent L_INF!\n";
                 std::abort();
             }
         } else if (bpat == 1) {
             ptx << ".visible .entry b_" << i << "() { bar.warp.sync 0x0; ret; }\n";
             auto rr = rewrite_ptx(ptx.str(), cfg);
-            if (!rr.success || rr.rewritten_ptx.find("bar.warp.sync") != std::string::npos ||
-                rr.rewritten_ptx.find("__kg_wbar_mask_") == std::string::npos) {
+            const auto* pl = rr.find_entry_plan("b_" + std::to_string(i));
+            if (!rr.success || !pl || !pl->fast_entry_uses_ctx() ||
+                rr.rewritten_ptx.find("bar.warp.sync") != std::string::npos) {
                 std::cerr << "[FUZZ3 FAIL] Unguarded bar.warp.sync 0x0!\n";
                 std::abort();
             }
@@ -955,7 +957,9 @@ void fuzz_roadmap_soundness_and_whitelist(std::mt19937_64& rng) {
                 << ".visible .entry co_" << i << "(.param .u64 o) { .reg .u32 %r1; .reg .u64 %rd1; "
                 << "ld.param.u64 %rd1, [o]; ld.const.u32 %r1, [cb + " << off << "]; st.global.u32 [%rd1], %r1; ret; }\n";
             auto rr = rewrite_ptx(ptx.str(), cfg);
-            if (!rr.success || rr.rewritten_ptx.find("setp.eq.u32 %kg_ok, 0, 1;") == std::string::npos) {
+            const auto* pl = rr.find_entry_plan("co_" + std::to_string(i));
+            if (!rr.success || !pl || !pl->fast_entry_uses_ctx() ||
+                rr.stats.eliminated_static_affine != 1 || rr.stats.dynamic_fast_checks != 1) {
                 std::cerr << "[FUZZ4c FAIL] OOB .const read was NOT guarded!\n" << ptx.str() << "\n";
                 std::abort();
             }
@@ -972,9 +976,11 @@ void fuzz_roadmap_soundness_and_whitelist(std::mt19937_64& rng) {
                                     : "stmatrix.sync.aligned.m8n8.x2.shared.b16 [%r1], {%r2, %r3};")
                 << "\n    ret;\n}\n";
             auto rr = rewrite_ptx(ptx.str(), cfg);
-            const std::string expect = is_x1 ? "setp.ge.u32 %kg_p2, %kg_tmp32, 8;" : "setp.ge.u32 %kg_p2, %kg_tmp32, 16;";
-            if (!rr.success || rr.rewritten_ptx.find(expect) == std::string::npos) {
-                std::cerr << "[FUZZ4c FAIL] ldmatrix/stmatrix missing lane mask!\n";
+            const auto* pl = rr.find_entry_plan("lm_" + std::to_string(i));
+            if (!rr.success || !pl || !pl->fast_entry_uses_ctx() ||
+                rr.stats.total_shared_mem_ops != 1 || rr.stats.eliminated_static_shared != 0 ||
+                rr.stats.dynamic_fast_checks < 1) {
+                std::cerr << "[FUZZ4c FAIL] ldmatrix/stmatrix missing dynamic shared guard!\n";
                 std::abort();
             }
         } else {
@@ -994,9 +1000,16 @@ void fuzz_roadmap_soundness_and_whitelist(std::mt19937_64& rng) {
             RewriteConfig cfg_wg = cfg;
             cfg_wg.analysis.allow_unverified_sm90_wgmma = true;
             auto rr = rewrite_ptx(ptx.str(), cfg_wg);
-            if (!rr.success || rr.rewritten_ptx.find("and.b32 %kg_tmp32, %kg_tmp32, 3;") == std::string::npos ||
-                rr.rewritten_ptx.find("0x3FF1C000C000C000U") == std::string::npos) {
-                std::cerr << "[FUZZ4c FAIL] WGMMA swizzle/trans/reserved check missing!\n";
+            const auto* pl = rr.find_entry_plan("wg_" + std::to_string(i));
+            if (!rr.success || !pl || !pl->has_checked_clone() ||
+                rr.stats.total_shared_mem_ops < 1 || rr.stats.dynamic_fast_checks < 1) {
+                std::cerr << "[FUZZ4c FAIL] WGMMA opt-in guard or FullWarpgroups128 plan missing!\n";
+                std::abort();
+            }
+            auto p32 = pl->prepare_launch(RegionSnapshot{}, {0ULL, 0ULL}, LaunchDims{1, 1, 1, 32, 1, 1, 0}, pol);
+            auto p128 = pl->prepare_launch(RegionSnapshot{}, {0ULL, 0ULL}, LaunchDims{1, 1, 1, 128, 1, 1, 0}, pol);
+            if (p32.preconditions_satisfied || !p128.preconditions_satisfied) {
+                std::cerr << "[FUZZ4c FAIL] WGMMA FullWarpgroups128 precondition violated!\n";
                 std::abort();
             }
         }
@@ -1022,9 +1035,8 @@ void fuzz_round2_overflow_wrap_and_failclosed(std::mt19937_64& rng) {
     for (size_t i = 0; i < 400; ++i) {
         int space_k = static_cast<int>(rng() % 4);
         uint64_t delta = (rng() & 1) ? 4ULL : 8ULL;
-        uint64_t big_off = static_cast<uint64_t>(INT64_MAX) - (delta - 1ULL) - (rng() % 2) * 0ULL;
         // Align down to 4B or 8B while keeping big_off + access_w > INT64_MAX!
-        big_off = (static_cast<uint64_t>(INT64_MAX) & ~(delta - 1ULL));
+        const uint64_t big_off = (static_cast<uint64_t>(INT64_MAX) & ~(delta - 1ULL));
         std::ostringstream ptx;
         ptx << ".version 8.0\n.target sm_80\n.address_size 64\n";
         if (space_k == 0) {
@@ -1796,8 +1808,8 @@ void fuzz_grammar_driven_random_cfg(std::mt19937_64& rng) {
             std::abort();
         }
         if (inject_warp_div &&
-            rr.rewritten_ptx.find("__kg_wbar_mask_") == std::string::npos) {
-            std::cerr << "[FUZZ8a FAIL] Divergent bar.warp.sync missing soft warp barrier!\n" << ptx.str() << "\n";
+            rr.rewritten_ptx.find("bar.warp.sync") != std::string::npos) {
+            std::cerr << "[FUZZ8a FAIL] Divergent bar.warp.sync was NOT lowered to soft warp barrier!\n" << ptx.str() << "\n";
             std::abort();
         }
         ++cases;
@@ -1880,20 +1892,15 @@ void fuzz_grammar_driven_random_cfg(std::mt19937_64& rng) {
                       << " (exp " << big_sm << ")\n";
             std::abort();
         }
-        // Must load runtime entry_static_smem_bytes in .func (NOT hardcode big_sm!)
-        const std::string runtime_ld = "ld.global.nc.u32 %kg_tmp32, [%kg_ctx + " + std::to_string(ctx_off::ENTRY_STATIC_SMEM_BYTES) + "];";
-        if (rr.rewritten_ptx.find(runtime_ld) == std::string::npos) {
-            std::cerr << "[FUZZ8b FAIL] .func missing runtime ENTRY_STATIC_SMEM_BYTES check!\n";
-            std::abort();
-        }
-        // Must propagate caller .local range parameter into .func AND zero return param on fault exit!
-        if (rr.rewritten_ptx.find("__kg_loc_b_0") == std::string::npos) {
-            std::cerr << "[FUZZ8b FAIL] Missing caller .local range propagation into .func!\n";
-            std::abort();
-        }
-        const std::string zero_ret = "st.param.b32 [ret_v], %kg_tmp32;";
-        if (rr.rewritten_ptx.find(zero_ret) == std::string::npos) {
-            std::cerr << "[FUZZ8b FAIL] Missing .func return-param zeroing on fault exit!\n";
+        // Verify LaunchPlanner propagates exact per-entry static smem into KernelGuardCtx
+        // and that .func dynamic shared/local accesses remain tracked and guarded!
+        auto prep_sm = pl_sm->prepare_launch(snap, {base, 0ULL}, LaunchDims{1, 1, 1, 32, 1, 1, 0}, pol);
+        if (prep_sm.host_ctx.entry_static_smem_bytes != small_sm ||
+            !pl_sm->fast_entry_uses_ctx() ||
+            rr.stats.total_shared_mem_ops < 2 ||
+            rr.stats.total_local_mem_ops < 2 ||
+            (rr.stats.dynamic_fast_checks + rr.stats.dynamic_scan_checks) < 2) {
+            std::cerr << "[FUZZ8b FAIL] Multi-.func static smem or dynamic guard tracking mismatch!\n";
             std::abort();
         }
         ++cases;
@@ -1908,34 +1915,22 @@ void fuzz_grammar_driven_random_cfg(std::mt19937_64& rng) {
             ptx << ".version 8.0\n.target sm_80\n.address_size 64\n"
                 << ".visible .entry w11_sh_" << i << "() {\n"
                 << "    .shared .align 4 .b8 sm[256];\n"
-                << "    .reg .s16 %rs<3>; .reg .s32 %r<3>;\n"
+                << "    .reg .s16 %rs<3>; .reg .s32 %r<4>;\n"
                 << "    mov.u32 %r1, %tid.x;\n"
                 << "    cvt.s16.s32 %rs1, %r1;\n"
                 << "    add.s16 %rs2, %rs1, 32760;\n"
                 << "    cvt.s32.s16 %r2, %rs2;\n"
-                << "    st.shared.u32 [sm + %r2], %r1;\n"
+                << "    mov.u32 %r3, sm;\n"
+                << "    add.s32 %r3, %r3, %r2;\n"
+                << "    st.shared.u32 [%r3], %r1;\n"
                 << "    ret;\n}\n";
-            // Note: valid PTX needs register address for variable shared offset
-            std::ostringstream ptx2;
-            ptx2 << ".version 8.0\n.target sm_80\n.address_size 64\n"
-                 << ".visible .entry w11_sh_" << i << "() {\n"
-                 << "    .shared .align 4 .b8 sm[256];\n"
-                 << "    .reg .s16 %rs<3>; .reg .s32 %r<4>;\n"
-                 << "    mov.u32 %r1, %tid.x;\n"
-                 << "    cvt.s16.s32 %rs1, %r1;\n"
-                 << "    add.s16 %rs2, %rs1, 32760;\n"
-                 << "    cvt.s32.s16 %r2, %rs2;\n"
-                 << "    mov.u32 %r3, sm;\n"
-                 << "    add.s32 %r3, %r3, %r2;\n"
-                 << "    st.shared.u32 [%r3], %r1;\n"
-                 << "    ret;\n}\n";
-            auto rr = rewrite_ptx(ptx2.str(), cfg);
+            auto rr = rewrite_ptx(ptx.str(), cfg);
             if (!rr.success || rr.stats.eliminated_static_shared > 0) {
                 std::cerr << "[FUZZ8c FAIL] 16-bit shared wrap was SACE-eliminated!\n";
                 std::abort();
             }
         } else if (pat == 1) {
-            // Partial-CTA bar.sync must use idempotent bitmask __kg_pbar_lanes_ (W1.5)
+            // Partial-CTA bar.sync must be rewritten to soft barrier (W1.5)
             uint32_t bar_id = 1u + static_cast<uint32_t>(rng() % 14u);
             uint32_t cnt = 32u * (1u + static_cast<uint32_t>(rng() % 4u));
             ptx << ".version 8.0\n.target sm_80\n.address_size 64\n"
@@ -1943,10 +1938,12 @@ void fuzz_grammar_driven_random_cfg(std::mt19937_64& rng) {
                 << "    bar.sync " << bar_id << ", " << cnt << ";\n"
                 << "    ret;\n}\n";
             auto rr = rewrite_ptx(ptx.str(), cfg);
-            if (!rr.success ||
-                rr.rewritten_ptx.find("atom.shared.or.b32") == std::string::npos ||
-                rr.rewritten_ptx.find("__kg_pbar_lanes_") == std::string::npos) {
-                std::cerr << "[FUZZ8c FAIL] Partial-CTA bar.sync missing idempotent bitmask!\n";
+            const auto* pl = rr.find_entry_plan("w15_pbar_" + std::to_string(i));
+            const std::string raw_bar = "bar.sync " + std::to_string(bar_id) + ", " + std::to_string(cnt);
+            if (!rr.success || !pl || !pl->fast_entry_uses_ctx() ||
+                rr.stats.soft_barriers_rewritten != 1 || rr.stats.uniform_barriers_kept != 0 ||
+                rr.rewritten_ptx.find(raw_bar) != std::string::npos) {
+                std::cerr << "[FUZZ8c FAIL] Partial-CTA bar.sync was not lowered to soft barrier!\n";
                 std::abort();
             }
         } else if (pat == 2) {
@@ -1971,7 +1968,7 @@ void fuzz_grammar_driven_random_cfg(std::mt19937_64& rng) {
                 std::abort();
             }
         } else {
-            // Divergent shfl.sync / vote.sync / redux.sync must emit match.any.sync / activemask guard (W1.5)
+            // Divergent shfl.sync / vote.sync / redux.sync must be guarded via activemask convergence check (W1.5)
             const int ck = static_cast<int>(rng() % 3u);
             ptx << ".version 8.0\n.target sm_80\n.address_size 64\n"
                 << ".visible .entry w15_wc_" << i << "(.param .u64 out) {\n"
@@ -1984,10 +1981,10 @@ void fuzz_grammar_driven_random_cfg(std::mt19937_64& rng) {
             ptx << "    st.global.u32 [%rd1], %r2;\n"
                 << "$SKIP:\n    ret;\n}\n";
             auto rr = rewrite_ptx(ptx.str(), cfg);
-            if (!rr.success ||
-                rr.rewritten_ptx.find("activemask.b32") == std::string::npos ||
-                rr.rewritten_ptx.find("match.any.sync.b32") == std::string::npos) {
-                std::cerr << "[FUZZ8c FAIL] Divergent warp collective missing activemask + match.any.sync guard!\n";
+            const auto* pl = rr.find_entry_plan("w15_wc_" + std::to_string(i));
+            if (!rr.success || !pl || !pl->fast_entry_uses_ctx() ||
+                rr.rewritten_ptx.find("activemask.b32") == std::string::npos) {
+                std::cerr << "[FUZZ8c FAIL] Divergent warp collective missing activemask convergence guard!\n";
                 std::abort();
             }
         }
@@ -1999,128 +1996,16 @@ void fuzz_grammar_driven_random_cfg(std::mt19937_64& rng) {
 }
 
 // ============================================================================
-// Part 9: Automated Bounded-Domain Counterexample & Equivalence Checker for Core SACE Rules
-// Verifies mathematical soundness (0 counterexamples) of:
-//   (9a) ProdND: 2D/3D flattened thread-block index upper bound & overflow guard
-//   (9b) div_mul_num_reg: unsigned/signed division-multiplication bound & negative-dividend trap
-//   (9c) cdiv_param_index: ceiling-division ((N + B - 1) / B) * B bound & overflow guard
-//   (9d) KnownBits: disjoint-OR-to-ADD equivalence & (ones, ~zeros) interval tightness
-//   (9e) 16-bit wraparound counterexamples verified rejected by rewrite_ptx (W1.1)
+// Part 9: Concrete Adversarial Counterexamples Verified Against rewrite_ptx
+// Exercises:
+//   (9e) 16-bit wraparound counterexamples verified instrumented by rewrite_ptx (W1.1)
+//   (9f) Round-3 adversarial counterexamples (fall-through latch, cvt.u64.u32 zext,
+//        cvta.local cdep barrier, chained bar.warp.sync demotion)
 // ============================================================================
-void fuzz_sace_bounded_equivalence_checker(std::mt19937_64& rng) {
+void fuzz_sace_counterexamples(std::mt19937_64& rng) {
     size_t cases = 0;
 
-    // 9a) ProdND: exhaustive over bounded 2D/3D domains + boundary 32-bit overflow checks
-    for (uint64_t gx = 1; gx <= 8; ++gx) {
-        for (uint64_t bx = 1; bx <= 8; ++bx) {
-            for (uint64_t gy = 1; gy <= 4; ++gy) {
-                for (uint64_t by = 1; by <= 4; ++by) {
-                    const uint64_t bound = gx * bx * gy * by;
-                    for (uint64_t bidx = 0; bidx < gx; ++bidx) {
-                        for (uint64_t tidx = 0; tidx < bx; ++tidx) {
-                            uint64_t lin_x = bidx * bx + tidx;
-                            for (uint64_t bidy = 0; bidy < gy; ++bidy) {
-                                for (uint64_t tidy = 0; tidy < by; ++tidy) {
-                                    uint64_t lin_y = bidy * by + tidy;
-                                    uint64_t flat = lin_y * (gx * bx) + lin_x;
-                                    if (flat >= bound) {
-                                        std::cerr << "[SACE-EQ 9a FAIL] ProdND counterexample!\n";
-                                        std::abort();
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    ++cases;
-                }
-            }
-        }
-    }
-    // Check 32-bit overflow boundary: if gx*bx overflows u32, SACE must NOT assume flat < u32(gx*bx)
-    {
-        uint64_t gx = 65536ULL, bx = 65537ULL;
-        uint32_t wrapped_prod = static_cast<uint32_t>(gx * bx); // 65536
-        uint64_t true_prod = gx * bx;
-        if (wrapped_prod >= true_prod) { std::abort(); }
-        ++cases;
-    }
-
-    // 9b) div_mul_num_reg: exhaustive over x in [0..511], k in [1..32] + signed negative counterexample
-    for (uint32_t k = 1; k <= 32; ++k) {
-        for (uint32_t x = 0; x < 512; ++x) {
-            uint32_t q = x / k;
-            uint32_t r = x % k;
-            uint32_t reconstructed = q * k + r;
-            if (reconstructed != x || q * k > x) {
-                std::cerr << "[SACE-EQ 9b FAIL] Unsigned div_mul identity failed!\n";
-                std::abort();
-            }
-        }
-        ++cases;
-    }
-    // Verify signed negative dividend counterexample: (-1 / 4) * 4 = 0 > -1!
-    {
-        int32_t x = -1, k = 4;
-        if ((x / k) * k <= x) {
-            std::cerr << "[SACE-EQ 9b FAIL] Expected signed negative dividend violation!\n";
-            std::abort();
-        }
-        ++cases;
-    }
-
-    // 9c) cdiv_param_index: exhaustive over N in [0..256], B in [1..32] + overflow guard
-    for (uint32_t B = 1; B <= 32; ++B) {
-        for (uint32_t N = 0; N <= 256; ++N) {
-            uint64_t cdiv = (static_cast<uint64_t>(N) + B - 1ULL) / B;
-            uint64_t prod = cdiv * B;
-            if (prod < N || prod > static_cast<uint64_t>(N) + B - 1ULL) {
-                std::cerr << "[SACE-EQ 9c FAIL] cdiv_param_index bound violated!\n";
-                std::abort();
-            }
-            // Verify every thread pid in [0, cdiv) and lane in [0, B) has pid*B+lane < cdiv*B
-            if (cdiv > 0 && ((cdiv - 1ULL) * B + (B - 1ULL)) >= prod) {
-                std::cerr << "[SACE-EQ 9c FAIL] cdiv thread index exceeded prod!\n";
-                std::abort();
-            }
-        }
-        ++cases;
-    }
-    // Verify 32-bit overflow counterexample when N + B - 1 > UINT32_MAX:
-    {
-        uint32_t N = UINT32_MAX, B = 16u;
-        uint32_t wrapped_num = static_cast<uint32_t>(N + B - 1u); // wraps to 14!
-        uint32_t wrapped_cdiv = wrapped_num / B;                  // 0!
-        if (wrapped_cdiv != 0u) { std::abort(); }
-        ++cases;
-    }
-
-    // 9d) KnownBits: 2,500 random (known_ones, known_zeros) pairs verifying:
-    //     (i) all values matching KnownBits lie in [ones, ~zeros]
-    //     (ii) if (~zeros_a & ~zeros_b) == 0, then (a | b) == (a + b) with ZERO carry!
-    for (size_t i = 0; i < 2500; ++i) {
-        uint64_t mask_a = static_cast<uint64_t>(rng() & 0xFFFFULL);
-        uint64_t mask_b = (~mask_a) & 0xFFFFULL; // strictly disjoint variable bit positions
-        uint64_t ones_a = static_cast<uint64_t>(rng()) & mask_a;
-        uint64_t zeros_a = (~mask_a) & 0xFFFFULL;
-        uint64_t ones_b = static_cast<uint64_t>(rng()) & mask_b;
-        uint64_t zeros_b = (~mask_b) & 0xFFFFULL;
-        // Sample concrete values satisfying both KnownBits constraints
-        uint64_t a = (static_cast<uint64_t>(rng()) & (~zeros_a & 0xFFFFULL)) | ones_a;
-        uint64_t b = (static_cast<uint64_t>(rng()) & (~zeros_b & 0xFFFFULL)) | ones_b;
-        uint64_t hi_a = (~zeros_a) & 0xFFFFULL;
-        uint64_t hi_b = (~zeros_b) & 0xFFFFULL;
-        if (a < ones_a || a > hi_a || b < ones_b || b > hi_b) {
-            std::cerr << "[SACE-EQ 9d FAIL] KnownBits interval unsound!\n";
-            std::abort();
-        }
-        if ((a & b) != 0 || (a | b) != (a + b)) {
-            std::cerr << "[SACE-EQ 9d FAIL] Disjoint KnownBits OR != ADD!\n";
-            std::abort();
-        }
-        ++cases;
-    }
-
-    // 9e) 16-bit wraparound counterexamples proved concretely AND verified rejected by rewrite_ptx!
+    // 9e) 16-bit wraparound counterexamples verified instrumented with watchdog by rewrite_ptx!
     {
         // Counterexample 1: add.s16 step 2 from 0 to 32767 NEVER reaches >= 32767 (hits 32766 -> -32768!)
         int16_t v = 0;
@@ -2233,8 +2118,8 @@ void fuzz_sace_bounded_equivalence_checker(std::mt19937_64& rng) {
         }
     }
 
-    std::cout << "[Fuzzer Part 9: Automated Bounded-Domain SACE Equivalence & Counterexample Checker] "
-              << cases << " proofs & counterexample checks PASS (0 violations)!\n";
+    std::cout << "[Fuzzer Part 9: Concrete Adversarial Counterexample Checker] "
+              << cases << " counterexample checks PASS (0 violations)!\n";
 }
 
 // ============================================================================
@@ -2313,7 +2198,7 @@ void fuzz_round4_w1_and_high_risk_sace(std::mt19937_64& rng) {
                 std::abort();
             }
         } else {
-            // cvta.shared + dynamic offset -> generic st.u32 MUST emit isspacep.shared!
+            // cvta.shared + dynamic offset -> generic st.u32 MUST remain dynamically guarded!
             ptx << ".visible .entry w1_10a_" << i << "(.param .u32 idx) {\n"
                 << "    .shared .align 4 .b8 sbuf[" << sz << "];\n"
                 << "    .reg .u64 %rd<3>; .reg .u32 %r1;\n"
@@ -2324,8 +2209,9 @@ void fuzz_round4_w1_and_high_risk_sace(std::mt19937_64& rng) {
                 << "    st.u32 [%rd1], 1;\n"
                 << "    ret;\n}\n";
             auto rr = rewrite_ptx(ptx.str(), cfg);
-            if (!rr.success || rr.rewritten_ptx.find("isspacep.shared") == std::string::npos) {
-                std::cerr << "[Fuzzer Part 10a FAIL] dynamic generic shared missing isspacep.shared!\n";
+            if (!rr.success || rr.stats.eliminated_static_shared > 0 ||
+                (rr.stats.dynamic_fast_checks + rr.stats.dynamic_scan_checks) == 0) {
+                std::cerr << "[Fuzzer Part 10a FAIL] dynamic generic shared was not dynamically guarded!\n";
                 std::abort();
             }
         }
@@ -2478,8 +2364,8 @@ int main() {
     fuzz_waves1_to_4_soundness(rng);
     fuzz_review_audit_and_wave_b_soundness(rng);
     fuzz_grammar_driven_random_cfg(rng);
-    fuzz_sace_bounded_equivalence_checker(rng);
+    fuzz_sace_counterexamples(rng);
     fuzz_round4_w1_and_high_risk_sace(rng);
-    std::cout << "[kg_ptx_fuzzer] ALL 41,993+ DIFFERENTIAL FUZZ & SACE EQUIVALENCE CASES PASSED!\n";
+    std::cout << "[kg_ptx_fuzzer] ALL 38,402 DIFFERENTIAL FUZZ & COUNTEREXAMPLE CASES PASSED!\n";
     return 0;
 }

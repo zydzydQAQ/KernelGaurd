@@ -1,27 +1,89 @@
 # KernelGuard Domain Glossary
 
-Shared domain vocabulary across the `KernelGuard` PTX compiler, CUDA VMM runtime, driver hooks, and Python sandboxes.
+Canonical domain vocabulary for the KernelGuard PTX compiler, CUDA VMM runtime, driver interposition hook, and Python execution sandboxes.
 
-## Core Domain Terms
+## PTX Compiler & SACE
 
-- **SACE (Static Affine Check Elimination)**: Compile-time PTX static analysis that proves global, `.shared`, `.local` (with explicit alignment verification `local_decl.align >= w`), or `.const` memory accesses safe (modulo runtime **Entry Preconditions**) and hoists or eliminates per-instruction bounds and alignment checks from inner loops — supporting generalized 5-factor `ProdND` bounds (with multi-factor divisor overflow & zero-factor short-circuit guards), `GridBlock2D` + `LoopPtrIvFact`, recursive Stage-3 N-D tensor linearization with chained quotient cancellation, FlashAttention K/V `strided_chain`, grid-stride loops, `StridedRect2D`, KnownBits tightening, guarded `shared[tid - s]` shift-reductions, `cvt.u32.u64` loop counters, and NVCC unroll-by-`S` pointer induction.
-- **Entry Precondition (`EntryPrecondition`)**: A launch-time constraint over kernel `.param` scalars, pointer base/alignment, region byte bounds, and grid/CTA dimensions (including up to 3-level nested `LoopFinite` CTA-iteration grid budgets, exact shift-loop trip counts, NVCC unroll-by-`S` down-/up-counter `P >= S` preheader proofs, constant-masked remainder epilogue counters, and `ProdND`/`GridBlock2D`/`StridedRect2D` tensor preconditions) required for a SACE-optimized fast path to be sound.
-- **Canonical Precondition**: Single-source algebraic representation of an **Entry Precondition** shared identically between host-side `LaunchPlanner` evaluation and device-side PTX prologue code generation, eliminating host/device semantic drift (such as alignment or region-lookup mismatches).
-- **Dual-Entry Dispatch**: PTX multi-versioning scheme emitting both a zero-prologue SACE fast entry (`<fn>`) and a full dynamic SFI fallback entry (`<fn>__kg_checked` with prologue-hoisted region bounds), selected on the host by `LaunchPlanner` in ~30 ns with zero register-spill penalty on the fast path; exact `fast_entry_uses_ctx()` tracking elides HtoD/DtoH `ctx` DMA completely when 100%-SACE preconditions hold.
-- **PTX Admission Gate**: Fail-closed static PTX resource and safety guard inside `rewrite_ptx` enforcing a strict safe non-memory opcode whitelist so unknown/unmodeled memory instructions (`multimem.*`, `tcgen05.*`, `clusterlaunchcontrol.*`, sparse `wgmma.mma_async.sp`, unmodeled `ldmatrix`/`stmatrix` shapes such as `m16n8`, unmodeled `wmma.load/store`, `alloca`, `st.const`/`atom.const`/`red.const`, `.extern .const`) are rejected with `KG_FAULT_UNSAFE_PTX` before `ptxas`, alongside rejecting excessive source bytes/virtual registers, reserved `%kg_*`/`__kg_*`/`$KG_*` identifiers, ambiguous memory-bracket syntax or malformed multiline statements, recursive `.func` call graphs, unmanaged device heap `malloc`/`free`/`__nv_malloc`, CUDA Dynamic Parallelism, unresolved external `.func` binaries, indirect register `call %rd`, unsupported `bar.arrive`, or unbounded `brx.idx`. Acyclic module-defined `.func` bodies are instrumented (`%kg_ctx` passed explicitly in `ExtraParam` mode or via isolated per-stream `__kg_ctx_global` clones in `ConstSymbol` mode, with cross-`.func` barriers conservatively demoted via module-scoped `__kg_mod_bar_state`), and `trap`/`brkpt`/`__assertfail` are rewritten into soft `KG_FAULT_DEVICE_ASSERT` exits.
-- **Session Circuit Breaker**: Driver-layer and Triton-hook fail-fast latch inside `SandboxRuntime` that trips immediately upon the first `KG_FAULT_TIMEOUT` or `KG_FAULT_BARRIER_DIVERGENT` fault (or sustained host launch storms `>= 2048` launches exceeding wall budget), returning a non-sticky host rejection on all subsequent launches in that session to eliminate multi-launch hang tails without poisoning the CUDA context.
-- **Async Epoch Batch Auditing**: Multi-layer online serving dispatch mode (`launch_async` + `audit_epoch_batch`) that enqueues all guarded layer launches asynchronously on the serving stream with zero per-layer `cuStreamSynchronize`, performing one end-of-token batched 64-byte fault-header DtoH audit before committing the decoded token.
-- **Write-Only SFI Security Boundary**: Performance mode (`write_only_sfi=True`) that elides read-only bounds checks while preserving 100% of global/shared/local write, watchdog, and barrier guards. Guarantees memory integrity (preventing cross-tensor corruption and ground-truth tampering), but does not block out-of-bounds reads (which may trigger sticky `CUDA_ERROR_ILLEGAL_ADDRESS` on unmapped pages or read leakage unless reference buffers are hardware-locked `PROT_NONE`). Untrusted RL/agent candidates must be vetted under KG-Full (Read+Write).
-- **Guard Context (`KernelGuardCtx`)**: Cache-line-split 1280-byte shared host/device context containing write-hot fault telemetry (cache line 0, 64B, including both `fault_bitmap` and 16-byte lock-free per-bit `fault_flags[16]` written via `st.global.u8` across all cold fault blocks — memory, watchdog, wall-timeout, soft-assert, warp/CTA barrier — by high-vreg `>= 256` kernels to prevent CUDA 13.0 `ptxas sm_80` 255→32 register collapse on MMA/Triton kernels, merged losslessly by `effective_fault_bitmap()`), read-only launch metadata + `regions_dptr` (cache line 1, 64B), `param_region_map[32]` O(1) bindings (cache lines 2–3, 128B), and direct pre-resolved `param_bounds[32]` 2-instruction SFI bounds (cache lines 4–19, 1024B), with `regions_dptr` pointing to a dynamically resizable (`4096+`), base-sorted device **Region Descriptor** table searched in $O(\log N)$ via binary search.
-- **Region Descriptor (`KGRegionDesc`)**: A 32-byte entry in the base-sorted device region table describing an accessible memory allocation's base virtual address, readable byte length, writable byte length, and permission flags (`KG_PERM_*`).
-- **Region Snapshot (`RegionSnapshot`)**: Pure-CPU, hardware-independent snapshot of active arena allocations, external regions, and protected reference ground-truth bounds exported by `VmmArena` for launch planning and semantic fault reverse-mapping (`describe_fault_address`).
-- **Launch Planner (`LaunchPlanner`)**: Pure-CPU module in `kernelguard_ptx` (zero CUDA dependency) that consumes a **Rewritten Entry Plan**, a **Region Snapshot**, launch geometry, and raw argument values to assemble `KernelGuardCtx`, bind `param_region_map`, evaluate **Canonical Preconditions**, select the target entry symbol, and decode post-launch **Fault Reports** with semantic tensor/argument offset diagnosis.
-- **Rewritten Entry Plan (`RewrittenEntryPlan`)**: Immutable per-`.entry` handle produced by `rewrite_ptx` encapsulating lowered `.param` ABI layouts, opaque **Canonical Preconditions**, and fast/checked entry names behind `prepare_launch(...)`.
-- **VMM Arena (`VmmArena`)**: Two-tier user-space CUDA Driver Virtual Memory Management allocator combining a **Hybrid Redzoned Sub-Granule Slab Pool** (packing small allocations `<= 256 KiB` inside `2 MiB` VMM chunks with `4 KiB` leading/trailing SFI-unmapped redzones, coalescing per-chunk free-list reuse, empty-chunk reclamation, and hardware RO slab protection) with dedicated `2 MiB` hardware `PROT_NONE`/`PROT_READ` guard granules for large buffers and all registered `is_ref_ground_truth` reference tensors (including small `<= 256 KiB` references), plus partitioned 64-slot region tables (`32` `CUevent`-tracked normal slots with cross-stream `cuStreamWaitEvent` ordering + `32` virgin graph-capture slots keyed by `cuStreamGetCaptureInfo` capture ID), dirty-tracked `upload_ctx` elision (`SkipAll`/`Header64Only` with `grid_start_gtimer`/fault invalidation), persistent per-epoch pinned buffers during CUDA Graph capture, and automatic faulted `ctx`-header sanitization on audit.
-- **User-Space SM Partitioning (`GreenContextPartition`)**: Non-root CUDA 12.4+ user-space SM compute partitioner (`cuGreenCtxCreate`) slicing SM counts (e.g., 14/28/56 of 108 SMs) between streams without root privileges. Explicitly **NOT** hardware MIG: it shares the GPU memory controller, virtual address space, and sticky CUDA fault domain with the primary context (a sticky `rc=700` fault in a Green Context slice still poisons the primary context).
-- **Warm Worker + CUDA IPC Baseline**: Persistent pre-spawned CUDA worker process receiving parent device buffers via `cuIpcGetMemHandle` / `cuIpcOpenMemHandle` over pipes (eliminating per-kernel process spawn and D2H/H2D tensor copy). Survives worker sticky crashes at multi-second worker respawn cost (`~5.15 s`), is slower than KG-Full on both cached (`1.79×`) and dynamic per-call `cuIpcOpenMemHandle`/`Close` (`10.13×`) dispatches, and suffers two fundamental security blindspots: `cuIpcOpenMemHandle` lacks a read-only flag (allowing RO input tampering) and cannot detect F1 intra-allocation canary corruption.
-- **GPU-Side Threat Model Scope**: KernelGuard guarantees **GPU device-side** memory safety, non-faulting SFI containment, and deadlock/hang preemption inside a persistent CUDA context; host CPU C++ `SIGSEGV` in pybind wrappers and Python host escapes are explicitly orthogonal and delegated to OS/container sandboxing.
-- **CUDA Driver Port (`CudaDriverPort`)**: Narrow hardware seam abstracting low-level CUDA VMM, module/symbol loading, event timing, and kernel launch primitives, backed by `RealCudaDriverAdapter` (with automatic per-thread primary-context binding for multi-threaded autograd callers) in production and `FakeCudaDriverAdapter` in deterministic CPU tests.
-- **Sandbox Runtime (`SandboxRuntime`)**: Instantiable C++ runtime session controller encapsulating `VmmArena`, adaptive bounded-window async fault auditing, first-timeout **Session Circuit Breaker**, deferred VMM unmapping, rewritten fatbin/module caching, custom-kernel launch counting & `CUevent` timing, and benchmark canary tracking behind thin `LD_PRELOAD` C shims.
-- **Fault Report (`FaultReport`)**: Structured post-launch audit summary decoded from `KernelGuardCtx`'s write-hot telemetry header (`effective_fault_bitmap()` merging `fault_bitmap` and atomic-free `fault_flags[16]`, plus `fault_count`, `first_fault_addr`, `first_fault_pc_id`, `abort_flag`, and context health), unified across explicit launches and transparent `ModelNew` sessions.
-- **Sandbox Worker (`kernelguard.worker`)**: Importable subprocess bootstrap and evaluation harness module encapsulating `LD_PRELOAD` environment setup, pre-`torch.cuda.init()` VMM pluggable allocator installation, dynamic GPU architecture detection, temporary source lifecycle, hard OS-thread GPU timeout watchdogs, and canary oracle checks.
+**SACE (Static Affine Check Elimination)**:
+Compile-time PTX static analysis that proves global, shared, local, and constant memory accesses safe modulo runtime preconditions so inner-loop checks can be hoisted or elided.
+_Avoid_: bounds optimizer, affine pass
+
+**PTX Admission Gate**:
+Fail-closed static resource and ISA filter run before rewriting that rejects unsupported opcodes, malformed syntax, recursion, dynamic parallelism, and reserved-namespace collisions.
+_Avoid_: PTX validator, sanitizer gate
+
+**Canonical Precondition**:
+Single-source algebraic constraint over kernel parameters, pointer bounds, and launch geometry shared identically between host dispatch planning and device PTX prologue emission.
+_Avoid_: EntryPrecondition copy, runtime check rule
+
+**Rewritten Entry Plan**:
+Immutable per-entry compiler artifact holding lowered parameter ABI metadata, canonical preconditions, and fast/watchdog/checked entry symbols for a rewritten kernel.
+_Avoid_: kernel plan cache entry, launch metadata
+
+**Launch Planner**:
+Pure-CPU decision logic on a Rewritten Entry Plan that evaluates Canonical Preconditions against a Region Snapshot and selects the dispatch tier (`Fast`, `Watchdog`, or `Checked`).
+_Avoid_: host dispatcher, precondition runner
+
+**Dual-Entry Dispatch**:
+PTX multi-versioning scheme emitting a lean SACE fast entry alongside guarded watchdog and dynamic SFI fallback entries selected on the host at launch time.
+_Avoid_: multi-clone codegen, fast/slow path
+
+**Write-Only SFI**:
+Relaxed instrumentation policy that elides read-only bounds checks while preserving all write, barrier, and watchdog guards; guarantees memory integrity but not OOB read containment.
+_Avoid_: fast-SFI mode, unsafe read mode
+
+## Memory Isolation & Guard Context
+
+**Guard Context**:
+Cache-line-split host/device telemetry and bounds structure shared with instrumented kernels to carry region metadata, pre-resolved parameter bounds, and lock-free fault flags.
+_Avoid_: sandbox context, device header
+
+**Region Descriptor**:
+Base-sorted device table entry defining one accessible memory interval's virtual base address, readable length, writable length, and permission flags.
+_Avoid_: memory entry, arena slot
+
+**Region Snapshot**:
+Hardware-independent CPU view of all active arena allocations, external regions, and protected reference ground-truth tensors at a given epoch.
+_Avoid_: arena dump, memory map
+
+**VMM Arena**:
+Zero-root user-space CUDA Virtual Memory Management allocator combining redzoned sub-granule slabs for small tensors with hardware guard-paged blocks for large and reference tensors.
+_Avoid_: GPU heap, VMM pool
+
+**Guard Context Pool**:
+Independently locked device pool managing chunked Guard Context slots, normal and CUDA-Graph-pinned Region Descriptor rings, diff-upload elision, and batched header auditing.
+_Avoid_: ctx ring inside arena
+
+## Execution Runtime & Interposition
+
+**CUDA Driver Port**:
+Narrow hardware seam abstracting CUDA VMM, module loading, kernel launching, and event timing across production (`RealCudaDriverAdapter`) and CPU-test (`FakeCudaDriverAdapter`) adapters.
+_Avoid_: CUDA wrapper, driver abstraction
+
+**Session Hook Port**:
+Two-adapter control-plane seam connecting C++ launchers and Python sessions to either an attached `LD_PRELOAD` interposition library or an in-process `SandboxRuntime`.
+_Avoid_: ctypes bridge, hook wrapper
+
+**Sandbox Runtime**:
+Process-level session controller coordinating per-device VMM Arenas, CSPRNG session-token authority, adaptive fault auditing, host DMA/TMA validation, and fatbin rewrite caching.
+_Avoid_: hook singleton, runtime service
+
+**Graph Tracker**:
+Shadow state machine inside Sandbox Runtime tracking CUDA Graph capture, cloning, child graphs, node mutations, and replay-time memory-span validation and slot reclamation.
+_Avoid_: graph hook state
+
+**Session Circuit Breaker**:
+Fail-fast runtime latch tripped by the first timeout, divergent barrier, or sustained launch storm that rejects subsequent session launches cleanly without poisoning the CUDA context.
+_Avoid_: hang killer, launch limiter
+
+**Async Epoch Batch Auditing**:
+Multi-layer serving dispatch mode that enqueues guarded launches asynchronously and audits all Guard Context fault headers in one end-of-epoch batched transfer.
+_Avoid_: deferred sync mode
+
+**Fault Report**:
+Structured post-launch safety verdict decoded from a Guard Context's fault bitmap and telemetry fields, unified across C++ and Python sandboxes.
+_Avoid_: SessionAuditResult, error summary
+
+**GPU-Side Threat Model Scope**:
+Security boundary guaranteeing device-side memory safety, non-faulting SFI containment, and hang preemption inside a persistent CUDA context while delegating host CPU/Python escapes to OS or container isolation.
+_Avoid_: full host sandbox

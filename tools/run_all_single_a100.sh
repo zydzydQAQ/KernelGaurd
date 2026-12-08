@@ -32,10 +32,9 @@ if [[ "${REQUIRE_LOCKED_CLOCKS}" == "1" ]]; then
 fi
 
 echo "============================================================"
-echo "[1/13] Running Pure-CPU Unit Tests & 41,993+ Grammar CFG Fuzzer / Z3 SACE Verifier"
+echo "[1/13] Running CTest Pure-CPU Unit Suites (S1-S4) & Differential Fuzzer / Z3 SACE Verifier"
 echo "============================================================"
-"${KG_BUILD}/kg_cpu_unit_test"
-"${KG_BUILD}/kg_ptx_fuzzer"
+ctest --test-dir "${KG_BUILD}" --output-on-failure
 python3 tools/verify_sace_z3.py --mode auto
 
 echo "============================================================"
@@ -45,9 +44,9 @@ echo "============================================================"
 LD_PRELOAD="${KG_BUILD}/libkernelguard_hook.so" "${KG_BUILD}/kg_hook_test"
 
 echo "============================================================"
-echo "[3/13] Running Pytest E2E & Worker Harness Suites"
+echo "[3/13] Running Pytest Pure-CPU, E2E GPU & Worker Harness Suites"
 echo "============================================================"
-LD_PRELOAD="${KG_BUILD}/libkernelguard_hook.so" pytest -v tests/test_python_e2e.py tests/test_worker_harness.py
+LD_PRELOAD="${KG_BUILD}/libkernelguard_hook.so" pytest -v tests/python/
 
 echo "============================================================"
 echo "[4/13] Running Motivation Exp-M2 (Blast Radius) & Exp-M3 (Sanitizer Overhead)"
