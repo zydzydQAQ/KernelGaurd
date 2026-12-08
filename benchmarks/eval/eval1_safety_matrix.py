@@ -14,7 +14,7 @@ from kernelguard import CudaKernelSandbox, VmmSandboxArena
 from kernelguard.ptx_engine import PtxRewriteOptions
 from kernelguard import _kernelguard_cpp as _cpp
 from kernelguard.worker import query_gpu_clock_telemetry
-from benchmarks.tier3_fault_suite.suite import build_tier3_suite
+from benchmarks.suites.tier3_fault import build_tier3_suite
 
 
 def run_eval1(stress_iters: int = 10000, out_path: Path = Path("/workspace/KernelGuard/results/eval1_safety_matrix.json")):

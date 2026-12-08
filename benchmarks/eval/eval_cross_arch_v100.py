@@ -18,8 +18,8 @@ import torch
 from kernelguard import CudaKernelSandbox, VmmSandboxArena
 from kernelguard.ptx_engine import PtxRewriteOptions
 from kernelguard import _kernelguard_cpp as _cpp
-from benchmarks.tier3_fault_suite.suite import build_tier3_suite
-from benchmarks.tier4_perf_suite.suite import build_cuda_tier4_kernels
+from benchmarks.suites.tier3_fault import build_tier3_suite
+from benchmarks.suites.tier4_perf import build_cuda_tier4_kernels
 
 
 def stabilize_gpu_clocks(ms: float = 300.0):

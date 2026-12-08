@@ -39,7 +39,7 @@ def _run_single_kernel_mode(kernel_name: str, mode: str):
     from kernelguard import CudaKernelSandbox, VmmSandboxArena
     from kernelguard.ptx_engine import PtxRewriteOptions
     from kernelguard import _kernelguard_cpp as _cpp
-    from benchmarks.tier4_perf_suite.suite import build_cuda_tier4_kernels
+    from benchmarks.suites.tier4_perf import build_cuda_tier4_kernels
 
     specs = {k.name: k for k in build_cuda_tier4_kernels()}
     spec = specs[kernel_name]
@@ -75,7 +75,7 @@ def _run_single_kernel_mode(kernel_name: str, mode: str):
 
 
 def collect_ncu_metrics(kernels, out_path: Path):
-    from benchmarks.tier4_perf_suite.suite import build_cuda_tier4_kernels
+    from benchmarks.suites.tier4_perf import build_cuda_tier4_kernels
     entry_map = {k.name: k.entry_name for k in build_cuda_tier4_kernels()}
     ncu = shutil.which("ncu") or "/usr/local/cuda/bin/ncu"
     results = {}

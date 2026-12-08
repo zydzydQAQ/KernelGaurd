@@ -1,7 +1,7 @@
 """Real NVIDIA A100 Hardware MIG Baseline (`1g.5gb` / `3g.20gb`) vs. Full-GPU KernelGuard.
 
 Executed on a real hardware MIG Compute Instance (created via `nvidia-smi mig -cgi ... -C`)
-by `scripts/run_mig_1g5gb_sudo.sh`. Quantifies:
+by `tools/run_mig_1g5gb_sudo.sh`. Quantifies:
   1. Hardware compute & memory bandwidth tax on matched Tier-4 custom CUDA kernels
      (`cuda_tiled_gemm_32x32`, `cuda_flash_attn_tiled`, `cuda_rmsnorm`) + FP16 GEMM (`4096^3`).
   2. Intra-slice fault blindspots (F1 intra-page canary corruption, F6 read-only tamper,
@@ -24,7 +24,7 @@ from kernelguard import CudaKernelSandbox, VmmSandboxArena
 from kernelguard import _kernelguard_cpp as _cpp
 from kernelguard.ptx_engine import PtxRewriteOptions, compile_cuda_to_ptx, compile_ptx_to_cubin
 from benchmarks.eval._clock_check import query_verified_gpu_clock_telemetry as query_gpu_clock_telemetry
-from benchmarks.tier4_perf_suite.suite import build_cuda_tier4_kernels
+from benchmarks.suites.tier4_perf import build_cuda_tier4_kernels
 
 
 def main():

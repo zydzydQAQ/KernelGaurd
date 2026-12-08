@@ -30,7 +30,7 @@ for R in 1 2 3 4 5; do
   docker run --rm --gpus '"device=0"' --ipc=host \
     -v "${REPO}/results:/workspace/KernelGuard/results" \
     -v "${REPO}/benchmarks/eval/eval3_live_multiturn_evolution.py:/workspace/KernelGuard/benchmarks/eval/eval3_live_multiturn_evolution.py:ro" \
-    -v "${REPO}/benchmarks/motivation/exp_m1_wild_a100_study.py:/workspace/KernelGuard/benchmarks/motivation/exp_m1_wild_a100_study.py:ro" \
+    -v "${REPO}/benchmarks/harness/wild_cuda_tasks.py:/workspace/KernelGuard/benchmarks/harness/wild_cuda_tasks.py:ro" \
     "${KG_IMG}" \
     python3 /workspace/KernelGuard/benchmarks/eval/eval3_live_multiturn_evolution.py \
       --stage eval-round --round "${R}" --state-dir "${STATE_DIR}"
@@ -42,7 +42,7 @@ echo "=================================================================="
 docker run --rm --gpus '"device=0"' --ipc=host \
   -v "${REPO}/results:/workspace/KernelGuard/results" \
   -v "${REPO}/benchmarks/eval/eval3_live_multiturn_evolution.py:/workspace/KernelGuard/benchmarks/eval/eval3_live_multiturn_evolution.py:ro" \
-  -v "${REPO}/benchmarks/motivation/exp_m1_wild_a100_study.py:/workspace/KernelGuard/benchmarks/motivation/exp_m1_wild_a100_study.py:ro" \
+  -v "${REPO}/benchmarks/harness/wild_cuda_tasks.py:/workspace/KernelGuard/benchmarks/harness/wild_cuda_tasks.py:ro" \
   "${KG_IMG}" \
   python3 /workspace/KernelGuard/benchmarks/eval/eval3_live_multiturn_evolution.py \
     --stage replay-throughput --state-dir "${STATE_DIR}" \

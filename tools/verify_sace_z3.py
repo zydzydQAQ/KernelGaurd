@@ -33,7 +33,7 @@ Verified lemmas & counterexamples (16 Z3 SMT checks = 8 UNSAT soundness proofs +
       strictly inside the leader-checked `[base+min_off, base+max_end)` window without wrapping.
 
 Usage:
-    python3 scripts/verify_sace_z3.py [--mode auto|z3|bounded|both]
+    python3 tools/verify_sace_z3.py [--mode auto|z3|bounded|both]
 """
 
 import argparse

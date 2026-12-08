@@ -38,7 +38,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import torch
 
-from benchmarks.motivation.exp_m1_wild_a100_study import (
+from benchmarks.harness.wild_cuda_tasks import (
     CANARY_MAGIC,
     _launch_spec_for_kind,
     build_wild_cuda_tasks,
@@ -1109,7 +1109,7 @@ SANITIZER_ALL_SHAPES_WORKER_PY = r"""
 import json, re, sys, torch, numpy as np
 from kernelguard.ptx_engine import compile_cuda_to_ptx, compile_ptx_to_cubin
 from kernelguard import _kernelguard_cpp as _cpp
-from benchmarks.motivation.exp_m1_wild_a100_study import _launch_spec_for_kind
+from benchmarks.harness.wild_cuda_tasks import _launch_spec_for_kind
 
 cand = json.loads(open(sys.argv[1]).read())
 torch.cuda.init()

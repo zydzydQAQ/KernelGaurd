@@ -5,12 +5,12 @@ set -euo pipefail
 #
 # Reproducibility prerequisites:
 #   - Locked GPU clocks (recommended for paper performance tables): on the host, run
-#       bash scripts/setup_a100_sudo.sh lock
+#       bash tools/setup_a100_sudo.sh lock
 #     to pin SM clocks to 1410 MHz (-lgc 1410,1410) before launching the container, and
 #     export REQUIRE_LOCKED_CLOCKS=1 to fail fast if clocks are unlocked.
 #   - Corpus & trace inputs: because .dockerignore excludes results/, mount the repository
 #     (including results/wild_scale/ and results/eval3_live_state/) into the container via
-#       bash scripts/run_docker.sh
+#       bash tools/run_docker.sh
 #
 # Optional env vars:
 #   KERNELGUARD_BUILD     : path to CMake build dir (default: "${REPO_DIR}/build")
@@ -36,7 +36,7 @@ echo "[1/13] Running Pure-CPU Unit Tests & 41,993+ Grammar CFG Fuzzer / Z3 SACE 
 echo "============================================================"
 "${KG_BUILD}/kg_cpu_unit_test"
 "${KG_BUILD}/kg_ptx_fuzzer"
-python3 scripts/verify_sace_z3.py --mode auto
+python3 tools/verify_sace_z3.py --mode auto
 
 echo "============================================================"
 echo "[2/13] Running C++ GPU Core & LD_PRELOAD Driver Hook Verification"
@@ -54,7 +54,7 @@ echo "[4/13] Running Motivation Exp-M2 (Blast Radius) & Exp-M3 (Sanitizer Overhe
 echo "============================================================"
 python3 benchmarks/motivation/exp_m2_blast_radius.py
 python3 benchmarks/motivation/exp_m2_mps_contagion.py || true
-python3 benchmarks/motivation/exp_m3_impossibility_triangle.py
+python3 benchmarks/motivation/exp_m3_impossibility_triangle.py ${LOCK_FLAG[@]+"${LOCK_FLAG[@]}"}
 
 echo "============================================================"
 echo "[5/13] Running Eval-1: Tier-3 Safety Matrix (70 Fault + 12 Clean + 10k Stress)"
@@ -140,7 +140,7 @@ fi
 echo "============================================================"
 echo "[13/13] Regenerating All Paper Figures (results/figures/)"
 echo "============================================================"
-python3 scripts/generate_paper_figures.py
+python3 tools/generate_paper_figures.py
 
 echo "============================================================"
 echo "[DONE] Single-GPU Artifact Evaluation Complete! Results in ${REPO_DIR}/results/"

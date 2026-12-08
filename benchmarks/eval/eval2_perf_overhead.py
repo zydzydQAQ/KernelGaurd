@@ -22,7 +22,7 @@ from kernelguard import CudaKernelSandbox, TritonKernelGuard, VmmSandboxArena
 from kernelguard.ptx_engine import PtxRewriteOptions
 from kernelguard import _kernelguard_cpp as _cpp
 from benchmarks.eval._clock_check import query_verified_gpu_clock_telemetry as query_gpu_clock_telemetry
-from benchmarks.tier4_perf_suite.suite import build_cuda_tier4_kernels, build_triton_tier4_kernels
+from benchmarks.suites.tier4_perf import build_cuda_tier4_kernels, build_triton_tier4_kernels
 
 
 def geomean(vals: List[float]) -> float:

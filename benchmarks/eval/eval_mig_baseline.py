@@ -533,7 +533,7 @@ def benchmark_sm_slices() -> dict:
     # Full 108 SMs (Naked & KernelGuard-Full) vs GreenCtx 14 / 28 / 56 SMs!
     from kernelguard import CudaKernelSandbox, VmmSandboxArena
     from kernelguard.ptx_engine import PtxRewriteOptions
-    from benchmarks.tier4_perf_suite.suite import build_cuda_tier4_kernels
+    from benchmarks.suites.tier4_perf import build_cuda_tier4_kernels
 
     arena = VmmSandboxArena(device_id=0, enable_handle_caching=True, prewarm_granules=64)
     sb = CudaKernelSandbox(arena=arena)
