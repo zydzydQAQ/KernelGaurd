@@ -1,7 +1,8 @@
-#include "ptx_precondition.hpp"
+#include "sace_internal.hpp"
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 namespace kernelguard {
@@ -50,35 +51,102 @@ ParamScalarKind classify_ptx_param_kind(const PtxParam& p, uint32_t& out_bytes) 
     return ParamScalarKind::U32;
 }
 
-bool extract_nonneg_u64_host(const std::vector<uint64_t>& raw_param_bits,
+const KGRegionDesc* find_region_view(const KGRegionDesc* sorted_regions,
+                                     size_t num_regions,
+                                     uint64_t addr,
+                                     uint32_t* out_index) noexcept {
+    if (!sorted_regions || num_regions == 0 || addr == 0) return nullptr;
+    const KGRegionDesc* end = sorted_regions + num_regions;
+    const KGRegionDesc* it = std::upper_bound(
+        sorted_regions, end, addr,
+        [](uint64_t a, const KGRegionDesc& r) { return a < r.base; });
+    if (it == sorted_regions) return nullptr;
+    --it;
+    const uint64_t max_sz = std::max(it->read_size, it->write_size);
+    if (addr >= it->base && addr - it->base < max_sz) {
+        if (out_index) *out_index = static_cast<uint32_t>(it - sorted_regions);
+        return it;
+    }
+    return nullptr;
+}
+
+void assemble_guard_ctx_from_view(KernelGuardCtx& out_ctx,
+                                  const LaunchRegionsView& regions,
+                                  const LaunchPolicy& policy,
+                                  uint32_t smem_limit,
+                                  const uint64_t* param_ptrs,
+                                  size_t num_param_ptrs) noexcept {
+    std::memset(&out_ctx, 0, sizeof(KernelGuardCtx));
+    out_ctx.cycle_budget = policy.cycle_budget;
+    out_ctx.smem_limit = smem_limit;
+    out_ctx.check_stride_mask = policy.check_stride_mask;
+    if (policy.wall_timeout_ns > 0) {
+        out_ctx.wall_timeout_ns = policy.wall_timeout_ns;
+    } else if (policy.cycle_budget == 0) {
+        out_ctx.wall_timeout_ns = 0ULL;
+    } else {
+        const uint64_t scaled = (policy.cycle_budget > (std::numeric_limits<uint64_t>::max() / 3ULL))
+                                    ? std::numeric_limits<uint64_t>::max()
+                                    : (policy.cycle_budget * 3ULL);
+        out_ctx.wall_timeout_ns = std::max<uint64_t>(50000000ULL, scaled);
+    }
+    for (uint32_t i = 0; i < KG_MAX_PARAMS; ++i) {
+        out_ctx.param_region_map[i] = KG_INVALID_REGION;
+        out_ctx.param_bounds[i].expected_ptr = std::numeric_limits<uint64_t>::max();
+    }
+
+    out_ctx.ref_base = regions.ref_base;
+    out_ctx.ref_end = regions.ref_end;
+    out_ctx.num_regions = static_cast<uint32_t>(regions.count);
+
+    if (param_ptrs != nullptr && num_param_ptrs > 0) {
+        const size_t bound_params = std::min<size_t>(num_param_ptrs, KG_MAX_PARAMS);
+        for (size_t p = 0; p < bound_params; ++p) {
+            const uint64_t ptr = param_ptrs[p];
+            if (ptr == 0) continue;
+            uint32_t r_idx = KG_INVALID_REGION;
+            const KGRegionDesc* rd = find_region_view(regions.data, regions.count, ptr, &r_idx);
+            if (rd != nullptr) {
+                out_ctx.param_region_map[p] = r_idx;
+                out_ctx.param_bounds[p].expected_ptr = ptr;
+                out_ctx.param_bounds[p].base = rd->base;
+                out_ctx.param_bounds[p].read_size = rd->read_size;
+                out_ctx.param_bounds[p].write_size = rd->write_size;
+            }
+        }
+    }
+}
+
+bool extract_nonneg_u64_host(const uint64_t* raw_param_bits,
+                             size_t num_params,
                              int pidx,
                              const std::string& ptype,
-                             uint64_t& out) {
-    if (pidx < 0 || pidx >= static_cast<int>(raw_param_bits.size())) return false;
-    uint64_t raw = raw_param_bits[pidx];
+                             uint64_t& out) noexcept {
+    if (!raw_param_bits || pidx < 0 || static_cast<size_t>(pidx) >= num_params) return false;
+    const uint64_t raw = raw_param_bits[pidx];
     // Soundness: NEVER clamp negative signed values to 0! A negative .s32/.s64 bound or stride
     // (e.g. N = -1 under unsigned setp.lt.u32, or stride = -1024 in 2D indexing) MUST fail the
     // fast precondition so execution falls back to __kg_checked dynamic SFI bounds checks.
     if (ptype == ".s32") {
-        int32_t v = static_cast<int32_t>(raw & 0xFFFFFFFFu);
+        const int32_t v = static_cast<int32_t>(raw & 0xFFFFFFFFu);
         if (v < 0) return false;
         out = static_cast<uint64_t>(v);
         return true;
     }
     if (ptype == ".s64") {
-        int64_t v = static_cast<int64_t>(raw);
+        const int64_t v = static_cast<int64_t>(raw);
         if (v < 0) return false;
         out = static_cast<uint64_t>(v);
         return true;
     }
     if (ptype == ".s16") {
-        int16_t v = static_cast<int16_t>(raw & 0xFFFFu);
+        const int16_t v = static_cast<int16_t>(raw & 0xFFFFu);
         if (v < 0) return false;
         out = static_cast<uint64_t>(v);
         return true;
     }
     if (ptype == ".s8") {
-        int8_t v = static_cast<int8_t>(raw & 0xFFu);
+        const int8_t v = static_cast<int8_t>(raw & 0xFFu);
         if (v < 0) return false;
         out = static_cast<uint64_t>(v);
         return true;
@@ -97,6 +165,23 @@ bool extract_nonneg_u64_host(const std::vector<uint64_t>& raw_param_bits,
     }
     out = raw;
     return true;
+}
+
+bool eval_factor_host(int code,
+                      const uint64_t* raw_param_bits,
+                      size_t num_params,
+                      const std::string& ptype,
+                      const LaunchDims& dims,
+                      uint64_t& out) noexcept {
+    if (code >= 0) return extract_nonneg_u64_host(raw_param_bits, num_params, code, ptype, out);
+    if (code == KG_FACTOR_NCT_X) { out = dims.grid_x; return dims.grid_x > 0; }
+    if (code == KG_FACTOR_NCT_Y) { out = dims.grid_y; return dims.grid_y > 0; }
+    if (code == KG_FACTOR_NCT_Z) { out = dims.grid_z; return dims.grid_z > 0; }
+    if (code == KG_FACTOR_NTD_X) { out = dims.block_x; return dims.block_x > 0; }
+    if (code == KG_FACTOR_NTD_Y) { out = dims.block_y; return dims.block_y > 0; }
+    if (code == KG_FACTOR_NTD_Z) { out = dims.block_z; return dims.block_z > 0; }
+    if (code <= -100) { out = static_cast<uint64_t>(-code - 100); return true; }
+    return false;
 }
 
 void emit_load_param_nonneg_u64_ptx(std::ostream& out,
@@ -160,22 +245,6 @@ void emit_checked_add_u64_ptx(std::ostream& out,
     out << "    mov.u64 " << dst << ", " << sum_scratch << ";\n";
 }
 
-bool eval_factor_host(int code,
-                      const std::vector<uint64_t>& raw_param_bits,
-                      const std::string& ptype,
-                      const LaunchDims& dims,
-                      uint64_t& out) {
-    if (code >= 0) return extract_nonneg_u64_host(raw_param_bits, code, ptype, out);
-    if (code == KG_FACTOR_NCT_X) { out = dims.grid_x; return dims.grid_x > 0; }
-    if (code == KG_FACTOR_NCT_Y) { out = dims.grid_y; return dims.grid_y > 0; }
-    if (code == KG_FACTOR_NCT_Z) { out = dims.grid_z; return dims.grid_z > 0; }
-    if (code == KG_FACTOR_NTD_X) { out = dims.block_x; return dims.block_x > 0; }
-    if (code == KG_FACTOR_NTD_Y) { out = dims.block_y; return dims.block_y > 0; }
-    if (code == KG_FACTOR_NTD_Z) { out = dims.block_z; return dims.block_z > 0; }
-    if (code <= -100) { out = static_cast<uint64_t>(-code - 100); return true; }
-    return false;
-}
-
 void emit_load_factor_ptx(std::ostream& out,
                           int code,
                           const std::string& pname,
@@ -211,6 +280,53 @@ void emit_load_factor_ptx(std::ostream& out,
 
 } // namespace
 
+void bind_param_metadata(const PtxFunction& fn, std::vector<CanonicalCheck>& checks) {
+    const int n_params = static_cast<int>(fn.params.size());
+    auto bind_idx = [&](int idx, std::string& name, std::string& type) {
+        if (idx >= 0 && idx < n_params) {
+            name = fn.params[idx].name;
+            type = fn.params[idx].type;
+        }
+    };
+    for (auto& c : checks) {
+        if (c.ptr_param_index >= 0 && c.ptr_param_index < n_params) {
+            c.ptr_param_name = fn.params[c.ptr_param_index].name;
+        }
+        if (c.kind == CanonicalCheckKind::NoS32Overflow) {
+            if (c.s32_ub.param_index >= 0 && c.s32_ub.param_index < n_params) {
+                c.param1_index = c.s32_ub.param_index;
+                bind_idx(c.param1_index, c.param1_name, c.param1_type);
+            } else if (c.s32_ub.prod_count > 0 && c.s32_ub.prod_count <= KG_MAX_PROD_FACTORS) {
+                c.prod_count = c.s32_ub.prod_count;
+                for (int i = 0; i < c.s32_ub.prod_count; ++i) {
+                    const int fc = c.s32_ub.prod_factors[i];
+                    c.prod_factors[i] = fc;
+                    bind_idx(fc, c.prod_param_names[i], c.prod_param_types[i]);
+                }
+            }
+            for (int i = 0; i < c.s32_ub.req_pos_count && i < KG_MAX_PROD_FACTORS; ++i) {
+                bind_idx(c.s32_ub.req_pos_params[i], c.req_pos_param_names[i], c.req_pos_param_types[i]);
+            }
+            continue;
+        }
+        bind_idx(c.param1_index, c.param1_name, c.param1_type);
+        bind_idx(c.param2_index, c.param2_name, c.param2_type);
+        bind_idx(c.param3_index, c.param3_name, c.param3_type);
+        bind_idx(c.stride_param_index, c.stride_param_name, c.stride_param_type);
+        bind_idx(c.align_param_index, c.align_param_name, c.align_param_type);
+        if (c.kind == CanonicalCheckKind::PointerSpan && c.span_kind == CanonicalSpanKind::ProdND) {
+            for (int i = 0; i < c.prod_count && i < KG_MAX_PROD_FACTORS; ++i) {
+                bind_idx(c.prod_factors[i], c.prod_param_names[i], c.prod_param_types[i]);
+            }
+            for (int i = 0; i < c.le_count && i < 2; ++i) {
+                bind_idx(c.le_lhs_factors[i], c.le_lhs_names[i], c.le_lhs_types[i]);
+                bind_idx(c.le_rhs_params[i], c.le_rhs_names[i], c.le_rhs_types[i]);
+            }
+            bind_idx(c.div_check_param, c.div_check_name, c.div_check_type);
+        }
+    }
+}
+
 std::vector<ParamAbiDesc> lower_param_abi_descs(const PtxFunction& fn) {
     std::vector<ParamAbiDesc> out;
     out.reserve(fn.params.size());
@@ -236,191 +352,16 @@ std::vector<ParamAbiDesc> lower_param_abi_descs(const PtxFunction& fn) {
     return out;
 }
 
-std::shared_ptr<CanonicalPreconditionSet> lower_canonical_preconditions(
-    const PtxFunction& fn,
-    const std::vector<EntryPrecondition>& preconds) {
-    auto pset = std::make_shared<CanonicalPreconditionSet>();
-    pset->checks.reserve(preconds.size());
-
-    for (const auto& ep : preconds) {
-        CanonicalCheck c;
-        if (ep.kind == EntryPrecondKind::FullWarps) {
-            c.kind = CanonicalCheckKind::FullWarps;
-            pset->checks.push_back(std::move(c));
-            continue;
-        }
-        if (ep.kind == EntryPrecondKind::FullWarpgroups128) {
-            c.kind = CanonicalCheckKind::FullWarpgroups128;
-            pset->checks.push_back(std::move(c));
-            continue;
-        }
-        if (ep.kind == EntryPrecondKind::SharedTidBound || ep.kind == EntryPrecondKind::SharedDynamicBound) {
-            c.kind = CanonicalCheckKind::SharedBound;
-            c.shared_is_dynamic = (ep.kind == EntryPrecondKind::SharedDynamicBound);
-            c.shared_static_size = ep.shared_static_size;
-            c.tid_x_coeff = ep.tid_x_coeff;
-            c.tid_y_coeff = ep.tid_y_coeff;
-            c.tid_z_coeff = ep.tid_z_coeff;
-            c.tid_max_extra_plus_w = ep.tid_max_extra_plus_w;
-            pset->checks.push_back(std::move(c));
-            continue;
-        }
-
-        if (ep.kind == EntryPrecondKind::LoopFiniteBound) {
-            c.kind = CanonicalCheckKind::LoopFinite;
-            c.param1_index = ep.bound_param_index;
-            c.param1_name = ep.bound_param_name;
-            c.param1_type = ep.bound_param_type;
-            c.max_loop_bound = ep.max_loop_bound;
-            c.param2_index = ep.bound2_param_index;
-            c.param2_name = ep.bound2_param_name;
-            c.param2_type = ep.bound2_param_type;
-            c.max_loop_bound2 = ep.max_loop_bound2;
-            c.param3_index = ep.bound3_param_index;
-            c.param3_name = ep.bound3_param_name;
-            c.param3_type = ep.bound3_param_type;
-            c.max_loop_bound3 = ep.max_loop_bound3;
-            c.loop_step1 = std::max<uint64_t>(1ULL, ep.loop_step1);
-            c.loop_step2 = std::max<uint64_t>(1ULL, ep.loop_step2);
-            c.loop_step3 = std::max<uint64_t>(1ULL, ep.loop_step3);
-            c.loop_grid_stride_axis1 = ep.loop_grid_stride_axis1;
-            c.loop_grid_stride_axis2 = ep.loop_grid_stride_axis2;
-            c.loop_grid_stride_axis3 = ep.loop_grid_stride_axis3;
-            c.loop_bias1 = ep.loop_bias1;
-            c.loop_bias2 = ep.loop_bias2;
-            c.loop_bias3 = ep.loop_bias3;
-            c.loop_is_shift1 = ep.loop_is_shift1;
-            c.loop_is_shift2 = ep.loop_is_shift2;
-            c.loop_is_shift3 = ep.loop_is_shift3;
-            c.loop_const_work_mult = std::max<uint64_t>(1ULL, ep.loop_const_work_mult);
-            pset->checks.push_back(std::move(c));
-            continue;
-        }
-
-        if (ep.kind == EntryPrecondKind::NoS32Overflow) {
-            c.kind = CanonicalCheckKind::NoS32Overflow;
-            c.s32_ub = ep.s32_ub;
-            if (ep.s32_ub.param_index >= 0 && ep.s32_ub.param_index < static_cast<int>(fn.params.size())) {
-                c.param1_index = ep.s32_ub.param_index;
-                c.param1_name = fn.params[ep.s32_ub.param_index].name;
-                c.param1_type = fn.params[ep.s32_ub.param_index].type;
-            } else if (ep.s32_ub.prod_count > 0 && ep.s32_ub.prod_count <= KG_MAX_PROD_FACTORS) {
-                c.prod_count = ep.s32_ub.prod_count;
-                for (int i = 0; i < ep.s32_ub.prod_count; ++i) {
-                    int fc = ep.s32_ub.prod_factors[i];
-                    c.prod_factors[i] = fc;
-                    if (fc >= 0 && fc < static_cast<int>(fn.params.size())) {
-                        c.prod_param_names[i] = fn.params[fc].name;
-                        c.prod_param_types[i] = fn.params[fc].type;
-                    }
-                }
-            }
-            for (int i = 0; i < ep.s32_ub.req_pos_count && i < KG_MAX_PROD_FACTORS; ++i) {
-                int rp = ep.s32_ub.req_pos_params[i];
-                if (rp >= 0 && rp < static_cast<int>(fn.params.size())) {
-                    c.req_pos_param_names[i] = fn.params[rp].name;
-                    c.req_pos_param_types[i] = fn.params[rp].type;
-                }
-            }
-            pset->checks.push_back(std::move(c));
-            continue;
-        }
-
-        c.kind = CanonicalCheckKind::PointerSpan;
-        c.ptr_param_index = ep.ptr_param_index;
-        if (ep.ptr_param_index >= 0 && ep.ptr_param_index < static_cast<int>(fn.params.size())) {
-            c.ptr_param_name = fn.params[ep.ptr_param_index].name;
-        }
-        c.req_ptr_align = ep.req_ptr_align;
-        c.is_read = ep.is_read;
-        c.is_write = ep.is_write;
-        c.grid_axis = ep.grid_axis;
-        c.param1_index = ep.bound_param_index;
-        c.param1_name = ep.bound_param_name;
-        c.param1_type = ep.bound_param_type;
-        c.param2_index = ep.bound2_param_index;
-        c.param2_name = ep.bound2_param_name;
-        c.param2_type = ep.bound2_param_type;
-        c.stride_param_index = ep.stride_param_index;
-        c.stride_param_name = ep.stride_param_name;
-        c.stride_param_type = ep.stride_param_type;
-        c.align_param_index = ep.align_param_index;
-        c.align_param_name = ep.align_param_name;
-        c.align_param_type = ep.align_param_type;
-        c.align_div = ep.align_div;
-        c.require_positive = ep.require_positive;
-        c.uses_32bit_byte_offset = ep.uses_32bit_byte_offset;
-        c.scale_bytes = static_cast<uint64_t>(std::max<int64_t>(1, ep.scale_bytes));
-        c.extra_bytes = static_cast<uint64_t>(std::max<int64_t>(0, ep.max_const_offset_plus_width));
-
-        if (ep.kind == EntryPrecondKind::GlobalProdND) {
-            c.prod_count = std::min(ep.prod_count, KG_MAX_PROD_FACTORS);
-            for (int i = 0; i < c.prod_count; ++i) {
-                int fc = ep.prod_factors[i];
-                c.prod_factors[i] = fc;
-                if (fc >= 0 && fc < static_cast<int>(fn.params.size())) {
-                    c.prod_param_names[i] = fn.params[fc].name;
-                    c.prod_param_types[i] = fn.params[fc].type;
-                }
-            }
-            c.le_count = std::min(ep.le_count, 2);
-            for (int i = 0; i < c.le_count; ++i) {
-                int lf = ep.le_lhs_factors[i];
-                c.le_lhs_factors[i] = lf;
-                if (lf >= 0 && lf < static_cast<int>(fn.params.size())) {
-                    c.le_lhs_names[i] = fn.params[lf].name;
-                    c.le_lhs_types[i] = fn.params[lf].type;
-                }
-                int rp = ep.le_rhs_params[i];
-                c.le_rhs_params[i] = rp;
-                if (rp >= 0 && rp < static_cast<int>(fn.params.size())) {
-                    c.le_rhs_names[i] = fn.params[rp].name;
-                    c.le_rhs_types[i] = fn.params[rp].type;
-                }
-            }
-            c.div_check_param = ep.div_check_param;
-            c.div_check_const = ep.div_check_const;
-            if (ep.div_check_param >= 0 && ep.div_check_param < static_cast<int>(fn.params.size())) {
-                c.div_check_name = fn.params[ep.div_check_param].name;
-                c.div_check_type = fn.params[ep.div_check_param].type;
-            }
-        } else if (ep.kind == EntryPrecondKind::GlobalGridBlock2D) {
-            for (int a = 0; a < 3; ++a) {
-                c.gb_row_ctaid[a] = ep.gb_row_ctaid[a];
-                c.gb_row_tid[a] = ep.gb_row_tid[a];
-                c.gb_col_ctaid[a] = ep.gb_col_ctaid[a];
-                c.gb_col_tid[a] = ep.gb_col_tid[a];
-            }
-            c.gb_row_const = ep.gb_row_const;
-            c.gb_col_const = ep.gb_col_const;
-            c.gb_loop_step = ep.gb_loop_step;
-            c.gb_step_advances_row = ep.gb_step_advances_row;
-        }
-
-        switch (ep.kind) {
-            case EntryPrecondKind::GlobalConstBound:     c.span_kind = CanonicalSpanKind::ConstSpan; break;
-            case EntryPrecondKind::Global1D:             c.span_kind = CanonicalSpanKind::Linear1D; break;
-            case EntryPrecondKind::Global2DParam:        c.span_kind = CanonicalSpanKind::Rect2D; break;
-            case EntryPrecondKind::Global2DStridedParam: c.span_kind = CanonicalSpanKind::StridedRect2D; break;
-            case EntryPrecondKind::GlobalProdND:         c.span_kind = CanonicalSpanKind::ProdND; break;
-            case EntryPrecondKind::GlobalGridBlock2D:    c.span_kind = CanonicalSpanKind::GridBlock2D; break;
-            case EntryPrecondKind::Global1DGrid:         c.span_kind = CanonicalSpanKind::Grid1D; break;
-            case EntryPrecondKind::Global2DGrid:         c.span_kind = CanonicalSpanKind::Grid2D; break;
-            default:                                     c.span_kind = CanonicalSpanKind::Linear1D; break;
-        }
-        pset->checks.push_back(std::move(c));
-    }
-    return pset;
-}
-
 void evaluate_canonical_preconditions_split_host(
     const CanonicalPreconditionSet& pset,
     const KernelGuardCtx* opt_ctx,
-    const std::vector<KGRegionDesc>& sorted_regions,
-    const std::vector<uint64_t>& raw_param_bits,
+    const KGRegionDesc* sorted_regions,
+    size_t num_regions,
+    const uint64_t* raw_param_bits,
+    size_t num_params,
     const LaunchDims& dims,
     bool& out_mem_ok,
-    bool& out_loop_ok) {
+    bool& out_loop_ok) noexcept {
 
     out_mem_ok = true;
     out_loop_ok = true;
@@ -432,11 +373,11 @@ void evaluate_canonical_preconditions_split_host(
     };
 
     auto lookup_region = [&](int k, uint64_t& out_slice_off) -> const KGRegionDesc* {
-        if (k < 0 || k >= static_cast<int>(raw_param_bits.size())) return nullptr;
+        if (!raw_param_bits || k < 0 || static_cast<size_t>(k) >= num_params) return nullptr;
         uint64_t ptr_val = raw_param_bits[k];
         const KGRegionDesc* reg = nullptr;
         if (opt_ctx != nullptr && k < static_cast<int>(KG_MAX_PARAMS) &&
-            opt_ctx->param_region_map[k] < sorted_regions.size()) {
+            sorted_regions != nullptr && opt_ctx->param_region_map[k] < num_regions) {
             const auto& cand = sorted_regions[opt_ctx->param_region_map[k]];
             uint64_t sz = std::max(cand.read_size, cand.write_size);
             if (ptr_val >= cand.base && ptr_val - cand.base < sz) {
@@ -444,7 +385,7 @@ void evaluate_canonical_preconditions_split_host(
             }
         }
         if (!reg) {
-            reg = find_region_sorted(sorted_regions, ptr_val, nullptr);
+            reg = find_region_view(sorted_regions, num_regions, ptr_val, nullptr);
         }
         if (!reg || ptr_val < reg->base) return nullptr;
         out_slice_off = ptr_val - reg->base;
@@ -503,7 +444,7 @@ void evaluate_canonical_preconditions_split_host(
                                             uint64_t step, int gs_axis, uint64_t bias, bool is_shift,
                                             uint64_t& out_trips) -> bool {
                     uint64_t n_lim = 0;
-                    if (!extract_nonneg_u64_host(raw_param_bits, pidx, ptype, n_lim)) return false;
+                    if (!extract_nonneg_u64_host(raw_param_bits, num_params, pidx, ptype, n_lim)) return false;
                     uint64_t eff_step = step;
                     uint64_t eff_max_b = max_b;
                     if (gs_axis >= 0) {
@@ -577,7 +518,7 @@ void evaluate_canonical_preconditions_split_host(
             if (!u.valid) return false;
             for (int ri = 0; ri < u.req_pos_count && ri < KG_MAX_PROD_FACTORS; ++ri) {
                 uint64_t rp = 0;
-                if (!extract_nonneg_u64_host(raw_param_bits, u.req_pos_params[ri], c.req_pos_param_types[ri], rp) ||
+                if (!extract_nonneg_u64_host(raw_param_bits, num_params, u.req_pos_params[ri], c.req_pos_param_types[ri], rp) ||
                     rp == 0 || rp > KG_INT32_MAX) {
                     return false;
                 }
@@ -608,7 +549,7 @@ void evaluate_canonical_preconditions_split_host(
             if (!add_prod2(u.ub_gz_bz, dims.grid_z, dims.block_z)) return false;
             if (u.param_index >= 0 && u.param_scale > 0) {
                 uint64_t pv = 0;
-                if (!extract_nonneg_u64_host(raw_param_bits, u.param_index, c.param1_type, pv)) return false;
+                if (!extract_nonneg_u64_host(raw_param_bits, num_params, u.param_index, c.param1_type, pv)) return false;
                 if (!add_prod(u.param_scale, pv)) return false;
             } else if (c.prod_count > 0) {
                 uint64_t prod = 1ULL;
@@ -616,7 +557,7 @@ void evaluate_canonical_preconditions_split_host(
                 bool has_zero = false;
                 for (int fi = 0; fi < c.prod_count && fi < KG_MAX_PROD_FACTORS; ++fi) {
                     uint64_t fv = 0;
-                    if (!eval_factor_host(c.prod_factors[fi], raw_param_bits, c.prod_param_types[fi], dims, fv)) {
+                    if (!eval_factor_host(c.prod_factors[fi], raw_param_bits, num_params, c.prod_param_types[fi], dims, fv)) {
                         return false;
                     }
                     if (fv > KG_INT32_MAX) return false;
@@ -669,8 +610,8 @@ void evaluate_canonical_preconditions_split_host(
             uint64_t gdim = grid_dim_for_axis(c.grid_axis);
             if (gdim == 0) return true;
             uint64_t stride = 0, cols = 0;
-            if (!extract_nonneg_u64_host(raw_param_bits, c.param1_index, c.param1_type, stride)) return false;
-            if (!extract_nonneg_u64_host(raw_param_bits, c.param2_index, c.param2_type, cols)) return false;
+            if (!extract_nonneg_u64_host(raw_param_bits, num_params, c.param1_index, c.param1_type, stride)) return false;
+            if (!extract_nonneg_u64_host(raw_param_bits, num_params, c.param2_index, c.param2_type, cols)) return false;
             if (c.align_div > 1 && ((stride % c.align_div) != 0 || (cols % c.align_div) != 0)) return false;
             uint64_t gm1 = gdim - 1ULL;
             if (gm1 > 0 && stride > (UINT64_MAX / gm1)) return false;
@@ -685,9 +626,9 @@ void evaluate_canonical_preconditions_split_host(
             if (c.uses_32bit_byte_offset && needed > KG_MAX_S32_INDEX_ELEMS) return false;
         } else if (c.span_kind == CanonicalSpanKind::StridedRect2D) {
             uint64_t rows = 0, cols = 0, stride = 0;
-            if (!extract_nonneg_u64_host(raw_param_bits, c.param1_index, c.param1_type, rows)) return false;
-            if (!extract_nonneg_u64_host(raw_param_bits, c.param2_index, c.param2_type, cols)) return false;
-            if (!extract_nonneg_u64_host(raw_param_bits, c.stride_param_index, c.stride_param_type, stride)) return false;
+            if (!extract_nonneg_u64_host(raw_param_bits, num_params, c.param1_index, c.param1_type, rows)) return false;
+            if (!extract_nonneg_u64_host(raw_param_bits, num_params, c.param2_index, c.param2_type, cols)) return false;
+            if (!extract_nonneg_u64_host(raw_param_bits, num_params, c.stride_param_index, c.stride_param_type, stride)) return false;
             if (c.align_div > 1 && ((stride % c.align_div) != 0 || (cols % c.align_div) != 0)) return false;
             if (rows == 0 || cols == 0) return true;
             uint64_t rm1 = rows - 1ULL;
@@ -705,20 +646,20 @@ void evaluate_canonical_preconditions_split_host(
             if (c.prod_count <= 0) return false;
             for (int i = 0; i < c.le_count && i < 2; ++i) {
                 uint64_t lv = 0, rv = 0;
-                if (!eval_factor_host(c.le_lhs_factors[i], raw_param_bits, c.le_lhs_types[i], dims, lv)) return false;
-                if (!extract_nonneg_u64_host(raw_param_bits, c.le_rhs_params[i], c.le_rhs_types[i], rv)) return false;
+                if (!eval_factor_host(c.le_lhs_factors[i], raw_param_bits, num_params, c.le_lhs_types[i], dims, lv)) return false;
+                if (!extract_nonneg_u64_host(raw_param_bits, num_params, c.le_rhs_params[i], c.le_rhs_types[i], rv)) return false;
                 if (lv > rv) return false;
             }
             if (c.div_check_param >= 0 && c.div_check_const > 1) {
                 uint64_t dv = 0;
-                if (!extract_nonneg_u64_host(raw_param_bits, c.div_check_param, c.div_check_type, dv)) return false;
+                if (!extract_nonneg_u64_host(raw_param_bits, num_params, c.div_check_param, c.div_check_type, dv)) return false;
                 if ((dv % c.div_check_const) != 0) return false;
             }
             uint64_t nz_count = 1ULL;
             bool has_zero = false;
             for (int fi = 0; fi < c.prod_count && fi < KG_MAX_PROD_FACTORS; ++fi) {
                 uint64_t fv = 0;
-                if (!eval_factor_host(c.prod_factors[fi], raw_param_bits, c.prod_param_types[fi], dims, fv)) {
+                if (!eval_factor_host(c.prod_factors[fi], raw_param_bits, num_params, c.prod_param_types[fi], dims, fv)) {
                     return false;
                 }
                 if (fi == c.prod_count - 1 && c.align_div > 1) {
@@ -743,7 +684,7 @@ void evaluate_canonical_preconditions_split_host(
             if (dims.grid_x == 0 || dims.grid_y == 0 || dims.grid_z == 0 ||
                 dims.block_x == 0 || dims.block_y == 0 || dims.block_z == 0) return true;
             uint64_t stride = 0;
-            if (!extract_nonneg_u64_host(raw_param_bits, c.stride_param_index, c.stride_param_type, stride)) return false;
+            if (!extract_nonneg_u64_host(raw_param_bits, num_params, c.stride_param_index, c.stride_param_type, stride)) return false;
             if (stride > KG_MAX_S32_INDEX_ELEMS) return false;
             auto eval_gb_max = [&](const int64_t cc[3], const int64_t tc[3], int64_t c0, uint64_t& out_m) -> bool {
                 if (c0 < 0) return false;
@@ -777,7 +718,7 @@ void evaluate_canonical_preconditions_split_host(
             if (!eval_gb_max(c.gb_col_ctaid, c.gb_col_tid, c.gb_col_const, max_col)) return false;
             if (c.param1_index >= 0 && c.gb_loop_step > 0) {
                 uint64_t k_lim = 0;
-                if (!extract_nonneg_u64_host(raw_param_bits, c.param1_index, c.param1_type, k_lim)) return false;
+                if (!extract_nonneg_u64_host(raw_param_bits, num_params, c.param1_index, c.param1_type, k_lim)) return false;
                 if (k_lim == 0ULL) return true; // entry guard skips loop when K <= 0
                 uint64_t step_u = static_cast<uint64_t>(c.gb_loop_step);
                 uint64_t t_last = ((k_lim - 1ULL) / step_u) * step_u;
@@ -800,18 +741,18 @@ void evaluate_canonical_preconditions_split_host(
             if (c.uses_32bit_byte_offset && needed > KG_MAX_S32_INDEX_ELEMS) return false;
         } else {
             uint64_t n1 = 0;
-            if (!extract_nonneg_u64_host(raw_param_bits, c.param1_index, c.param1_type, n1)) return false;
+            if (!extract_nonneg_u64_host(raw_param_bits, num_params, c.param1_index, c.param1_type, n1)) return false;
             if (c.require_positive && n1 == 0) return false;
             if (c.span_kind != CanonicalSpanKind::Rect2D && c.align_div > 1 && (n1 % c.align_div) != 0) return false;
             if (c.align_param_index >= 0) {
                 uint64_t ap = 0;
-                if (!extract_nonneg_u64_host(raw_param_bits, c.align_param_index, c.align_param_type, ap)) return false;
+                if (!extract_nonneg_u64_host(raw_param_bits, num_params, c.align_param_index, c.align_param_type, ap)) return false;
                 if (ap == 0 || (n1 % ap) != 0) return false;
             }
             uint64_t count = n1;
             if (c.span_kind == CanonicalSpanKind::Rect2D) {
                 uint64_t n2 = 0;
-                if (!extract_nonneg_u64_host(raw_param_bits, c.param2_index, c.param2_type, n2)) return false;
+                if (!extract_nonneg_u64_host(raw_param_bits, num_params, c.param2_index, c.param2_type, n2)) return false;
                 if (c.align_div > 1 && (n2 % c.align_div) != 0) return false;
                 if (n1 > 0 && n2 > (UINT64_MAX / n1)) return false;
                 count = n1 * n2;
@@ -839,14 +780,31 @@ void evaluate_canonical_preconditions_split_host(
     }
 }
 
+void evaluate_canonical_preconditions_split_host(
+    const CanonicalPreconditionSet& pset,
+    const KernelGuardCtx* opt_ctx,
+    const std::vector<KGRegionDesc>& sorted_regions,
+    const std::vector<uint64_t>& raw_param_bits,
+    const LaunchDims& dims,
+    bool& out_mem_ok,
+    bool& out_loop_ok) {
+    evaluate_canonical_preconditions_split_host(
+        pset, opt_ctx,
+        sorted_regions.empty() ? nullptr : sorted_regions.data(), sorted_regions.size(),
+        raw_param_bits.empty() ? nullptr : raw_param_bits.data(), raw_param_bits.size(),
+        dims, out_mem_ok, out_loop_ok);
+}
+
 bool evaluate_canonical_preconditions_host(
     const CanonicalPreconditionSet& pset,
     const KernelGuardCtx& ctx,
     const std::vector<KGRegionDesc>& sorted_regions,
     const std::vector<uint64_t>& raw_param_bits,
     const LaunchDims& dims) {
-    bool mem_ok = true, loop_ok = true;
-    evaluate_canonical_preconditions_split_host(pset, &ctx, sorted_regions, raw_param_bits, dims, mem_ok, loop_ok);
+    bool mem_ok = true;
+    bool loop_ok = true;
+    evaluate_canonical_preconditions_split_host(
+        pset, &ctx, sorted_regions, raw_param_bits, dims, mem_ok, loop_ok);
     return mem_ok && loop_ok;
 }
 
@@ -1516,6 +1474,61 @@ std::vector<uint64_t> RewrittenEntryPlan::decode_cudart_args(void* const* kernel
     return out;
 }
 
+FastLaunchDecision RewrittenEntryPlan::prepare_launch_fast(const LaunchRegionsView& regions,
+                                                           const LaunchRequest& request,
+                                                           KernelGuardCtx& out_ctx) const noexcept {
+    auto assemble_ctx = [&]() noexcept {
+        uint64_t param_ptrs_stack[KG_MAX_PARAMS];
+        const size_t n_bound = (request.raw_params != nullptr)
+                                   ? std::min<size_t>(std::min(params_.size(), request.count), KG_MAX_PARAMS)
+                                   : 0u;
+        for (size_t i = 0; i < n_bound; ++i) {
+            param_ptrs_stack[i] = params_[i].is_pointer ? request.raw_params[i] : 0ULL;
+        }
+        assemble_guard_ctx_from_view(
+            out_ctx, regions, request.policy, request.dims.shared_mem_bytes,
+            n_bound > 0 ? param_ptrs_stack : nullptr, n_bound);
+        out_ctx.entry_static_smem_bytes = entry_static_smem_bytes_;
+    };
+
+    const bool defer_ctx = (request.skip_ctx_if_unused && !fast_entry_uses_ctx_);
+    if (!defer_ctx) {
+        assemble_ctx();
+    }
+
+    bool mem_ok = true;
+    bool loop_ok = true;
+    if (preconds_ && !preconds_->checks.empty()) {
+        if ((request.raw_params == nullptr || request.count == 0) && !params_.empty()) {
+            mem_ok = false;
+            loop_ok = false;
+        } else {
+            evaluate_canonical_preconditions_split_host(
+                *preconds_, defer_ctx ? nullptr : &out_ctx,
+                regions.data, regions.count,
+                request.raw_params, request.count,
+                request.dims, mem_ok, loop_ok);
+        }
+    }
+
+    const bool ok = (mem_ok && loop_ok);
+    const bool use_wd = (mem_ok && !loop_ok && has_watchdog_clone());
+    const bool use_chk = (!ok && !use_wd && has_checked_clone());
+    if (defer_ctx && !ok) {
+        assemble_ctx();
+    }
+    if (!defer_ctx || !ok) {
+        out_ctx.host_precond_ok = ok ? 1u : 0u;
+    }
+
+    FastLaunchDecision decision;
+    decision.tier = use_wd ? DispatchTier::Watchdog
+                           : (use_chk ? DispatchTier::Checked : DispatchTier::Fast);
+    decision.preconditions_satisfied = ok;
+    decision.needs_ctx_upload = (decision.tier != DispatchTier::Fast) || !ok || fast_entry_uses_ctx_;
+    return decision;
+}
+
 void RewrittenEntryPlan::prepare_launch_fast(const std::vector<KGRegionDesc>& sorted_regions,
                                              uint64_t ref_base,
                                              uint64_t ref_end,
@@ -1527,49 +1540,22 @@ void RewrittenEntryPlan::prepare_launch_fast(const std::vector<KGRegionDesc>& so
                                              bool& out_used_checked_clone,
                                              bool* out_used_watchdog_clone,
                                              bool skip_ctx_if_fast_unused) const {
-    auto assemble_ctx = [&]() {
-        uint64_t param_ptrs_stack[KG_MAX_PARAMS];
-        const size_t n_bound = std::min<size_t>(std::min(params_.size(), raw_param_bits.size()), KG_MAX_PARAMS);
-        for (size_t i = 0; i < n_bound; ++i) {
-            param_ptrs_stack[i] = params_[i].is_pointer ? raw_param_bits[i] : 0ULL;
-        }
-        assemble_guard_ctx_from_sorted(
-            out_ctx, sorted_regions, ref_base, ref_end, policy, dims.shared_mem_bytes,
-            n_bound > 0 ? param_ptrs_stack : nullptr, n_bound);
-        out_ctx.entry_static_smem_bytes = entry_static_smem_bytes_;
-    };
-
-    const bool defer_ctx = (skip_ctx_if_fast_unused && !fast_entry_uses_ctx_);
-    if (!defer_ctx) {
-        assemble_ctx();
-    }
-
-    bool mem_ok = true;
-    bool loop_ok = true;
-    if (preconds_ && !preconds_->checks.empty()) {
-        if (raw_param_bits.empty() && !params_.empty()) {
-            mem_ok = false;
-            loop_ok = false;
-        } else {
-            evaluate_canonical_preconditions_split_host(
-                *preconds_, defer_ctx ? nullptr : &out_ctx,
-                sorted_regions, raw_param_bits, dims, mem_ok, loop_ok);
-        }
-    }
-
-    const bool ok = (mem_ok && loop_ok);
-    const bool use_wd = (mem_ok && !loop_ok && has_watchdog_clone());
-    if (defer_ctx && !ok) {
-        assemble_ctx();
-    }
-
-    out_precond_ok = ok;
-    if (!defer_ctx || !ok) {
-        out_ctx.host_precond_ok = ok ? 1u : 0u;
-    }
-    out_used_checked_clone = (!ok && has_checked_clone());
+    const LaunchRegionsView regions{
+        sorted_regions.empty() ? nullptr : sorted_regions.data(),
+        sorted_regions.size(),
+        ref_base,
+        ref_end};
+    const LaunchRequest req{
+        raw_param_bits.empty() ? nullptr : raw_param_bits.data(),
+        raw_param_bits.size(),
+        dims,
+        policy,
+        skip_ctx_if_fast_unused};
+    const FastLaunchDecision dec = prepare_launch_fast(regions, req, out_ctx);
+    out_precond_ok = dec.preconditions_satisfied;
+    out_used_checked_clone = (!dec.preconditions_satisfied && has_checked_clone());
     if (out_used_watchdog_clone != nullptr) {
-        *out_used_watchdog_clone = use_wd;
+        *out_used_watchdog_clone = (dec.tier == DispatchTier::Watchdog);
     }
 }
 

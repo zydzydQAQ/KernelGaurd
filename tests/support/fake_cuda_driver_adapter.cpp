@@ -1,4 +1,4 @@
-#include "kernelguard/cuda_driver_port.hpp"
+#include "fake_cuda_driver_adapter.hpp"
 
 #include <cstring>
 #include <stdexcept>
@@ -23,25 +23,49 @@ void FakeCudaDriverAdapter::set_current_device(int dev) {
     current_dev_ = dev;
 }
 
+int FakeCudaDriverAdapter::detect_compute_arch(int /*device_ordinal*/) {
+    std::lock_guard<std::mutex> lk(mu_);
+    return compute_arch_;
+}
+
+void FakeCudaDriverAdapter::set_compute_arch(int arch) {
+    std::lock_guard<std::mutex> lk(mu_);
+    compute_arch_ = arch;
+}
+
 int FakeCudaDriverAdapter::synchronize_context() {
     std::lock_guard<std::mutex> lk(mu_);
     ++sync_ctx_calls_;
     pending_events_.clear();
-    return 0;
+    return sync_error_code_;
 }
+
 void FakeCudaDriverAdapter::synchronize_stream(void* /*stream*/) {
     std::lock_guard<std::mutex> lk(mu_);
     ++sync_stream_calls_;
+    if (sync_error_code_ != 0) {
+        throw std::runtime_error("FakeCudaDriverAdapter::synchronize_stream: simulated CUDA error " +
+                                 std::to_string(sync_error_code_));
+    }
 }
+
+int FakeCudaDriverAdapter::synchronize_stream_rc(void* /*stream*/) {
+    std::lock_guard<std::mutex> lk(mu_);
+    ++sync_stream_calls_;
+    return sync_error_code_;
+}
+
 bool FakeCudaDriverAdapter::is_stream_capturing(void* stream) {
     std::lock_guard<std::mutex> lk(mu_);
     return capturing_streams_.find(stream) != capturing_streams_.end();
 }
+
 uint64_t FakeCudaDriverAdapter::stream_capture_id(void* stream) {
     std::lock_guard<std::mutex> lk(mu_);
     auto it = capturing_streams_.find(stream);
     return (it != capturing_streams_.end()) ? it->second : 0ULL;
 }
+
 void FakeCudaDriverAdapter::stream_wait_event(void* stream, uint64_t ev_handle) {
     std::lock_guard<std::mutex> lk(mu_);
     if (ev_handle != 0) {
@@ -195,12 +219,18 @@ void FakeCudaDriverAdapter::memset_d32(uint64_t dst_dev, uint32_t value, size_t 
     }
 }
 
-uint64_t FakeCudaDriverAdapter::module_load_ptx_or_cubin(const void* image, size_t /*size_bytes*/) {
+uint64_t FakeCudaDriverAdapter::module_load_ptx_or_cubin(const void* image, size_t size_bytes) {
     uint64_t sym_ptr = mem_alloc(8);
     std::lock_guard<std::mutex> lk(mu_);
     uint64_t h = next_handle_++;
     FakeModule fm;
-    if (image) fm.ptx = std::string(static_cast<const char*>(image));
+    if (image) {
+        if (size_bytes > 0) {
+            fm.ptx.assign(static_cast<const char*>(image), size_bytes);
+        } else {
+            fm.ptx = std::string(static_cast<const char*>(image));
+        }
+    }
     fm.globals["__kg_ctx_global"] = sym_ptr;
     modules_[h] = std::move(fm);
     return h;
@@ -226,7 +256,14 @@ uint64_t FakeCudaDriverAdapter::module_get_function(uint64_t mod_handle, const s
         throw std::runtime_error("FakeCudaDriverAdapter::module_get_function: invalid module");
     }
     // Verify the entry actually exists in the rewritten PTX if PTX text was loaded
-    if (!it->second.ptx.empty() && it->second.ptx.find(func_name) == std::string::npos) {
+    const bool is_elf = (it->second.ptx.size() >= 4 &&
+                         it->second.ptx[0] == '\x7f' &&
+                         it->second.ptx[1] == 'E' &&
+                         it->second.ptx[2] == 'L' &&
+                         it->second.ptx[3] == 'F');
+    if (!it->second.ptx.empty() && !is_elf &&
+        it->second.ptx.find(".entry") != std::string::npos &&
+        it->second.ptx.find(func_name) == std::string::npos) {
         throw std::runtime_error("FakeCudaDriverAdapter::module_get_function: missing entry " + func_name);
     }
     uint64_t fh = next_handle_++;
@@ -248,6 +285,11 @@ uint64_t FakeCudaDriverAdapter::module_get_global(uint64_t mod_handle, const std
     return git->second;
 }
 
+void FakeCudaDriverAdapter::func_set_max_dynamic_smem(uint64_t fn_handle, uint32_t bytes) {
+    std::lock_guard<std::mutex> lk(mu_);
+    func_max_smem_[fn_handle] = bytes;
+}
+
 int FakeCudaDriverAdapter::launch_kernel(uint64_t fn_handle,
                                          const LaunchDims& /*dims*/,
                                          void* /*stream*/,
@@ -257,44 +299,112 @@ int FakeCudaDriverAdapter::launch_kernel(uint64_t fn_handle,
     auto it = funcs_.find(fn_handle);
     if (it == funcs_.end()) return 1;
     last_launched_func_ = it->second.name;
+    last_launched_fn_handle_ = fn_handle;
+    ++launch_count_;
     last_launched_u64_params_.clear();
-    if (kernel_params) {
-        auto mit = modules_.find(it->second.mod_handle);
-        if (mit != modules_.end() && !mit->second.ptx.empty()) {
-            const std::string& ptx = mit->second.ptx;
-            size_t epos = ptx.find(".entry " + it->second.name);
-            size_t lp = (epos != std::string::npos) ? ptx.find('(', epos) : std::string::npos;
-            size_t rp = (lp != std::string::npos) ? ptx.find(')', lp) : std::string::npos;
-            if (lp != std::string::npos && rp != std::string::npos && rp > lp) {
-                std::string pblk = ptx.substr(lp + 1, rp - lp - 1);
-                size_t cur = 0;
-                size_t pidx = 0;
-                while (cur < pblk.size()) {
-                    size_t cm = pblk.find(',', cur);
-                    std::string item = (cm == std::string::npos) ? pblk.substr(cur) : pblk.substr(cur, cm - cur);
-                    if (item.find(".param") != std::string::npos) {
-                        uint64_t val = 0;
-                        if (kernel_params[pidx] != nullptr) {
-                            if (item.find(".u64") != std::string::npos ||
-                                item.find(".b64") != std::string::npos ||
-                                item.find(".s64") != std::string::npos ||
-                                item.find(".f64") != std::string::npos) {
-                                std::memcpy(&val, kernel_params[pidx], 8);
-                            } else {
-                                uint32_t v32 = 0;
-                                std::memcpy(&v32, kernel_params[pidx], 4);
-                                val = v32;
-                            }
+
+    bool last_param_is_kg_ctx = false;
+    auto mit = modules_.find(it->second.mod_handle);
+    if (kernel_params && mit != modules_.end() && !mit->second.ptx.empty()) {
+        const std::string& ptx = mit->second.ptx;
+        size_t epos = ptx.find(".entry " + it->second.name);
+        size_t lp = (epos != std::string::npos) ? ptx.find('(', epos) : std::string::npos;
+        size_t rp = (lp != std::string::npos) ? ptx.find(')', lp) : std::string::npos;
+        if (lp != std::string::npos && rp != std::string::npos && rp > lp) {
+            std::string pblk = ptx.substr(lp + 1, rp - lp - 1);
+            size_t cur = 0;
+            size_t pidx = 0;
+            while (cur < pblk.size()) {
+                size_t cm = pblk.find(',', cur);
+                std::string item = (cm == std::string::npos) ? pblk.substr(cur) : pblk.substr(cur, cm - cur);
+                if (item.find(".param") != std::string::npos) {
+                    uint64_t val = 0;
+                    if (kernel_params[pidx] != nullptr) {
+                        if (item.find(".u64") != std::string::npos ||
+                            item.find(".b64") != std::string::npos ||
+                            item.find(".s64") != std::string::npos ||
+                            item.find(".f64") != std::string::npos) {
+                            std::memcpy(&val, kernel_params[pidx], 8);
+                        } else {
+                            uint32_t v32 = 0;
+                            std::memcpy(&v32, kernel_params[pidx], 4);
+                            val = v32;
                         }
-                        last_launched_u64_params_.push_back(val);
-                        ++pidx;
                     }
-                    if (cm == std::string::npos) break;
-                    cur = cm + 1;
+                    last_launched_u64_params_.push_back(val);
+                    last_param_is_kg_ctx = (item.find("kg_ctx") != std::string::npos);
+                    ++pidx;
                 }
+                if (cm == std::string::npos) break;
+                cur = cm + 1;
             }
         }
     }
+
+    if (injected_fault_bitmap_ != 0u) {
+        const uint32_t fault_bm = injected_fault_bitmap_;
+        const uint64_t fault_addr = injected_fault_addr_;
+        const uint32_t fault_pc = injected_fault_pc_id_;
+        injected_fault_bitmap_ = 0u;
+        injected_fault_addr_ = 0ULL;
+        injected_fault_pc_id_ = 0u;
+
+        auto read_mem = [&](void* dst, uint64_t addr, size_t n) {
+            uint8_t* p = static_cast<uint8_t*>(dst);
+            for (size_t i = 0; i < n; ++i) {
+                auto sit = sparse_mem_.find(canonical_mem_key_unlocked(addr + i));
+                p[i] = (sit != sparse_mem_.end()) ? sit->second : 0;
+            }
+        };
+        auto write_mem = [&](uint64_t addr, const void* src, size_t n) {
+            const uint8_t* p = static_cast<const uint8_t*>(src);
+            for (size_t i = 0; i < n; ++i) {
+                sparse_mem_[canonical_mem_key_unlocked(addr + i)] = p[i];
+            }
+        };
+        auto is_linear_ctx_ptr = [&](uint64_t ptr) -> bool {
+            if (ptr == 0) return false;
+            auto lit = linear_allocs_.upper_bound(ptr);
+            if (lit == linear_allocs_.begin()) return false;
+            --lit;
+            return (ptr >= lit->first && ptr + 64ULL <= lit->first + lit->second.size());
+        };
+
+        uint64_t target_dctx = 0;
+        if (last_param_is_kg_ctx && !last_launched_u64_params_.empty() && last_launched_u64_params_.back() != 0) {
+            target_dctx = last_launched_u64_params_.back();
+        }
+        if (target_dctx == 0 && mit != modules_.end()) {
+            auto git = mit->second.globals.find("__kg_ctx_global");
+            if (git != mit->second.globals.end() && git->second != 0) {
+                uint64_t gctx = 0;
+                read_mem(&gctx, git->second, sizeof(gctx));
+                if (gctx != 0) {
+                    target_dctx = gctx;
+                }
+            }
+        }
+        if (target_dctx == 0 && !last_launched_u64_params_.empty() &&
+            is_linear_ctx_ptr(last_launched_u64_params_.back())) {
+            target_dctx = last_launched_u64_params_.back();
+        }
+
+        if (target_dctx != 0) {
+            uint32_t cur_bm = 0;
+            uint32_t cur_cnt = 0;
+            read_mem(&cur_bm, target_dctx + ctx_off::FAULT_BITMAP, sizeof(cur_bm));
+            read_mem(&cur_cnt, target_dctx + ctx_off::FAULT_COUNT, sizeof(cur_cnt));
+            cur_bm |= fault_bm;
+            cur_cnt += 1u;
+            const uint32_t abort_v = 1u;
+            write_mem(target_dctx + ctx_off::FAULT_BITMAP, &cur_bm, sizeof(cur_bm));
+            write_mem(target_dctx + ctx_off::FAULT_COUNT, &cur_cnt, sizeof(cur_cnt));
+            write_mem(target_dctx + ctx_off::FIRST_FAULT_ADDR, &fault_addr, sizeof(fault_addr));
+            write_mem(target_dctx + ctx_off::FIRST_FAULT_PC_ID, &fault_pc, sizeof(fault_pc));
+            write_mem(target_dctx + ctx_off::ABORT_FLAG, &abort_v, sizeof(abort_v));
+        }
+    }
+
     return 0;
 }
 
@@ -335,7 +445,10 @@ void FakeCudaDriverAdapter::event_synchronize(uint64_t ev_handle) {
     pending_events_.erase(ev_handle);
 }
 
-double FakeCudaDriverAdapter::event_elapsed_ms(uint64_t /*start_ev*/, uint64_t /*end_ev*/) { return 0.125; }
+double FakeCudaDriverAdapter::event_elapsed_ms(uint64_t /*start_ev*/, uint64_t /*end_ev*/) {
+    std::lock_guard<std::mutex> lk(mu_);
+    return event_elapsed_ms_;
+}
 
 void FakeCudaDriverAdapter::set_max_granules(size_t max_granules) {
     std::lock_guard<std::mutex> lk(mu_);
@@ -355,6 +468,23 @@ void FakeCudaDriverAdapter::set_events_pending_until_sync(bool pending) {
     std::lock_guard<std::mutex> lk(mu_);
     events_pending_until_sync_ = pending;
     if (!pending) pending_events_.clear();
+}
+
+void FakeCudaDriverAdapter::set_next_launch_fault(uint32_t fault_bitmap, uint64_t fault_addr, uint32_t pc_id) {
+    std::lock_guard<std::mutex> lk(mu_);
+    injected_fault_bitmap_ = fault_bitmap;
+    injected_fault_addr_ = fault_addr;
+    injected_fault_pc_id_ = pc_id;
+}
+
+void FakeCudaDriverAdapter::set_sync_error_code(int rc) {
+    std::lock_guard<std::mutex> lk(mu_);
+    sync_error_code_ = rc;
+}
+
+void FakeCudaDriverAdapter::set_event_elapsed_ms(double ms) {
+    std::lock_guard<std::mutex> lk(mu_);
+    event_elapsed_ms_ = ms;
 }
 
 uint32_t FakeCudaDriverAdapter::event_sync_calls() const {
@@ -417,6 +547,22 @@ std::string FakeCudaDriverAdapter::last_launched_func_name() const {
     return last_launched_func_;
 }
 
+uint64_t FakeCudaDriverAdapter::last_launched_fn_handle() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return last_launched_fn_handle_;
+}
+
+uint32_t FakeCudaDriverAdapter::launch_count() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return launch_count_;
+}
+
+uint32_t FakeCudaDriverAdapter::max_dynamic_smem_for(uint64_t fn_handle) const {
+    std::lock_guard<std::mutex> lk(mu_);
+    auto it = func_max_smem_.find(fn_handle);
+    return (it != func_max_smem_.end()) ? it->second : 0u;
+}
+
 uint64_t FakeCudaDriverAdapter::last_ctx_global_value(uint64_t mod_handle) const {
     uint64_t sym_ptr = 0;
     {
@@ -457,6 +603,7 @@ void FakeCudaDriverAdapter::reset_counters() {
     std::lock_guard<std::mutex> lk(mu_);
     sync_ctx_calls_ = 0;
     sync_stream_calls_ = 0;
+    launch_count_ = 0;
     event_sync_calls_ = 0;
     event_query_calls_during_capture_ = 0;
     event_sync_calls_during_capture_ = 0;
@@ -466,11 +613,5 @@ void FakeCudaDriverAdapter::reset_counters() {
     mem_set_access_log_.clear();
     pending_events_.clear();
 }
-
-#if !defined(KG_HAS_CUDA_DRIVER)
-std::shared_ptr<CudaDriverPort> create_default_cuda_driver_port(bool /*bypass_interposed_symbols*/) {
-    throw std::runtime_error("KernelGuard built without CUDA Driver support; pass a CudaDriverPort adapter explicitly");
-}
-#endif
 
 } // namespace kernelguard

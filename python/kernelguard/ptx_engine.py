@@ -1,23 +1,37 @@
 """Python interface to the C++17 PTX Static-Dynamic Rewriter and CUDA/ptxas toolchain."""
 
+from dataclasses import dataclass
 import os
 import shutil
 import subprocess
 import tempfile
 import time
-from dataclasses import dataclass
-from typing import Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Sequence, Tuple
 
-from kernelguard import _kernelguard_cpp as _cpp
+try:
+    from kernelguard import _kernelguard_cpp as _cpp
+except ImportError:
+    _cpp = None
+
+
+def _require_cpp() -> Any:
+    if _cpp is None:
+        raise RuntimeError("KernelGuard C++ extension `_kernelguard_cpp` is not available")
+    return _cpp
 
 
 def detect_gpu_sm_arch(device_ordinal: int = 0) -> str:
     """Detect active GPU SM target string (e.g. 'sm_80', 'sm_70') via CUDA Driver."""
-    return f"sm_{_cpp.detect_compute_arch(int(device_ordinal))}"
+    return f"sm_{_require_cpp().detect_compute_arch(int(device_ordinal))}"
 
 
 def _find_cuda_bin(tool: str) -> str:
-    for d in ["/usr/local/cuda/bin", "/usr/local/cuda-13.0/bin", "/usr/local/cuda-12.8/bin", "/usr/local/cuda-12.4/bin"]:
+    for d in (
+        "/usr/local/cuda/bin",
+        "/usr/local/cuda-13.0/bin",
+        "/usr/local/cuda-12.8/bin",
+        "/usr/local/cuda-12.4/bin",
+    ):
         cand = os.path.join(d, tool)
         if os.path.isfile(cand) and os.access(cand, os.X_OK):
             return cand
@@ -30,8 +44,7 @@ def _find_cuda_bin(tool: str) -> str:
 def compile_cuda_to_ptx(
     cuda_src: str,
     arch: Optional[str] = "sm_80",
-    extra_flags: Optional[list] = None,
-    use_nvcc: bool = True,
+    extra_flags: Optional[Sequence[str]] = None,
 ) -> Tuple[str, float]:
     """Compile CUDA C++ source string to PTX targeting `arch` (auto-detected if None)."""
     target_arch = arch or detect_gpu_sm_arch()
@@ -42,9 +55,8 @@ def compile_cuda_to_ptx(
         ptx_path = os.path.join(td, "kernel.ptx")
         with open(cu_path, "w", encoding="utf-8") as f:
             f.write(cuda_src)
-        cmd = [nvcc, "--ptx", f"-arch={target_arch}", "-O3", "--use_fast_math", cu_path, "-o", ptx_path]
-        if extra_flags:
-            cmd = [nvcc, "--ptx", f"-arch={target_arch}", "-O3"] + list(extra_flags) + [cu_path, "-o", ptx_path]
+        flags = list(extra_flags) if extra_flags else ["--use_fast_math"]
+        cmd = [nvcc, "--ptx", f"-arch={target_arch}", "-O3", *flags, cu_path, "-o", ptx_path]
         proc = subprocess.run(cmd, capture_output=True, text=True)
         if proc.returncode != 0:
             raise RuntimeError(f"nvcc --ptx failed:\n{proc.stderr}\n{proc.stdout}")
@@ -57,7 +69,7 @@ def compile_cuda_to_ptx(
 def compile_ptx_to_cubin(
     ptx_src: str,
     arch: Optional[str] = "sm_80",
-    extra_flags: Optional[list] = None,
+    extra_flags: Optional[Sequence[str]] = None,
 ) -> Tuple[bytes, float]:
     """Assemble PTX text to native GPU cubin via ptxas."""
     target_arch = arch or detect_gpu_sm_arch()
@@ -68,9 +80,8 @@ def compile_ptx_to_cubin(
         cubin_path = os.path.join(td, "kernel.cubin")
         with open(ptx_path, "w", encoding="utf-8") as f:
             f.write(ptx_src)
-        cmd = [ptxas, f"-arch={target_arch}", "-O3", ptx_path, "-o", cubin_path]
-        if extra_flags:
-            cmd = [ptxas, f"-arch={target_arch}", "-O3"] + list(extra_flags) + [ptx_path, "-o", cubin_path]
+        flags = list(extra_flags) if extra_flags else []
+        cmd = [ptxas, f"-arch={target_arch}", "-O3", *flags, ptx_path, "-o", cubin_path]
         proc = subprocess.run(cmd, capture_output=True, text=True)
         if proc.returncode != 0:
             raise RuntimeError(f"ptxas failed:\n{proc.stderr}\n{proc.stdout}")
@@ -96,43 +107,39 @@ class PtxRewriteOptions:
     emit_debug_comments: bool = False
     enable_dual_entry_dispatch: bool = True
     entry_emit_mode: str = "eager"  # "eager" | "fast_only" | "watchdog_only" | "checked_only"
-    loop_stride_mask: int = int(_cpp.KG_DEFAULT_STRIDE_MASK)
     max_source_bytes: int = 1_500_000
     max_virtual_regs: int = 16_384
     max_rewritten_bytes: int = 8_000_000
 
-    def to_cpp(self) -> "_cpp.RewriteConfig":
-        cfg = _cpp.RewriteConfig()
+    def to_cpp(self) -> Any:
+        cpp = _require_cpp()
+        cfg = cpp.RewriteConfig()
         cfg.analysis.enable_sace = bool(self.enable_sace)
         cfg.analysis.enable_uniform_hoisting = bool(self.enable_uniform_hoisting)
         cfg.analysis.enable_static_barrier_proof = bool(self.enable_static_barrier_proof)
         cfg.analysis.enable_loop_watchdog = bool(self.enable_loop_watchdog)
         cfg.analysis.enable_shared_checks = bool(self.enable_shared_checks)
-        if hasattr(cfg.analysis, "enable_local_checks"):
-            cfg.analysis.enable_local_checks = bool(self.enable_local_checks)
+        cfg.analysis.enable_local_checks = bool(self.enable_local_checks)
         cfg.analysis.write_only_sfi = bool(self.write_only_sfi)
         cfg.analysis.allow_unverified_sm90_wgmma = bool(self.allow_unverified_sm90_wgmma)
         cfg.abi_mode = (
-            _cpp.CtxAbiMode.ConstSymbol
+            cpp.CtxAbiMode.ConstSymbol
             if self.abi_mode == "const_symbol"
-            else _cpp.CtxAbiMode.ExtraParam
+            else cpp.CtxAbiMode.ExtraParam
         )
         cfg.inject_soft_preemption = bool(self.enable_loop_watchdog) and not bool(self.clamping_only_sfi)
         cfg.inject_barrier_guards = not bool(self.clamping_only_sfi)
         cfg.emit_debug_comments = bool(self.emit_debug_comments)
         cfg.enable_dual_entry_dispatch = bool(self.enable_dual_entry_dispatch) and not bool(self.clamping_only_sfi)
-        if hasattr(cfg, "entry_emit_mode") and hasattr(_cpp, "EntryEmitMode"):
-            mode_map = {
-                "eager": _cpp.EntryEmitMode.EagerMultiVersion,
-                "fast_only": _cpp.EntryEmitMode.SingleFastOnly,
-                "watchdog_only": _cpp.EntryEmitMode.SingleWatchdogOnly,
-                "checked_only": _cpp.EntryEmitMode.SingleCheckedOnly,
-            }
-            cfg.entry_emit_mode = mode_map.get(str(self.entry_emit_mode), _cpp.EntryEmitMode.EagerMultiVersion)
-        if hasattr(cfg, "clamping_only_sfi"):
-            cfg.clamping_only_sfi = bool(self.clamping_only_sfi)
-        if hasattr(cfg, "allow_vprintf"):
-            cfg.allow_vprintf = bool(self.allow_vprintf)
+        mode_map = {
+            "eager": cpp.EntryEmitMode.EagerMultiVersion,
+            "fast_only": cpp.EntryEmitMode.SingleFastOnly,
+            "watchdog_only": cpp.EntryEmitMode.SingleWatchdogOnly,
+            "checked_only": cpp.EntryEmitMode.SingleCheckedOnly,
+        }
+        cfg.entry_emit_mode = mode_map.get(str(self.entry_emit_mode), cpp.EntryEmitMode.EagerMultiVersion)
+        cfg.clamping_only_sfi = bool(self.clamping_only_sfi)
+        cfg.allow_vprintf = bool(self.allow_vprintf)
         cfg.max_source_bytes = int(self.max_source_bytes)
         cfg.max_virtual_regs = int(self.max_virtual_regs)
         cfg.max_rewritten_bytes = int(self.max_rewritten_bytes)
@@ -142,15 +149,15 @@ class PtxRewriteOptions:
 class PtxRewriterEngine:
     """High-level wrapper over KernelGuard's C++17 PTX Static-Dynamic Rewriter."""
 
-    def __init__(self, options: Optional[PtxRewriteOptions] = None):
+    def __init__(self, options: Optional[PtxRewriteOptions] = None) -> None:
         self.options = options or PtxRewriteOptions()
 
-    def rewrite(self, ptx_source: str, options: Optional[PtxRewriteOptions] = None):
+    def rewrite(self, ptx_source: str, options: Optional[PtxRewriteOptions] = None) -> Any:
         opts = options or self.options
-        return _cpp.rewrite_ptx(ptx_source, opts.to_cpp())
+        return _require_cpp().rewrite_ptx(ptx_source, opts.to_cpp())
 
     @staticmethod
-    def stats_to_dict(stats) -> Dict[str, float]:
+    def stats_to_dict(stats: Any) -> Dict[str, float]:
         return {
             "parse_ms": round(stats.parse_ms, 4),
             "analysis_ms": round(stats.analysis_ms, 4),
@@ -159,10 +166,10 @@ class PtxRewriterEngine:
             "num_entries": stats.num_entries,
             "total_global_mem_ops": stats.total_global_mem_ops,
             "total_shared_mem_ops": stats.total_shared_mem_ops,
-            "total_local_mem_ops": getattr(stats, "total_local_mem_ops", 0),
+            "total_local_mem_ops": stats.total_local_mem_ops,
             "eliminated_static_affine": stats.eliminated_static_affine,
             "eliminated_static_shared": stats.eliminated_static_shared,
-            "eliminated_static_local": getattr(stats, "eliminated_static_local", 0),
+            "eliminated_static_local": stats.eliminated_static_local,
             "eliminated_coalesced": stats.eliminated_coalesced,
             "dynamic_fast_checks": stats.dynamic_fast_checks,
             "dynamic_scan_checks": stats.dynamic_scan_checks,

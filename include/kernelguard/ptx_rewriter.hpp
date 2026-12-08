@@ -74,6 +74,33 @@ struct ParamAbiDesc {
     bool is_pointer = false;
 };
 
+enum class DispatchTier : uint8_t {
+    Fast = 0,
+    Watchdog = 1,
+    Checked = 2
+};
+
+struct LaunchRegionsView {
+    const KGRegionDesc* data = nullptr;
+    size_t count = 0;
+    uint64_t ref_base = 0;
+    uint64_t ref_end = 0;
+};
+
+struct LaunchRequest {
+    const uint64_t* raw_params = nullptr;
+    size_t count = 0;
+    LaunchDims dims{};
+    LaunchPolicy policy{};
+    bool skip_ctx_if_unused = false;
+};
+
+struct FastLaunchDecision {
+    DispatchTier tier = DispatchTier::Fast;
+    bool preconditions_satisfied = true;
+    bool needs_ctx_upload = true;
+};
+
 struct PreparedLaunch {
     KernelGuardCtx host_ctx{};
     std::vector<KGRegionDesc> sorted_regions;
@@ -119,9 +146,12 @@ public:
                                   const LaunchDims& dims = {},
                                   const LaunchPolicy& policy = {}) const;
 
-    // Zero-copy, zero-allocation hot-path launch planner operating directly on pre-sorted regions.
-    // When skip_ctx_if_fast_unused is true and fast_entry_uses_ctx() == false and all preconditions pass,
-    // skips assembling out_ctx completely for sub-microsecond host dispatch!
+    // Caller-optimized zero-allocation hot-path planner returning an unambiguous 3-tier verdict.
+    FastLaunchDecision prepare_launch_fast(const LaunchRegionsView& regions,
+                                           const LaunchRequest& request,
+                                           KernelGuardCtx& out_ctx) const noexcept;
+
+    // Legacy compatibility overload forwarding to the structured prepare_launch_fast above.
     void prepare_launch_fast(const std::vector<KGRegionDesc>& sorted_regions,
                              uint64_t ref_base,
                              uint64_t ref_end,

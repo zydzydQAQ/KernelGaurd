@@ -11,5 +11,17 @@ dependencies = [
     "numpy",
 ]
 
+[project.optional-dependencies]
+gpu = [
+    "torch>=2.4",
+    "triton>=3.0",
+]
+eval = [
+    "matplotlib",
+    "pytest",
+    "scipy",
+    "z3-solver",
+]
+
 [tool.setuptools.packages.find]
 where = ["python"]

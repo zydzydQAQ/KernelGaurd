@@ -32,8 +32,8 @@ RUN python3 -c "import torch, triton; print(f'torch=={torch.__version__}\ntriton
 WORKDIR /workspace/KernelGuard
 COPY . /workspace/KernelGuard
 
-# Build C++17 PTX Rewriter, CUDA VMM Runtime, LD_PRELOAD Driver Hook, and pybind11 extension into /opt/kernelguard_build
-RUN rm -rf /workspace/KernelGuard/build /workspace/KernelGuard/build_dev && \
+# Build C++17 PTX/SACE Rewriter, CUDA VMM Runtime, LD_PRELOAD Interposition Hook, and pybind11 extension into /opt/kernelguard_build
+RUN rm -rf /workspace/KernelGuard/build /workspace/KernelGuard/build_* && \
     cmake -S /workspace/KernelGuard -B /opt/kernelguard_build \
         -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \

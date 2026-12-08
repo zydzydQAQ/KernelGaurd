@@ -2,7 +2,11 @@
 
 #include "kernelguard/ptx_rewriter.hpp"
 #include "ptx_ir_internal.hpp"
+
+#include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <ostream>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -440,81 +444,78 @@ struct DominatedGuard {
     int origin_stmt = -1;
 };
 
-enum class EntryPrecondKind {
-    Global1D,
-    Global2DParam,
-    Global2DStridedParam,
-    GlobalProdND,
-    GlobalGridBlock2D,
-    GlobalConstBound,
-    Global1DGrid,
-    Global2DGrid,
-    SharedTidBound,
-    SharedDynamicBound,
-    LoopFiniteBound,
+// ============================================================================
+// Unified Single-Source Canonical Precondition IR
+// Directly populated by SACE (PreconditionTableBuilder), finalized once by
+// `bind_param_metadata`, and consumed identically by host LaunchPlanner and
+// device PTX prologue emission.
+// ============================================================================
+enum class CanonicalSpanKind {
+    ConstSpan,     // needed = extra_bytes
+    Linear1D,      // needed = n1 * scale_bytes + extra_bytes
+    Rect2D,        // needed = n1 * n2 * scale_bytes + extra_bytes
+    StridedRect2D, // needed = (n1 == 0 || n2 == 0) ? 0 : ((n1 - 1) * stride + n2) * scale_bytes + extra_bytes
+    ProdND,        // needed = prod(factors[0..k-1]) * scale_bytes + extra_bytes (with optional le & div checks)
+    GridBlock2D,   // needed = (max_row * stride + max_col) * scale_bytes + extra_bytes (optional loop step)
+    Grid1D,        // needed = (grid_dim[axis] - 1) * scale_bytes + extra_bytes
+    Grid2D         // needed = ((grid_dim[axis] - 1) * stride + cols) * scale_bytes + extra_bytes
+};
+
+enum class CanonicalCheckKind {
+    SharedBound,
+    LoopFinite,
+    PointerSpan,
     NoS32Overflow,
     FullWarps,
     FullWarpgroups128
 };
 
-struct EntryPrecondition {
-    EntryPrecondKind kind = EntryPrecondKind::Global1D;
+struct CanonicalCheck {
+    CanonicalCheckKind kind = CanonicalCheckKind::PointerSpan;
+
+    // SharedBound fields
+    bool shared_is_dynamic = false;
+    uint64_t shared_static_size = 0;
+    int64_t tid_x_coeff = 0;
+    int64_t tid_y_coeff = 0;
+    int64_t tid_z_coeff = 0;
+    int64_t tid_max_extra_plus_w = 0;
+
+    // LoopFinite / PointerSpan scalar parameter descriptors
     int ptr_param_index = -1;
+    std::string ptr_param_name;
+    uint32_t req_ptr_align = 1;
+    bool is_read = false;
+    bool is_write = false;
 
-    int bound_param_index = -1;
-    std::string bound_param_name;
-    std::string bound_param_type;
+    CanonicalSpanKind span_kind = CanonicalSpanKind::Linear1D;
+    int grid_axis = 0;
 
-    int bound2_param_index = -1;
-    std::string bound2_param_name;
-    std::string bound2_param_type;
+    int param1_index = -1;
+    std::string param1_name;
+    std::string param1_type;
 
-    int bound3_param_index = -1;
-    std::string bound3_param_name;
-    std::string bound3_param_type;
+    int param2_index = -1;
+    std::string param2_name;
+    std::string param2_type;
+
+    int param3_index = -1;
+    std::string param3_name;
+    std::string param3_type;
 
     int stride_param_index = -1;
     std::string stride_param_name;
     std::string stride_param_type;
 
-    // ProdND fields: factors (>= 0 param idx, -2..-4 nctaid, -5..-7 ntid, <=-100 const)
-    int prod_factors[KG_MAX_PROD_FACTORS] = {-1, -1, -1, -1, -1};
-    int prod_count = 0;
-    int le_lhs_factors[2] = {-1, -1};
-    int le_rhs_params[2] = {-1, -1};
-    int le_count = 0;
-    int div_check_param = -1;
-    uint32_t div_check_const = 1;
-
-    // GridBlock2D fields
-    int64_t gb_row_ctaid[3] = {0, 0, 0};
-    int64_t gb_row_tid[3] = {0, 0, 0};
-    int64_t gb_row_const = 0;
-    int64_t gb_col_ctaid[3] = {0, 0, 0};
-    int64_t gb_col_tid[3] = {0, 0, 0};
-    int64_t gb_col_const = 0;
-    int64_t gb_loop_step = 0;
-    bool gb_step_advances_row = false;
-
-    int grid_axis = 0;
-    int64_t scale_bytes = 1;
-    int64_t max_const_offset_plus_width = 0;
-    uint32_t align_div = 1;
-    uint32_t req_ptr_align = 1;
-    bool require_positive = false;
     int align_param_index = -1;
     std::string align_param_name;
     std::string align_param_type;
-    bool is_write = false;
-    bool is_read = false;
-    bool uses_32bit_byte_offset = false;
 
-    int64_t tid_x_coeff = 0;
-    int64_t tid_y_coeff = 0;
-    int64_t tid_z_coeff = 0;
-    int64_t tid_min_extra = 0;
-    int64_t tid_max_extra_plus_w = 0;
-    uint64_t shared_static_size = 0;
+    uint32_t align_div = 1;
+    bool require_positive = false;
+    bool uses_32bit_byte_offset = false;
+    uint64_t scale_bytes = 1;
+    uint64_t extra_bytes = 0;
     uint64_t max_loop_bound = 4194304ULL;
     uint64_t max_loop_bound2 = 0ULL;
     uint64_t max_loop_bound3 = 0ULL;
@@ -531,7 +532,44 @@ struct EntryPrecondition {
     bool loop_is_shift2 = false;
     bool loop_is_shift3 = false;
     uint64_t loop_const_work_mult = 1ULL;
+
+    // ProdND & NoS32Overflow multi-factor descriptors
+    int prod_factors[KG_MAX_PROD_FACTORS] = {-1, -1, -1, -1, -1};
+    std::string prod_param_names[KG_MAX_PROD_FACTORS];
+    std::string prod_param_types[KG_MAX_PROD_FACTORS];
+    int prod_count = 0;
+
+    int le_lhs_factors[2] = {-1, -1};
+    std::string le_lhs_names[2];
+    std::string le_lhs_types[2];
+    int le_rhs_params[2] = {-1, -1};
+    std::string le_rhs_names[2];
+    std::string le_rhs_types[2];
+    int le_count = 0;
+
+    int div_check_param = -1;
+    std::string div_check_name;
+    std::string div_check_type;
+    uint32_t div_check_const = 1;
+
+    // GridBlock2D fields
+    int64_t gb_row_ctaid[3] = {0, 0, 0};
+    int64_t gb_row_tid[3] = {0, 0, 0};
+    int64_t gb_row_const = 0;
+    int64_t gb_col_ctaid[3] = {0, 0, 0};
+    int64_t gb_col_tid[3] = {0, 0, 0};
+    int64_t gb_col_const = 0;
+    int64_t gb_loop_step = 0;
+    bool gb_step_advances_row = false;
+
+    // NoS32Overflow fields
     S32UpperBound s32_ub;
+    std::string req_pos_param_names[KG_MAX_PROD_FACTORS];
+    std::string req_pos_param_types[KG_MAX_PROD_FACTORS];
+};
+
+struct CanonicalPreconditionSet {
+    std::vector<CanonicalCheck> checks;
 };
 
 struct CoalescedGroup {
@@ -633,7 +671,7 @@ struct FunctionAnalysisResult {
     std::string func_name;
     std::unordered_map<std::string, SymbolicExpr> reg_exprs;
     std::unordered_map<int, MemAccessPlan> mem_plans;
-    std::vector<EntryPrecondition> entry_preconditions;
+    std::shared_ptr<CanonicalPreconditionSet> preconditions;
     std::unordered_map<int, CoalescedGroup> coalesced_groups;
     std::vector<NaturalLoop> loops;
     std::unordered_map<int, BarrierPlan> barrier_plans;
@@ -680,35 +718,105 @@ struct FunctionAnalysisResult {
     }
 };
 
-// Internal modular passes
+// ============================================================================
+// Stage 1 Symbolic Propagation & Loop Analysis Context Structs
+// ============================================================================
+struct StrideChainInfo {
+    std::string root_reg;
+    std::string stride_reg;
+    int64_t step = 0;
+};
+
+struct DivRemFact {
+    std::string num_reg;
+    int denom_param = -1;
+    int denom_params[KG_MAX_PROD_FACTORS] = {-1, -1, -1, -1, -1};
+    int denom_count = 0;
+};
+
+struct SelpZeroGuard {
+    uint32_t max_bytes = 0;
+    bool exact_non_zero = false; // True iff every non-zero outcome equals max_bytes (e.g. selp(16, 0, p))
+    std::vector<std::pair<std::string, bool>> preds;
+};
+
+struct SymbolicPassOutput {
+    std::unordered_map<std::string, SetpFact> pred_defs;
+    std::unordered_map<std::string, std::pair<std::string, std::string>> pred_and_defs;
+    std::unordered_map<std::string, std::pair<std::string, std::string>> pred_or_defs;
+    std::unordered_map<std::string, std::pair<std::string, int64_t>> or_const_alias;
+    std::unordered_map<std::string, std::pair<std::string, int64_t>> add_const_alias;
+    std::unordered_map<std::string, std::string> reg_equiv; // Bit-identical 32-bit aliases (e.g. trunc(widen(r)) == r)
+    std::unordered_map<std::string, DivRemFact> div_defs;
+    std::unordered_map<std::string, SelpZeroGuard> selp_cp_guards;
+    std::unordered_map<std::string, int> reg_is_tid_axis;
+    std::unordered_map<std::string, int> reg_is_ctaid_axis;
+    std::unordered_map<std::string, int> reg_is_ntid_axis;
+    std::unordered_map<std::string, int> reg_is_nctaid_axis;
+    std::unordered_map<std::string, int> reg_is_grid_stride_axis;
+    std::unordered_map<std::string, StrideChainInfo> strided_chain;
+    std::unordered_map<int, SymbolicExpr> stmt_base_expr_snap;
+    std::unordered_map<int, SymbolicExpr> stmt_cpsrc_expr_snap;
+    std::unordered_map<std::string, IvFact> iv_facts;
+    std::unordered_map<std::string, CoEvolvingIvFact> co_evolving_ivs;
+    std::unordered_map<std::string, LoopPtrIvFact> loop_ptr_ivs;
+    std::unordered_map<std::string, Lockstep2DFact> lockstep_2d_facts;
+    std::unordered_map<std::string, UnrollPtrFact> unroll_ptr_facts;
+};
+
+struct SymbolicPassInput {
+    const PtxFunction& fn;
+    const std::vector<int>& stmt_to_bb;
+    const std::unordered_map<std::string, int>& param_name_to_idx;
+    const std::unordered_map<std::string, PtxSharedDecl>& shared_map;
+    const std::unordered_map<std::string, PtxGlobalDecl>& global_map;
+    const std::unordered_map<std::string, PtxConstDecl>& const_map;
+    const std::unordered_map<std::string, int>& def_count;
+    std::vector<NaturalLoop>& natural_loops;
+    std::unordered_map<std::string, SymbolicExpr>& exprs;
+};
+
+struct LoopAnalysisContext {
+    const PtxFunction& fn;
+    const std::vector<int>& stmt_to_bb;
+    const std::unordered_map<std::string, PtxSharedDecl>& shared_map;
+    const std::unordered_map<std::string, SetpFact>& pred_defs;
+    const std::unordered_map<std::string, int>& reg_is_tid_axis;
+    const std::unordered_map<std::string, int>& reg_is_ntid_axis;
+    const std::unordered_map<std::string, int>& reg_is_grid_stride_axis;
+    const std::unordered_map<std::string, SymbolicExpr>& exprs;
+    std::vector<NaturalLoop>& natural_loops;
+    std::unordered_map<std::string, IvFact>& iv_facts;
+    std::unordered_map<std::string, CoEvolvingIvFact>& co_evolving_ivs;
+    std::unordered_map<std::string, LoopPtrIvFact>& loop_ptr_ivs;
+    std::unordered_map<std::string, Lockstep2DFact>& lockstep_2d_facts;
+    std::unordered_map<std::string, UnrollPtrFact>& unroll_ptr_facts;
+};
+
+// ============================================================================
+// Internal Modular SACE & Uniformity Passes
+// ============================================================================
+
+// Shared arithmetic & uniformity helpers (src/sace/symbolic_eval.cpp)
+bool safe_add_i64(int64_t a, int64_t b, int64_t& out);
+bool safe_mul_i64(int64_t a, int64_t b, int64_t& out);
+bool is_special_thread_varying(const std::string& reg);
+bool is_special_cta_uniform_nonneg(const std::string& reg);
+bool is_inherently_non_uniform_inst(const PtxStmt& st);
+
 SymbolicExpr lookup_symbolic_expr(
     const std::string& op,
     const std::unordered_map<std::string, SymbolicExpr>& exprs,
     const std::unordered_map<std::string, PtxSharedDecl>& shared_map);
 
+SymbolicPassOutput run_symbolic_propagation_pass(const SymbolicPassInput& in);
+
+// Loop detection & induction proving (src/sace/loop_prover.cpp)
 std::vector<NaturalLoop> detect_natural_loops(const PtxFunction& fn);
+void analyze_counted_loops(LoopAnalysisContext& ctx);
 
-void analyze_counted_loops(
-    const PtxFunction& fn,
-    const std::vector<int>& stmt_to_bb,
-    const std::unordered_map<std::string, PtxSharedDecl>& shared_map,
-    const std::unordered_map<std::string, SetpFact>& pred_defs,
-    const std::unordered_map<std::string, int>& reg_is_tid_axis,
-    const std::unordered_map<std::string, int>& reg_is_ntid_axis,
-    const std::unordered_map<std::string, int>& reg_is_grid_stride_axis,
-    const std::unordered_map<std::string, SymbolicExpr>& exprs,
-    std::vector<NaturalLoop>& natural_loops,
-    std::unordered_map<std::string, IvFact>& iv_facts,
-    std::unordered_map<std::string, CoEvolvingIvFact>& co_evolving_ivs,
-    std::unordered_map<std::string, LoopPtrIvFact>& loop_ptr_ivs,
-    std::unordered_map<std::string, Lockstep2DFact>& lockstep_2d_facts,
-    std::unordered_map<std::string, UnrollPtrFact>& unroll_ptr_facts);
-
+// CFG post-dominance, uniformity & barrier planning (src/ptx/cfg_uniformity.cpp)
 std::vector<bool> compute_cta_uniform_blocks(
-    const PtxFunction& fn,
-    const std::unordered_map<std::string, SymbolicExpr>& exprs);
-
-std::vector<bool> compute_warp_uniform_blocks(
     const PtxFunction& fn,
     const std::unordered_map<std::string, SymbolicExpr>& exprs);
 
@@ -727,9 +835,49 @@ void analyze_function_barriers(
     FunctionAnalysisResult& res,
     bool has_async_warp_abort = false);
 
+// Full function SACE prover (src/sace/sace_prover.cpp)
 FunctionAnalysisResult analyze_ptx_function(
     const PtxModule& mod,
     const PtxFunction& fn,
     const AnalysisConfig& cfg);
+
+// Canonical precondition metadata binder, host evaluators & PTX prologue emitter (src/sace/precondition.cpp)
+void bind_param_metadata(const PtxFunction& fn, std::vector<CanonicalCheck>& checks);
+
+std::vector<ParamAbiDesc> lower_param_abi_descs(const PtxFunction& fn);
+
+void evaluate_canonical_preconditions_split_host(
+    const CanonicalPreconditionSet& pset,
+    const KernelGuardCtx* opt_ctx,
+    const KGRegionDesc* sorted_regions,
+    size_t num_regions,
+    const uint64_t* raw_param_bits,
+    size_t num_params,
+    const LaunchDims& dims,
+    bool& out_mem_ok,
+    bool& out_loop_ok) noexcept;
+
+void evaluate_canonical_preconditions_split_host(
+    const CanonicalPreconditionSet& pset,
+    const KernelGuardCtx* opt_ctx,
+    const std::vector<KGRegionDesc>& sorted_regions,
+    const std::vector<uint64_t>& raw_param_bits,
+    const LaunchDims& dims,
+    bool& out_mem_ok,
+    bool& out_loop_ok);
+
+bool evaluate_canonical_preconditions_host(
+    const CanonicalPreconditionSet& pset,
+    const KernelGuardCtx& ctx,
+    const std::vector<KGRegionDesc>& sorted_regions,
+    const std::vector<uint64_t>& raw_param_bits,
+    const LaunchDims& dims);
+
+void emit_canonical_preconditions_ptx(
+    std::ostream& out,
+    int fid,
+    const CanonicalPreconditionSet& pset,
+    const std::string& slow_lbl,
+    const std::string& fast_go_lbl);
 
 } // namespace kernelguard

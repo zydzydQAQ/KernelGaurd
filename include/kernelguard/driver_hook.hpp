@@ -49,8 +49,8 @@ KG_HOOK_EXPORT int kg_hook_is_hw_locked_ref(uint64_t ptr);
 KG_HOOK_EXPORT int kg_hook_is_dedicated_vmm_ptr(uint64_t ptr);
 KG_HOOK_EXPORT void kg_hook_clear_regions();
 KG_HOOK_EXPORT uint64_t kg_hook_prepare_triton_ctx(uint32_t smem_bytes, uint64_t stream_handle);
-KG_HOOK_EXPORT uint64_t kg_hook_upload_triton_ctx(const void* ctx_256b, uint64_t stream_handle);
-KG_HOOK_EXPORT uint64_t kg_hook_upload_triton_ctx_token(const void* ctx_256b, uint64_t stream_handle, uint64_t session_token);
+KG_HOOK_EXPORT uint64_t kg_hook_upload_triton_ctx(const void* ctx_ptr, uint64_t stream_handle);
+KG_HOOK_EXPORT uint64_t kg_hook_upload_triton_ctx_token(const void* ctx_ptr, uint64_t stream_handle, uint64_t session_token);
 KG_HOOK_EXPORT uint64_t kg_hook_get_regions_epoch();
 KG_HOOK_EXPORT size_t kg_hook_get_session_regions(uint64_t* out_bases,
                                                   uint64_t* out_sizes,

@@ -19,8 +19,12 @@
 
 namespace kernelguard {
 
+class GraphTracker;
+class CanaryAllocator;
+
 // Instantiable C++ runtime controller encapsulating VmmArena, deferred async VMM unmapping,
-// fatbin/module SACE dual-entry caching with LRU eviction, CUevent kernel timing, and Canary tracking.
+// fatbin/module SACE dual-entry caching with LRU eviction, CSPRNG session-token hardening,
+// CUevent kernel timing, and composed GraphTracker + CanaryAllocator modules.
 class SandboxRuntime {
 public:
     explicit SandboxRuntime(std::shared_ptr<CudaDriverPort> driver = nullptr,
@@ -30,10 +34,14 @@ public:
     SandboxRuntime(const SandboxRuntime&) = delete;
     SandboxRuntime& operator=(const SandboxRuntime&) = delete;
 
-    // Singleton used by LD_PRELOAD C shims in driver_hook.cpp
+    // Singleton used by LD_PRELOAD C shims in src/interpose/
     static SandboxRuntime& instance();
 
     CudaDriverPort& driver() { return *driver_; }
+    GraphTracker& graphs() { return *graph_tracker_; }
+    const GraphTracker& graphs() const { return *graph_tracker_; }
+    CanaryAllocator& canaries() { return *canary_allocator_; }
+    const CanaryAllocator& canaries() const { return *canary_allocator_; }
 
     // Mode toggles
     void set_enabled(bool enabled) { hook_enabled_.store(enabled ? 1 : 0); }
@@ -66,6 +74,18 @@ public:
             precondition_miss_count_.load(std::memory_order_relaxed),
         };
     }
+    void record_dispatch_tier(DispatchTier tier, bool precond_miss = false) {
+        if (tier == DispatchTier::Checked) {
+            dispatch_checked_count_.fetch_add(1, std::memory_order_relaxed);
+        } else if (tier == DispatchTier::Watchdog) {
+            dispatch_watchdog_count_.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            dispatch_fast_count_.fetch_add(1, std::memory_order_relaxed);
+        }
+        if (precond_miss) {
+            precondition_miss_count_.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
     void reset_dispatch_stats() {
         dispatch_fast_count_.store(0, std::memory_order_relaxed);
         dispatch_watchdog_count_.store(0, std::memory_order_relaxed);
@@ -77,6 +97,12 @@ public:
     static void set_thread_active_ctx(uint64_t dev_ctx_ptr);
     static uint64_t get_thread_active_ctx();
 
+    // CSPRNG session-token authority (owned by runtime, not hook file globals)
+    uint64_t begin_session_with_token(uint64_t cycle_budget, bool write_only, bool enable_sace);
+    bool is_session_token_authorized(uint64_t provided_token, bool is_token_api) const;
+    bool end_session_with_token(uint64_t provided_token, bool is_token_api, FaultReport& out_report);
+    uint64_t active_session_token() const { return active_session_token_.load(std::memory_order_acquire); }
+
     // PyTorch CUDAPluggableAllocator router (VMM / Canary / Raw)
     void* pluggable_malloc(size_t size, int device, void* stream);
     void pluggable_free(void* ptr, size_t size, int device, void* stream);
@@ -84,7 +110,7 @@ public:
     uint64_t vmm_async_reclaimed_count() const;
     size_t vmm_pending_free_count() const;
 
-    // Benchmark Canary oracle (0x5A5A5A5A head & tail 1 KiB pads)
+    // Benchmark Canary oracle delegates (implementation isolated in CanaryAllocator)
     uint32_t check_canaries(uint32_t* out_checked_blocks = nullptr);
     void clear_canaries();
 
@@ -173,11 +199,11 @@ public:
                                           void* stream,
                                           uint32_t entry_static_smem_bytes = 0);
 
-    // CUDA Graph lifecycle tracking, replay auditing & slot reclamation (W1.6)
+    // CUDA Graph lifecycle tracking, replay auditing & slot reclamation (delegates to GraphTracker)
     struct TrackedGraphMemSpan {
         uint64_t addr = 0;
         size_t bytes = 0;
-        bool is_write = true; // true = destination write (memcpy dst / memset), false = source read (memcpy src)
+        bool is_write = true;
     };
 
     void record_graph_node_owner(uint64_t graph_handle, uint64_t node_handle);
@@ -186,9 +212,7 @@ public:
                                          uint64_t cloned_node_handle);
     void record_embedded_child_graph(uint64_t child_node_handle, uint64_t embedded_graph_handle);
     void destroy_graph_node(uint64_t node_handle);
-    bool has_orphan_graph_node_mutations() const {
-        return orphan_node_mutation_count_.load(std::memory_order_acquire) != 0;
-    }
+    bool has_orphan_graph_node_mutations() const;
     void sync_graph_node_owners(uint64_t graph_handle, const std::vector<uint64_t>& node_handles);
     std::vector<uint64_t> get_embedded_child_graphs(uint64_t graph_handle) const;
     void record_graph_kernel_node(uint64_t graph_handle,
@@ -251,6 +275,8 @@ public:
     void note_rewritten_module() { rewritten_modules_.fetch_add(1, std::memory_order_relaxed); }
 
 private:
+    friend class GraphTracker;
+
     struct CompiledModeArtifact {
         uint64_t mod_handle = 0;
         uint64_t ctx_global_dptr = 0;
@@ -278,17 +304,21 @@ private:
         uint64_t cached_checked_fn[4] = {0, 0, 0, 0};
     };
 
-    struct CanaryBlockInfo {
-        uint64_t raw_base = 0;
-        size_t size_up4 = 0;
-    };
-
     struct PendingLaunchAudit {
         int device = 0;
         uint64_t dctx = 0;
         uint64_t done_ev = 0;
         uint64_t enqueue_ns = 0;
         std::vector<uint64_t> param_ptrs;
+    };
+
+    struct PendingAsyncVmmFree {
+        int device = 0;
+        uint64_t alloc_id = 0;
+        uint64_t done_ev = 0;
+        bool from_active_session = false;
+        bool captured_in_graph = false;
+        bool needs_ctx_sync = false;
     };
 
     int active_device() const;
@@ -299,10 +329,21 @@ private:
     void drain_one_audit_synced(const PendingLaunchAudit& item);
     void probe_pending_audits(bool force_sync_oldest);
     void drain_pending_audits_synced();
+    void drain_pending_audits_for_dctxs(const std::unordered_set<uint64_t>& dctxs);
+    void release_freed_graph_dctxs(const std::vector<std::pair<int, uint64_t>>& to_free);
     void unload_fatbin_modules_unlocked(void** fb_handle, RuntimeFatbinEntry& fb);
     void evict_lru_fatbins_unlocked();
+    bool has_live_graphs() const;
+    uint64_t acquire_vmm_event_unlocked();
+    void release_vmm_event_unlocked(uint64_t ev);
+    size_t reclaim_ready_vmm_frees(std::unique_lock<std::mutex>& lk,
+                                   bool force_sync_all,
+                                   bool allow_in_session_reclaim,
+                                   bool live_graphs);
 
     std::shared_ptr<CudaDriverPort> driver_;
+    std::unique_ptr<GraphTracker> graph_tracker_;
+    std::unique_ptr<CanaryAllocator> canary_allocator_;
     size_t max_cached_fatbins_ = 64;
 
     std::atomic<int> hook_enabled_{1};
@@ -320,6 +361,8 @@ private:
     std::atomic<int> session_circuit_broken_{0};
     std::atomic<uint64_t> session_start_ns_{0};
     std::atomic<uint64_t> session_wall_limit_ns_{0};
+    std::atomic<uint64_t> active_session_token_{0};
+    mutable std::mutex session_ctrl_mu_;
     std::atomic<uint64_t> rewritten_modules_{0};
     std::atomic<uint64_t> intercepted_launches_{0};
     std::atomic<uint64_t> dispatch_fast_count_{0};
@@ -327,57 +370,6 @@ private:
     std::atomic<uint64_t> dispatch_checked_count_{0};
     std::atomic<uint64_t> precondition_miss_count_{0};
     std::atomic<int> kernel_timing_enabled_{0};
-
-    struct TrackedGraphNode {
-        int device = 0;
-        uint64_t dctx = 0;
-        std::vector<uint64_t> param_ptrs;
-        bool owned_by_graph = true;
-        uint32_t smem_bytes = 0;
-        uint32_t entry_static_smem_bytes = 0;
-        uint64_t uploaded_regions_epoch = 0;
-        uint64_t uploaded_cycle_budget = 0;
-    };
-
-    struct TrackedGraphState {
-        std::unordered_map<uint64_t, TrackedGraphNode> nodes; // node_handle -> kernel node
-        std::vector<TrackedGraphNode> capture_nodes;          // stream-captured / cloned / child kernel nodes
-        std::unordered_map<uint64_t, std::vector<TrackedGraphMemSpan>> mem_nodes; // node_handle -> memcpy/memset/child spans
-        std::unordered_map<uint64_t, std::vector<TrackedGraphMemSpan>> cloned_orig_mem_nodes; // orig_node_handle -> spans inherited via Clone until mapped by FindInClone
-        std::vector<TrackedGraphMemSpan> capture_mem_ops;     // stream-captured / cloned / child mem spans
-        std::unordered_set<uint64_t> owned_nodes;             // all recorded node handles belonging to this graph
-        std::unordered_set<uint64_t> recorded_child_nodes;    // dedup child node handles across cudart->driver reentrancy
-        std::unordered_map<uint64_t, uint64_t> embedded_child_graphs; // child_node_handle -> internal child CUgraph (ChildGraphNodeGetGraph)
-        bool has_untrusted_node = false;
-    };
-
-    void retain_graph_dctx_unlocked(int dev, uint64_t dctx);
-    void release_graph_dctx_unlocked(uint64_t dctx, std::vector<std::pair<int, uint64_t>>& to_free_out);
-    void update_orphan_mutation_count_unlocked();
-    void register_node_owner_unlocked(uint64_t graph_handle,
-                                      uint64_t node_handle,
-                                      std::vector<std::pair<int, uint64_t>>& to_free_out);
-    void drain_orphan_node_unlocked(uint64_t graph_handle,
-                                    uint64_t node_handle,
-                                    std::vector<std::pair<int, uint64_t>>& to_free_out);
-    void collect_graph_subtree_unlocked(uint64_t graph_handle,
-                                        std::vector<TrackedGraphNode>& out_nodes,
-                                        std::vector<TrackedGraphMemSpan>& out_mem_spans,
-                                        bool& out_untrusted,
-                                        std::unordered_set<uint64_t>& visited) const;
-    void destroy_graph_recursive_unlocked(uint64_t graph_handle,
-                                          std::vector<std::pair<int, uint64_t>>& to_free_out,
-                                          std::unordered_set<uint64_t>& visited);
-    void record_stream_capture_dctx(uint64_t cap_id,
-                                    int dev,
-                                    uint64_t dctx,
-                                    const std::vector<uint64_t>& param_ptrs,
-                                    uint32_t smem_bytes = 0,
-                                    uint32_t entry_static_smem_bytes = 0,
-                                    uint64_t regions_epoch = 0,
-                                    uint64_t cycle_budget = 0);
-    void drain_pending_audits_for_dctxs(const std::unordered_set<uint64_t>& dctxs);
-    void release_freed_graph_dctxs(const std::vector<std::pair<int, uint64_t>>& to_free);
 
     mutable std::mutex reg_mu_;
     uint64_t use_clock_ = 0;
@@ -389,38 +381,6 @@ private:
     std::unordered_map<void**, std::shared_ptr<RuntimeFatbinEntry>> rt_fatbins_;
     std::unordered_map<const void*, RuntimeHostFuncEntry> rt_host_funcs_;
 
-    mutable std::mutex graph_mu_;
-    std::unordered_map<uint64_t, TrackedGraphState> tracked_graphs_;
-    std::unordered_map<uint64_t, TrackedGraphState> tracked_graph_execs_;
-    std::unordered_map<uint64_t, uint64_t> node_to_graph_; // node_handle -> owning graph_handle
-    std::unordered_map<uint64_t, std::vector<TrackedGraphMemSpan>> orphan_node_mem_spans_;
-    std::unordered_map<uint64_t, TrackedGraphNode> orphan_node_kernels_;
-    std::unordered_set<uint64_t> orphan_untrusted_nodes_;
-    std::unordered_map<uint64_t, uint64_t> orphan_node_children_;
-    std::unordered_map<uint64_t, uint64_t> orphan_embedded_child_graphs_;
-    std::atomic<uint32_t> orphan_node_mutation_count_{0};
-    std::unordered_map<uint64_t, std::vector<TrackedGraphNode>> active_captures_;
-    std::unordered_map<uint64_t, std::vector<TrackedGraphMemSpan>> active_capture_mem_ops_;
-    std::unordered_set<uint64_t> active_capture_untrusted_;
-    std::unordered_map<uint64_t, std::pair<int, size_t>> graph_dctx_refs_; // dctx -> (device, refcount)
-
-    struct PendingAsyncVmmFree {
-        int device = 0;
-        uint64_t alloc_id = 0;
-        uint64_t done_ev = 0;
-        bool from_active_session = false;
-        bool captured_in_graph = false;
-        bool needs_ctx_sync = false;
-    };
-
-    bool has_live_graphs() const;
-    uint64_t acquire_vmm_event_unlocked();
-    void release_vmm_event_unlocked(uint64_t ev);
-    size_t reclaim_ready_vmm_frees(std::unique_lock<std::mutex>& lk,
-                                   bool force_sync_all,
-                                   bool allow_in_session_reclaim,
-                                   bool live_graphs);
-
     mutable std::mutex vmm_mu_;
     std::unordered_map<int, std::unique_ptr<VmmArena>> arenas_by_dev_;
     std::unordered_map<uint64_t, std::pair<int, uint64_t>> ptr_to_vmm_id_;
@@ -431,8 +391,8 @@ private:
     std::vector<std::pair<int, uint64_t>> session_ext_region_ids_;
     std::vector<std::pair<int, uint64_t>> session_ref_alloc_ids_;
     std::vector<std::pair<int, uint64_t>> session_hw_locked_ptrs_;
-    std::unordered_map<uint64_t, CanaryBlockInfo> canary_blocks_;
-    std::vector<CanaryBlockInfo> freed_canary_blocks_;
+    // Arena-owned RAII pinned staging buffers for stream-captured refresh_active_ctx_launch_fields (freed in destructor, zero leak)
+    std::vector<std::unique_ptr<uint8_t[]>> capture_refresh_staging_;
 
     mutable std::mutex sess_mu_;
     uint32_t sess_fault_bitmap_ = 0;

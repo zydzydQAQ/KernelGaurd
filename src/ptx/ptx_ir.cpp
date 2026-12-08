@@ -417,10 +417,16 @@ bool is_allowed_special_dotted_reg(const std::string& reg) {
            base == "%cluster_tid" || base == "%cluster_ntid";
 }
 
-bool parse_global_decl_line(const std::string& clean, PtxGlobalDecl& decl) {
+bool parse_space_var_decl(const std::string& clean,
+                          const char* space_mod,
+                          bool allow_unsized,
+                          std::string& name_out,
+                          uint32_t& align_out,
+                          uint64_t& byte_size_out,
+                          bool& is_extern_out) {
     auto toks = split_ws(clean);
     if (toks.empty()) return false;
-    bool has_global = false;
+    bool has_space = false;
     bool is_extern = false;
     uint32_t align = 1;
     uint32_t elem_bytes = 1;
@@ -428,7 +434,7 @@ bool parse_global_decl_line(const std::string& clean, PtxGlobalDecl& decl) {
     size_t var_tok_idx = toks.size();
 
     for (size_t i = 0; i < toks.size(); ++i) {
-        std::string t = toks[i];
+        const std::string& t = toks[i];
         if (t == ".align" && i + 1 < toks.size()) {
             align = static_cast<uint32_t>(std::strtoul(toks[++i].c_str(), nullptr, 0));
             continue;
@@ -436,7 +442,7 @@ bool parse_global_decl_line(const std::string& clean, PtxGlobalDecl& decl) {
         if (t[0] == '.') {
             for (const auto& m : split_dot_modifiers(t)) {
                 if (m == ".extern") is_extern = true;
-                else if (m == ".global") has_global = true;
+                else if (m == space_mod) has_space = true;
                 else if (m == ".v2") vec_mult = 2;
                 else if (m == ".v4") vec_mult = 4;
                 else if (m == ".v8") vec_mult = 8;
@@ -453,176 +459,98 @@ bool parse_global_decl_line(const std::string& clean, PtxGlobalDecl& decl) {
             break;
         }
     }
-    if (!has_global || var_tok_idx >= toks.size()) return false;
+    if (!has_space || var_tok_idx >= toks.size()) return false;
     std::string tail;
     for (size_t i = var_tok_idx; i < toks.size(); ++i) {
         if (!tail.empty()) tail.push_back(' ');
         tail += toks[i];
     }
     bool unsized = false;
-    if (!parse_decl_var_and_dims(tail, elem_bytes * vec_mult, decl.name, decl.byte_size, unsized)) {
+    if (!parse_decl_var_and_dims(tail, elem_bytes * vec_mult, name_out, byte_size_out, unsized)) {
         return false;
     }
-    decl.is_extern = is_extern || unsized;
-    decl.align = std::max(align, elem_bytes * vec_mult);
-    return !decl.name.empty();
+    if (!allow_unsized && unsized) return false;
+    is_extern_out = is_extern || unsized;
+    align_out = std::max(align, elem_bytes * vec_mult);
+    return !name_out.empty();
+}
+
+bool parse_global_decl_line(const std::string& clean, PtxGlobalDecl& decl) {
+    return parse_space_var_decl(
+        clean, ".global", /*allow_unsized=*/true, decl.name, decl.align, decl.byte_size, decl.is_extern);
 }
 
 bool parse_const_decl_line(const std::string& clean, PtxConstDecl& decl) {
-    auto toks = split_ws(clean);
-    if (toks.empty()) return false;
-    bool has_const = false;
-    bool is_extern = false;
-    uint32_t align = 1;
-    uint32_t elem_bytes = 1;
-    uint32_t vec_mult = 1;
-    size_t var_tok_idx = toks.size();
-
-    for (size_t i = 0; i < toks.size(); ++i) {
-        std::string t = toks[i];
-        if (t == ".align" && i + 1 < toks.size()) {
-            align = static_cast<uint32_t>(std::strtoul(toks[++i].c_str(), nullptr, 0));
-            continue;
-        }
-        if (t[0] == '.') {
-            for (const auto& m : split_dot_modifiers(t)) {
-                if (m == ".extern") is_extern = true;
-                else if (m == ".const") has_const = true;
-                else if (m == ".v2") vec_mult = 2;
-                else if (m == ".v4") vec_mult = 4;
-                else if (m == ".v8") vec_mult = 8;
-                else if (m == ".b8" || m == ".u8" || m == ".s8") elem_bytes = 1;
-                else if (m == ".b16" || m == ".u16" || m == ".s16" || m == ".f16" || m == ".bf16") elem_bytes = 2;
-                else if (m == ".b32" || m == ".u32" || m == ".s32" || m == ".f32") elem_bytes = 4;
-                else if (m == ".b64" || m == ".u64" || m == ".s64" || m == ".f64") elem_bytes = 8;
-                else if (m == ".texref" || m == ".surfref" || m == ".samplerref" || m == ".tex" || m == ".surf") {
-                    return false; // Fail-closed: texture/surface/sampler globals are unmodeled!
-                } else if (m == ".b128") elem_bytes = 16;
-            }
-        } else if (t != "=" && var_tok_idx == toks.size()) {
-            var_tok_idx = i;
-            break;
-        }
-    }
-    if (!has_const || var_tok_idx >= toks.size()) return false;
-    std::string tail;
-    for (size_t i = var_tok_idx; i < toks.size(); ++i) {
-        if (!tail.empty()) tail.push_back(' ');
-        tail += toks[i];
-    }
-    bool unsized = false;
-    if (!parse_decl_var_and_dims(tail, elem_bytes * vec_mult, decl.name, decl.byte_size, unsized)) {
-        return false;
-    }
-    decl.is_extern = is_extern || unsized;
-    decl.align = std::max(align, elem_bytes * vec_mult);
-    return !decl.name.empty();
+    return parse_space_var_decl(
+        clean, ".const", /*allow_unsized=*/true, decl.name, decl.align, decl.byte_size, decl.is_extern);
 }
 
 bool parse_shared_decl_line(const std::string& clean, bool is_module_scope, PtxSharedDecl& decl) {
-    auto toks = split_ws(clean);
-    if (toks.empty()) return false;
-    bool has_shared = false;
-    bool is_extern = false;
-    uint32_t align = 1;
-    uint32_t elem_bytes = 1;
-    uint32_t vec_mult = 1;
-    size_t var_tok_idx = toks.size();
-
-    for (size_t i = 0; i < toks.size(); ++i) {
-        std::string t = toks[i];
-        if (t == ".align" && i + 1 < toks.size()) {
-            align = static_cast<uint32_t>(std::strtoul(toks[++i].c_str(), nullptr, 0));
-            continue;
-        }
-        if (t[0] == '.') {
-            for (const auto& m : split_dot_modifiers(t)) {
-                if (m == ".extern") is_extern = true;
-                else if (m == ".shared") has_shared = true;
-                else if (m == ".v2") vec_mult = 2;
-                else if (m == ".v4") vec_mult = 4;
-                else if (m == ".v8") vec_mult = 8;
-                else if (m == ".b8" || m == ".u8" || m == ".s8") elem_bytes = 1;
-                else if (m == ".b16" || m == ".u16" || m == ".s16" || m == ".f16" || m == ".bf16") elem_bytes = 2;
-                else if (m == ".b32" || m == ".u32" || m == ".s32" || m == ".f32") elem_bytes = 4;
-                else if (m == ".b64" || m == ".u64" || m == ".s64" || m == ".f64") elem_bytes = 8;
-                else if (m == ".texref" || m == ".surfref" || m == ".samplerref" || m == ".tex" || m == ".surf") {
-                    return false; // Fail-closed: texture/surface/sampler globals are unmodeled!
-                } else if (m == ".b128") elem_bytes = 16;
-            }
-        } else if (t != "=" && var_tok_idx == toks.size()) {
-            var_tok_idx = i;
-            break;
-        }
-    }
-    if (!has_shared || var_tok_idx >= toks.size()) return false;
-    std::string tail;
-    for (size_t i = var_tok_idx; i < toks.size(); ++i) {
-        if (!tail.empty()) tail.push_back(' ');
-        tail += toks[i];
-    }
-    bool unsized = false;
-    if (!parse_decl_var_and_dims(tail, elem_bytes * vec_mult, decl.name, decl.byte_size, unsized)) {
+    if (!parse_space_var_decl(
+            clean, ".shared", /*allow_unsized=*/true, decl.name, decl.align, decl.byte_size, decl.is_extern)) {
         return false;
     }
-    decl.is_extern = is_extern || unsized;
     decl.is_module_scope = is_module_scope;
-    decl.align = std::max(align, elem_bytes * vec_mult);
     return true;
 }
 
 bool parse_local_decl_line(const std::string& clean, PtxFunction& fn) {
-    auto toks = split_ws(clean);
-    if (toks.empty()) return false;
-    bool has_local = false;
-    uint32_t align = 1;
-    uint32_t elem_bytes = 1;
-    uint32_t vec_mult = 1;
-    size_t var_tok_idx = toks.size();
-
-    for (size_t i = 0; i < toks.size(); ++i) {
-        std::string t = toks[i];
-        if (t == ".align" && i + 1 < toks.size()) {
-            align = static_cast<uint32_t>(std::strtoul(toks[++i].c_str(), nullptr, 0));
-            continue;
-        }
-        if (t[0] == '.') {
-            for (const auto& m : split_dot_modifiers(t)) {
-                if (m == ".local") has_local = true;
-                else if (m == ".v2") vec_mult = 2;
-                else if (m == ".v4") vec_mult = 4;
-                else if (m == ".v8") vec_mult = 8;
-                else if (m == ".b8" || m == ".u8" || m == ".s8") elem_bytes = 1;
-                else if (m == ".b16" || m == ".u16" || m == ".s16" || m == ".f16" || m == ".bf16") elem_bytes = 2;
-                else if (m == ".b32" || m == ".u32" || m == ".s32" || m == ".f32") elem_bytes = 4;
-                else if (m == ".b64" || m == ".u64" || m == ".s64" || m == ".f64") elem_bytes = 8;
-                else if (m == ".texref" || m == ".surfref" || m == ".samplerref" || m == ".tex" || m == ".surf") {
-                    return false; // Fail-closed: texture/surface/sampler globals are unmodeled!
-                } else if (m == ".b128") elem_bytes = 16;
-            }
-        } else if (t != "=" && var_tok_idx == toks.size()) {
-            var_tok_idx = i;
-            break;
-        }
-    }
-    if (!has_local || var_tok_idx >= toks.size()) return false;
-    std::string tail;
-    for (size_t i = var_tok_idx; i < toks.size(); ++i) {
-        if (!tail.empty()) tail.push_back(' ');
-        tail += toks[i];
-    }
     PtxLocalDecl decl;
-    bool unsized = false;
-    if (!parse_decl_var_and_dims(tail, elem_bytes * vec_mult, decl.name, decl.byte_size, unsized) || unsized) {
+    bool dummy_extern = false;
+    if (!parse_space_var_decl(
+            clean, ".local", /*allow_unsized=*/false, decl.name, decl.align, decl.byte_size, dummy_extern)) {
         return false;
     }
-    decl.align = std::max(align, elem_bytes * vec_mult);
-    if (!decl.name.empty()) {
-        fn.local_symbols.insert(decl.name);
-        fn.local_decls.push_back(std::move(decl));
-        return true;
+    fn.local_symbols.insert(decl.name);
+    fn.local_decls.push_back(std::move(decl));
+    return true;
+}
+
+bool scan_multiline_decl_to_semi(const std::vector<std::string>& lines,
+                                 const std::string& first_clean,
+                                 const char* space_kw,
+                                 int& line_idx,
+                                 bool& in_block_comment,
+                                 std::string& out_buf,
+                                 std::string& out_err) {
+    const int nlines = static_cast<int>(lines.size());
+    out_buf = first_clean;
+    int bdepth = 0;
+    bool in_str = false;
+    auto update_depth = [&](const std::string& seg) {
+        for (size_t ci = 0; ci < seg.size(); ++ci) {
+            if (in_str) {
+                if (seg[ci] == '\\') {
+                    if (ci + 1 < seg.size()) ++ci;
+                    continue;
+                }
+                if (seg[ci] == '"') in_str = false;
+                continue;
+            }
+            if (seg[ci] == '"') in_str = true;
+            else if (seg[ci] == '{') ++bdepth;
+            else if (seg[ci] == '}' && bdepth > 0) --bdepth;
+        }
+    };
+    update_depth(first_clean);
+    int j = line_idx;
+    while ((bdepth > 0 || out_buf.find(';') == std::string::npos) && j + 1 < nlines) {
+        ++j;
+        std::string next_seg = trim_ws(strip_comments_stateful(lines[j], in_block_comment));
+        update_depth(next_seg);
+        if (!next_seg.empty()) out_buf += " " + next_seg;
     }
-    return false;
+    size_t semi = out_buf.find(';');
+    if (semi != std::string::npos) {
+        std::string tail = trim_ws(out_buf.substr(semi + 1));
+        if (!tail.empty()) {
+            out_err = std::string("unexpected trailing tokens after module-scope ") +
+                      space_kw + " near line " + std::to_string(j + 1);
+            return false;
+        }
+    }
+    line_idx = j;
+    return true;
 }
 
 bool parse_reg_decl(const std::string& clean, PtxFunction& fn, std::string& err_msg) {
@@ -2152,40 +2080,11 @@ PtxModule parse_ptx_module(const std::string& ptx_source) {
                     mod.parse_error_msg = "malformed module-scope .global line containing function near line " + std::to_string(i + 1);
                     return mod;
                 }
-                std::string gbuf = clean;
-                int bdepth = 0;
-                bool g_in_str = false;
-                auto update_gdepth = [&](const std::string& seg) {
-                    for (size_t ci = 0; ci < seg.size(); ++ci) {
-                        if (g_in_str) {
-                            if (seg[ci] == '\\') {
-                                if (ci + 1 < seg.size()) ++ci;
-                                continue;
-                            }
-                            if (seg[ci] == '"') g_in_str = false;
-                            continue;
-                        }
-                        if (seg[ci] == '"') g_in_str = true;
-                        else if (seg[ci] == '{') ++bdepth;
-                        else if (seg[ci] == '}' && bdepth > 0) --bdepth;
-                    }
-                };
-                update_gdepth(clean);
                 int j_g = i;
-                while ((bdepth > 0 || gbuf.find(';') == std::string::npos) && j_g + 1 < nlines) {
-                    ++j_g;
-                    std::string next_g = trim_ws(strip_comments_stateful(mod.lines[j_g], in_block_comment));
-                    update_gdepth(next_g);
-                    if (!next_g.empty()) gbuf += " " + next_g;
-                }
-                size_t semi_g = gbuf.find(';');
-                if (semi_g != std::string::npos) {
-                    std::string tail_g = trim_ws(gbuf.substr(semi_g + 1));
-                    if (!tail_g.empty()) {
-                        mod.has_parse_error = true;
-                        mod.parse_error_msg = "unexpected trailing tokens after module-scope .global near line " + std::to_string(j_g + 1);
-                        return mod;
-                    }
+                std::string gbuf;
+                if (!scan_multiline_decl_to_semi(mod.lines, clean, ".global", j_g, in_block_comment, gbuf, mod.parse_error_msg)) {
+                    mod.has_parse_error = true;
+                    return mod;
                 }
                 PtxGlobalDecl gdecl;
                 if (parse_global_decl_line(gbuf, gdecl)) {
@@ -2210,40 +2109,11 @@ PtxModule parse_ptx_module(const std::string& ptx_source) {
                     mod.parse_error_msg = "malformed module-scope .const line containing function near line " + std::to_string(i + 1);
                     return mod;
                 }
-                std::string cbuf = clean;
-                int bdepth = 0;
-                bool c_in_str = false;
-                auto update_cdepth = [&](const std::string& seg) {
-                    for (size_t ci = 0; ci < seg.size(); ++ci) {
-                        if (c_in_str) {
-                            if (seg[ci] == '\\') {
-                                if (ci + 1 < seg.size()) ++ci;
-                                continue;
-                            }
-                            if (seg[ci] == '"') c_in_str = false;
-                            continue;
-                        }
-                        if (seg[ci] == '"') c_in_str = true;
-                        else if (seg[ci] == '{') ++bdepth;
-                        else if (seg[ci] == '}' && bdepth > 0) --bdepth;
-                    }
-                };
-                update_cdepth(clean);
                 int j_c = i;
-                while ((bdepth > 0 || cbuf.find(';') == std::string::npos) && j_c + 1 < nlines) {
-                    ++j_c;
-                    std::string next_c = trim_ws(strip_comments_stateful(mod.lines[j_c], in_block_comment));
-                    update_cdepth(next_c);
-                    if (!next_c.empty()) cbuf += " " + next_c;
-                }
-                size_t semi_c = cbuf.find(';');
-                if (semi_c != std::string::npos) {
-                    std::string tail_c = trim_ws(cbuf.substr(semi_c + 1));
-                    if (!tail_c.empty()) {
-                        mod.has_parse_error = true;
-                        mod.parse_error_msg = "unexpected trailing tokens after module-scope .const near line " + std::to_string(j_c + 1);
-                        return mod;
-                    }
+                std::string cbuf;
+                if (!scan_multiline_decl_to_semi(mod.lines, clean, ".const", j_c, in_block_comment, cbuf, mod.parse_error_msg)) {
+                    mod.has_parse_error = true;
+                    return mod;
                 }
                 PtxConstDecl cdecl;
                 if (parse_const_decl_line(cbuf, cdecl)) {

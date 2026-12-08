@@ -1,14 +1,25 @@
 #include "kernelguard/sandbox_runtime.hpp"
 
+#include "canary_allocator.hpp"
+#include "graph_tracker.hpp"
+
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
+#include <fstream>
 #include <stdexcept>
+
+#if defined(__linux__)
+#include <sys/random.h>
+#endif
 
 namespace kernelguard {
 
 namespace {
+
 thread_local uint64_t tl_driver_active_ctx = 0;
 
 uint64_t monotonic_now_ns() {
@@ -19,7 +30,7 @@ uint64_t monotonic_now_ns() {
 }
 
 size_t parse_max_audit_window_env() {
-    // W1.6: tightly cap adaptive audit window (default 8, configurable in [1, 32] via KG_MAX_AUDIT_WINDOW)
+    // Tightly cap adaptive audit window (default 8, configurable in [1, 32] via KG_MAX_AUDIT_WINDOW)
     const char* env = std::getenv("KG_MAX_AUDIT_WINDOW");
     if (!env || !*env) return 8;
     char* endp = nullptr;
@@ -27,10 +38,67 @@ size_t parse_max_audit_window_env() {
     if (endp == env || val == 0) return 8;
     return std::clamp<size_t>(static_cast<size_t>(val), 1, 32);
 }
+
+uint64_t next_csprng_session_token() {
+    static std::atomic<uint64_t> last_token{0};
+    static std::atomic<uint64_t> fallback_state{
+        (static_cast<uint64_t>(
+             std::chrono::steady_clock::now().time_since_epoch().count()) << 16) ^
+        0x9E3779B97F4A7C15ULL};
+
+    uint64_t tok = 0ULL;
+    const uint64_t prev = last_token.load(std::memory_order_relaxed);
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        uint64_t cand = 0ULL;
+        bool ok = false;
+#if defined(__linux__)
+        size_t got = 0;
+        while (got < sizeof(cand)) {
+            ssize_t n = getrandom(reinterpret_cast<uint8_t*>(&cand) + got, sizeof(cand) - got, 0);
+            if (n > 0) {
+                got += static_cast<size_t>(n);
+            } else if (n < 0 && errno == EINTR) {
+                continue;
+            } else {
+                break;
+            }
+        }
+        if (got == sizeof(cand)) {
+            ok = true;
+        }
+#endif
+        if (!ok) {
+            std::ifstream urand("/dev/urandom", std::ios::binary);
+            if (urand && urand.read(reinterpret_cast<char*>(&cand), sizeof(cand))) {
+                ok = true;
+            }
+        }
+        if (!ok) {
+            // SplitMix64 fallback only if OS CSPRNG is unavailable
+            uint64_t z = fallback_state.fetch_add(0x9E3779B97F4A7C15ULL, std::memory_order_relaxed) +
+                         monotonic_now_ns();
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+            z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+            cand = z ^ (z >> 31);
+        }
+        if (cand != 0ULL && cand != prev && cand != prev + 1ULL) {
+            tok = cand;
+            break;
+        }
+    }
+    if (tok == 0ULL) {
+        tok = (prev ^ 0xA5A55A5AF00DFACEULL) | 1ULL;
+    }
+    last_token.store(tok, std::memory_order_relaxed);
+    return tok;
+}
+
 } // namespace
 
 SandboxRuntime::SandboxRuntime(std::shared_ptr<CudaDriverPort> driver, size_t max_cached_fatbins)
     : driver_(driver ? std::move(driver) : create_default_cuda_driver_port(true)),
+      graph_tracker_(std::make_unique<GraphTracker>(*this)),
+      canary_allocator_(std::make_unique<CanaryAllocator>(*driver_)),
       max_cached_fatbins_(max_cached_fatbins > 0 ? max_cached_fatbins : 64),
       max_audit_window_(parse_max_audit_window_env()),
       sess_audit_window_(std::min<size_t>(4, max_audit_window_)) {}
@@ -64,6 +132,7 @@ SandboxRuntime::~SandboxRuntime() {
                 }
             }
             free_vmm_events_.clear();
+            capture_refresh_staging_.clear();
         }
         {
             std::lock_guard<std::mutex> lk(reg_mu_);
@@ -73,6 +142,8 @@ SandboxRuntime::~SandboxRuntime() {
             rt_fatbins_.clear();
             rt_host_funcs_.clear();
         }
+        canary_allocator_.reset();
+        graph_tracker_.reset();
     } catch (...) {
     }
 }
@@ -88,6 +159,47 @@ void SandboxRuntime::set_thread_active_ctx(uint64_t dev_ctx_ptr) {
 
 uint64_t SandboxRuntime::get_thread_active_ctx() {
     return tl_driver_active_ctx;
+}
+
+// ============================================================================
+// CSPRNG Session-Token Authority
+// ============================================================================
+uint64_t SandboxRuntime::begin_session_with_token(uint64_t cycle_budget, bool write_only, bool enable_sace) {
+    std::lock_guard<std::mutex> lk(session_ctrl_mu_);
+    if (session_active_.load(std::memory_order_acquire) != 0) return 0ULL;
+    const uint64_t tok = next_csprng_session_token();
+    active_session_token_.store(tok, std::memory_order_release);
+    begin_session(cycle_budget, write_only, enable_sace);
+    return tok;
+}
+
+bool SandboxRuntime::is_session_token_authorized(uint64_t provided_token, bool is_token_api) const {
+    if (session_active_.load(std::memory_order_acquire) == 0) return true;
+    const uint64_t active_tok = active_session_token_.load(std::memory_order_acquire);
+    if (active_tok == 0ULL) return true; // Legacy tokenless session
+    return is_token_api && (provided_token == active_tok);
+}
+
+bool SandboxRuntime::end_session_with_token(uint64_t provided_token, bool is_token_api, FaultReport& out_report) {
+    std::lock_guard<std::mutex> lk(session_ctrl_mu_);
+    out_report = FaultReport{};
+    const uint64_t active_tok = active_session_token_.load(std::memory_order_acquire);
+    if (session_active_.load(std::memory_order_acquire) != 0) {
+        if (!is_token_api) {
+            if (active_tok != 0ULL) {
+                return false; // Legacy tokenless API cannot close a token-locked session
+            }
+        } else {
+            if (active_tok != 0ULL) {
+                if (provided_token != active_tok) return false;
+            } else if (provided_token != 0ULL) {
+                return false;
+            }
+        }
+    }
+    active_session_token_.store(0ULL, std::memory_order_release);
+    out_report = end_session();
+    return true;
 }
 
 int SandboxRuntime::active_device() const {
@@ -262,7 +374,6 @@ void SandboxRuntime::probe_pending_audits(bool force_sync_oldest) {
             } else if (dur_ns >= 5000000ULL) {
                 sess_audit_window_ = std::min<size_t>(4, max_audit_window_); // Slow kernel: keep tight window
             } else if (synced_any && sess_audit_window_ < max_audit_window_) {
-                // W1.6: bounded adaptive window (default cap 8, never 32 unless explicitly configured)
                 sess_audit_window_ = max_audit_window_;
             }
         }
@@ -283,6 +394,35 @@ void SandboxRuntime::drain_pending_audits_synced() {
         std::lock_guard<std::mutex> lk(vmm_mu_);
         for (auto& kv : arenas_by_dev_) {
             if (kv.second) kv.second->reset_ctx_pool_in_flight();
+        }
+    }
+}
+
+void SandboxRuntime::drain_pending_audits_for_dctxs(const std::unordered_set<uint64_t>& dctxs) {
+    if (dctxs.empty()) return;
+    bool has_pending = false;
+    {
+        std::lock_guard<std::mutex> lk(sess_mu_);
+        for (const auto& p : sess_pending_audits_) {
+            if (dctxs.count(p.dctx)) {
+                has_pending = true;
+                break;
+            }
+        }
+    }
+    if (has_pending) {
+        driver_->synchronize_context();
+        drain_pending_audits_synced();
+    }
+}
+
+void SandboxRuntime::release_freed_graph_dctxs(const std::vector<std::pair<int, uint64_t>>& to_free) {
+    if (to_free.empty()) return;
+    std::lock_guard<std::mutex> lk(vmm_mu_);
+    for (const auto& pr : to_free) {
+        auto it = arenas_by_dev_.find(pr.first);
+        if (it != arenas_by_dev_.end() && it->second) {
+            it->second->release_graph_ctx_slot(pr.second);
         }
     }
 }
@@ -355,8 +495,7 @@ void SandboxRuntime::record_observed_stream(void* stream) {
 }
 
 bool SandboxRuntime::has_live_graphs() const {
-    std::lock_guard<std::mutex> lk(graph_mu_);
-    return !tracked_graphs_.empty() || !tracked_graph_execs_.empty() || !active_captures_.empty();
+    return graph_tracker_ && graph_tracker_->has_live_graphs();
 }
 
 size_t SandboxRuntime::reclaim_ready_vmm_frees(std::unique_lock<std::mutex>& lk,
@@ -372,9 +511,8 @@ size_t SandboxRuntime::reclaim_ready_vmm_frees(std::unique_lock<std::mutex>& lk,
     while (!pending_async_vmm_frees_.empty()) {
         PendingAsyncVmmFree item = pending_async_vmm_frees_.front();
         pending_async_vmm_frees_.pop_front();
-        // Soundness (H4): While ANY CUDA Graph or CUgraphExec is live (or capture active),
-        // defer ALL pending VMM frees — including pre-allocated buffers freed post-capture —
-        // so graph replays can never UAF unmapped pages!
+        // While ANY CUDA Graph or CUgraphExec is live (or capture active), defer ALL pending VMM frees
+        // so graph replays can never UAF unmapped pages.
         if (live_graphs) {
             remaining.push_back(item);
             continue;
@@ -388,9 +526,6 @@ size_t SandboxRuntime::reclaim_ready_vmm_frees(std::unique_lock<std::mutex>& lk,
             continue;
         }
         if (item.done_ev == 0) {
-            // Soundness (H4): Never attach a default-stream event to a graph-captured or
-            // multi-stream free, because CU_STREAM_NON_BLOCKING streams do not synchronize
-            // with stream 0. Require an explicit context sync (`force_sync_all`)!
             item.needs_ctx_sync = true;
             remaining.push_back(item);
             continue;
@@ -409,10 +544,7 @@ size_t SandboxRuntime::reclaim_ready_vmm_frees(std::unique_lock<std::mutex>& lk,
     }
     pending_async_vmm_frees_.swap(remaining);
 
-    // Phase 2 (force_sync_all): synchronize OUTSIDE vmm_mu_ to prevent holding mutex across
-    // blocking GPU waits, and ALWAYS synchronize the context if any item lacked a CUevent
-    // (`done_ev == 0`) or requires full multi-stream sync so physical VMM pages are NEVER
-    // unmapped while GPU work is in flight on any stream!
+    // Synchronize OUTSIDE vmm_mu_ to avoid holding mutex across blocking GPU waits.
     if (!to_sync_and_free.empty()) {
         lk.unlock();
         bool need_ctx_sync = false;
@@ -480,8 +612,6 @@ void* SandboxRuntime::pluggable_malloc(size_t size, int device, void* stream) {
         }
         int dev = (device >= 0) ? device : active_device();
         auto& arena = ensure_arena_unlocked(dev);
-        // Non-blocking CUevent-tracked reclamation: safely recycles retired slabs & granules both
-        // outside and inside active sessions without stalling the stream!
         if (!capturing) {
             const bool allow_sess_reclaim = (session_circuit_broken_.load(std::memory_order_relaxed) == 0);
             reclaim_ready_vmm_frees(lk, /*force_sync_all=*/false, allow_sess_reclaim, live_graphs);
@@ -502,18 +632,7 @@ void* SandboxRuntime::pluggable_malloc(size_t size, int device, void* stream) {
         }
     }
     if (canary_alloc_mode_.load() != 0) {
-        constexpr size_t PAD_BYTES = 1024;
-        constexpr uint32_t MAGIC = 0x5A5A5A5Au;
-        size_t size_up4 = (size + 3ULL) & ~3ULL;
-        uint64_t raw = driver_->mem_alloc(PAD_BYTES + size_up4 + PAD_BYTES);
-        driver_->memset_d32(raw, MAGIC, PAD_BYTES / 4, stream);
-        driver_->memset_d32(raw + PAD_BYTES + size_up4, MAGIC, PAD_BYTES / 4, stream);
-        uint64_t uptr = raw + PAD_BYTES;
-        {
-            std::lock_guard<std::mutex> lk(vmm_mu_);
-            canary_blocks_[uptr] = CanaryBlockInfo{raw, size_up4};
-        }
-        return reinterpret_cast<void*>(uptr);
+        return canary_allocator_->allocate(size, stream);
     }
     uint64_t dptr = driver_->mem_alloc(size);
     return reinterpret_cast<void*>(dptr);
@@ -541,10 +660,8 @@ void SandboxRuntime::pluggable_free(void* ptr, size_t /*size*/, int /*device*/, 
             uint64_t ev = 0;
             bool need_ctx_sync = false;
             if (capturing) {
-                // Freed during CUDA Graph capture: pin until captured graph is destroyed.
                 need_ctx_sync = false;
             } else if (multi_stream_active) {
-                // Peer non-blocking CUDA streams may still reference this buffer: require context sync!
                 need_ctx_sync = true;
             } else {
                 ev = acquire_vmm_event_unlocked();
@@ -568,60 +685,21 @@ void SandboxRuntime::pluggable_free(void* ptr, size_t /*size*/, int /*device*/, 
             }
             return;
         }
-        auto cit = canary_blocks_.find(addr);
-        if (cit != canary_blocks_.end()) {
-            freed_canary_blocks_.push_back(cit->second);
-            canary_blocks_.erase(cit);
-            return;
-        }
+    }
+    if (canary_allocator_->free(addr)) {
+        return;
     }
     try { driver_->synchronize_stream(stream); } catch (...) {}
     try { driver_->mem_free(addr); } catch (...) {}
 }
 
 uint32_t SandboxRuntime::check_canaries(uint32_t* out_checked_blocks) {
-    constexpr size_t PAD_WORDS = 256;
-    constexpr uint32_t MAGIC = 0x5A5A5A5Au;
-    driver_->synchronize_context();
-    std::vector<CanaryBlockInfo> snap;
-    {
-        std::lock_guard<std::mutex> lk(vmm_mu_);
-        snap.reserve(canary_blocks_.size() + freed_canary_blocks_.size());
-        for (const auto& kv : canary_blocks_) snap.push_back(kv.second);
-        for (const auto& b : freed_canary_blocks_) snap.push_back(b);
-    }
-    uint32_t corrupted = 0;
-    uint32_t head[PAD_WORDS];
-    uint32_t tail[PAD_WORDS];
-    for (const auto& b : snap) {
-        try {
-            driver_->memcpy_dtoh(head, b.raw_base, sizeof(head), nullptr);
-            driver_->memcpy_dtoh(tail, b.raw_base + 1024ULL + b.size_up4, sizeof(tail), nullptr);
-        } catch (...) {
-            ++corrupted;
-            continue;
-        }
-        bool ok = true;
-        for (size_t i = 0; i < PAD_WORDS; ++i) {
-            if (head[i] != MAGIC || tail[i] != MAGIC) {
-                ok = false;
-                break;
-            }
-        }
-        if (!ok) ++corrupted;
-    }
-    if (out_checked_blocks) *out_checked_blocks = static_cast<uint32_t>(snap.size());
-    return corrupted;
+    return canary_allocator_->check_canaries(out_checked_blocks);
 }
 
 void SandboxRuntime::clear_canaries() {
-    std::vector<CanaryBlockInfo> to_free;
-    {
-        std::lock_guard<std::mutex> lk(vmm_mu_);
-        to_free.swap(freed_canary_blocks_);
-    }
-    for (const auto& b : to_free) {
-        driver_->mem_free(b.raw_base);
+    if (canary_allocator_) {
+        canary_allocator_->clear_canaries();
     }
 }
 
@@ -661,22 +739,17 @@ void SandboxRuntime::begin_session(uint64_t cycle_budget, bool write_only, bool 
     session_total_launches_.store(0, std::memory_order_relaxed);
     session_circuit_broken_.store(0, std::memory_order_release);
     session_start_ns_.store(monotonic_now_ns(), std::memory_order_relaxed);
-    // Conservative host launch-storm wall-time cap (only active when watchdog is enabled AND >= 2048 launches fired):
-    // catches Python/ATen scalar indexing loops (e.g., 50k tiny ops taking >100s) without ever hurting normal models.
     session_wall_limit_ns_.store(cycle_budget == 0 ? 0ULL : 8000000000ULL, std::memory_order_relaxed);
-    hook_enabled_.store(1); // Self-heal hook enabled state at session start!
+    hook_enabled_.store(1); // Self-heal hook enabled state at session start
     session_active_.store(1);
 }
 
 bool SandboxRuntime::check_session_launch_budget(uint64_t max_launches) {
     if (!is_enabled() || session_active_.load(std::memory_order_relaxed) == 0) return true;
-    // Fast-path circuit breaker: immediately stop ALL subsequent launches once first
-    // INFINITE_LOOP_TIMEOUT or BARRIER_DIVERGENT_DEADLOCK has fired in this session!
     if (session_circuit_broken_.load(std::memory_order_acquire) != 0) {
         return false;
     }
     uint64_t cur = session_total_launches_.fetch_add(1, std::memory_order_relaxed) + 1;
-    // Periodic wall-time launch-storm check (every 128 launches once >= 2048 launches fired)
     if (cur >= 2048 && (cur & 127ULL) == 0) {
         uint64_t wlim = session_wall_limit_ns_.load(std::memory_order_relaxed);
         if (wlim > 0) {
@@ -710,8 +783,6 @@ uint64_t SandboxRuntime::register_session_region(uint64_t ptr,
     uint64_t eid = arena.register_external_region(
         ptr, bytes, is_ref_ground_truth ? KG_PERM_NONE : perms, name, is_ref_ground_truth);
     session_ext_region_ids_.push_back({dev, eid});
-    // Hardware MMU lock: if this ref tensor already lives on a dedicated Tier-2 VMM granule,
-    // immediately revoke hardware page table access via cuMemSetAccess(PROT_NONE)!
     if (is_ref_ground_truth && arena.set_dedicated_ptr_hw_lock(ptr, KG_PERM_NONE, true)) {
         session_hw_locked_ptrs_.push_back({dev, ptr});
     }
@@ -723,7 +794,6 @@ uint64_t SandboxRuntime::alloc_session_ref_copy(uint64_t src_ptr, size_t bytes, 
     std::lock_guard<std::mutex> lk(vmm_mu_);
     int dev = active_device();
     auto& arena = ensure_arena_unlocked(dev);
-    // Dedicated Tier-2 2 MiB VMM page (bypasses slab) + copy data + hardware PROT_NONE lock!
     auto alloc = arena.allocate(bytes, KG_PERM_RW, name.empty() ? "ref_gt_vmm" : name, /*is_ref_ground_truth=*/true);
     if (src_ptr != 0) {
         arena.copy_dtod(alloc.data_ptr, src_ptr, bytes, nullptr);
@@ -804,7 +874,7 @@ bool SandboxRuntime::validate_tensor_map_region(uint64_t global_addr, size_t spa
         record_session_fault(fbit, global_addr, "Blocked misaligned or overflowing TMA CUtensorMap region");
         return false;
     }
-    RegionSnapshot snap;
+    std::shared_ptr<const SortedRegionTable> cs;
     {
         std::lock_guard<std::mutex> lk(vmm_mu_);
         int dev = active_device();
@@ -813,19 +883,19 @@ bool SandboxRuntime::validate_tensor_map_region(uint64_t global_addr, size_t spa
             record_session_fault(fbit, global_addr, "Fail-Closed: TMA CUtensorMap with no registered sandbox regions");
             return false;
         }
-        snap = it->second->snapshot_regions();
+        cs = it->second->cached_sorted_regions_ptr();
     }
-    if (snap.regions.empty()) {
+    if (!cs || (cs->table.empty() && cs->ref_base == 0)) {
         record_session_fault(fbit, global_addr, "Fail-Closed: TMA CUtensorMap with empty sandbox region table");
         return false;
     }
 
     const uint64_t end_addr = global_addr + span_bytes;
-    uint64_t rbase = 0, rend = 0;
-    auto sorted = build_sorted_region_table(snap, &rbase, &rend);
-    bool hit_ref = (rbase != 0 && global_addr < rend && end_addr > rbase);
+    const uint64_t rbase = cs->ref_base;
+    const uint64_t rend = cs->ref_end;
+    const bool hit_ref = (rbase != 0 && global_addr < rend && end_addr > rbase);
     if (!hit_ref) {
-        const KGRegionDesc* reg = find_region_sorted(sorted, global_addr, nullptr);
+        const KGRegionDesc* reg = find_region_sorted(cs->table, global_addr, nullptr);
         if (reg != nullptr) {
             uint64_t off = global_addr - reg->base;
             uint64_t lim = is_write ? reg->write_size : reg->read_size;
@@ -850,16 +920,22 @@ uint64_t SandboxRuntime::prepare_triton_ctx(uint32_t smem_bytes, uint64_t stream
         if (!is_cap) session_active_streams_.insert(stream_ptr);
         dev = active_device();
         auto& arena = ensure_arena_unlocked(dev);
-        KernelGuardCtx hctx = assemble_guard_ctx(
-            arena.cached_snapshot_regions(),
+        auto cs = arena.cached_sorted_regions_ptr();
+        KernelGuardCtx hctx{};
+        assemble_guard_ctx_from_sorted(
+            hctx,
+            cs->table,
+            cs->ref_base,
+            cs->ref_end,
             LaunchPolicy{session_cycle_budget_.load(), KG_DEFAULT_STRIDE_MASK},
             smem_bytes,
-            {});
+            nullptr,
+            0);
         dctx = arena.acquire_device_ctx_slot(stream_ptr);
         arena.upload_ctx(dctx, hctx, stream_ptr);
     }
     if (is_cap && cap_id != 0 && dctx != 0) {
-        record_stream_capture_dctx(cap_id, dev, dctx, {});
+        graph_tracker_->record_stream_capture_dctx(cap_id, dev, dctx, {});
     }
     return dctx;
 }
@@ -879,7 +955,7 @@ uint64_t SandboxRuntime::upload_prepared_triton_ctx(const KernelGuardCtx& prepar
         arena.upload_ctx(dctx, prepared_ctx, stream_ptr);
     }
     if (is_cap && cap_id != 0 && dctx != 0) {
-        record_stream_capture_dctx(cap_id, dev, dctx, {});
+        graph_tracker_->record_stream_capture_dctx(cap_id, dev, dctx, {});
     }
     return dctx;
 }
@@ -931,10 +1007,11 @@ void SandboxRuntime::audit_triton_ctx(uint64_t dctx, uint64_t stream_handle) {
 
 FaultReport SandboxRuntime::end_session() {
     session_active_.store(0);
+    active_session_token_.store(0ULL, std::memory_order_release);
     int sync_rc = driver_->synchronize_context();
     drain_pending_audits_synced();
 
-    // Compute semantic fault diagnosis BEFORE unmapping deferred session allocations!
+    // Compute semantic fault diagnosis BEFORE unmapping deferred session allocations
     std::string detail;
     {
         uint32_t fbm = 0;
@@ -959,7 +1036,6 @@ FaultReport SandboxRuntime::end_session() {
         }
     }
 
-    // Unlock hardware ref pages, release session ref copies, unregister ext regions, reclaim async VMM frees
     const bool live_graphs = has_live_graphs();
     std::vector<std::pair<int, uint64_t>> ext_to_clear;
     std::vector<std::pair<int, uint64_t>> refs_to_free;
@@ -993,9 +1069,7 @@ FaultReport SandboxRuntime::end_session() {
                 it->second->unregister_external_region(pr.second);
             }
         }
-        // Context was already synchronized above -> force-reclaim all non-graph-pinned deferred frees!
         reclaim_ready_vmm_frees(lk, /*force_sync_all=*/true, /*allow_in_session_reclaim=*/true, live_graphs);
-        // Hardware-lock idle cached Tier-2 VA blocks to PROT_NONE once at session teardown!
         for (auto& kv : arenas_by_dev_) {
             if (kv.second) {
                 kv.second->lock_cached_tier2_blocks_noaccess();
@@ -1081,11 +1155,10 @@ void SandboxRuntime::register_fatbin(void** fatbin_handle, const void* fat_cubin
         info->last_use_tick = ++use_clock_;
         rt_fatbins_[fatbin_handle] = std::move(info);
     } else if (fatbin_has_any_code(fat_cubin)) {
-        // Fail-Closed: track CUBIN-only or unextractable untrusted fatbins so dispatch_cudart_launch
-        // rejects them with KG_FAULT_UNSAFE_PTX instead of silently executing native CUBIN!
         auto info = std::make_shared<RuntimeFatbinEntry>();
         info->unrewritable = true;
-        info->unrewritable_reason = "Fail-Closed: untrusted fatbin contains no extractable PTX (CUBIN-only or unsupported compression)";
+        info->unrewritable_reason =
+            "Fail-Closed: untrusted fatbin contains no extractable PTX (CUBIN-only or unsupported compression)";
         std::lock_guard<std::mutex> lk(reg_mu_);
         info->last_use_tick = ++use_clock_;
         rt_fatbins_[fatbin_handle] = std::move(info);
@@ -1140,7 +1213,7 @@ int SandboxRuntime::dispatch_cudart_launch(const void* host_or_kernel_func,
     if (!is_enabled() || session_active_.load() == 0) return 0;
     if (session_circuit_broken_.load(std::memory_order_acquire) != 0) {
         out_handled = true;
-        return 9; // Non-sticky rejection: session circuit breaker tripped on prior timeout/deadlock!
+        return 9; // Non-sticky rejection: session circuit breaker tripped on prior timeout/deadlock
     }
 
     const int mode_idx = (sace_enabled() ? 2 : 0) + (session_write_only_.load() ? 1 : 0);
@@ -1152,16 +1225,16 @@ int SandboxRuntime::dispatch_cudart_launch(const void* host_or_kernel_func,
     };
 
     const int cur_dev = active_device();
-    RegionSnapshot snap;
+    std::shared_ptr<const SortedRegionTable> sorted_regions;
     {
         std::lock_guard<std::mutex> lk(vmm_mu_);
         auto& arena = ensure_arena_unlocked(cur_dev);
-        snap = arena.cached_snapshot_regions();
+        sorted_regions = arena.cached_sorted_regions_ptr();
     }
 
     uint64_t target_fn = 0;
     size_t orig_param_cnt = 0;
-    PreparedLaunch prep;
+    KernelGuardCtx host_ctx{};
     std::vector<uint64_t> launch_param_ptrs;
     void** stats_fb_handle = nullptr;
     RewriteStats fb_mode_stats{};
@@ -1171,7 +1244,7 @@ int SandboxRuntime::dispatch_cudart_launch(const void* host_or_kernel_func,
     {
         std::lock_guard<std::mutex> lk(reg_mu_);
         auto fit = rt_host_funcs_.find(host_or_kernel_func);
-        if (fit == rt_host_funcs_.end()) return 0; // Built-in ATen/cuBLAS kernel -> run natively!
+        if (fit == rt_host_funcs_.end()) return 0; // Built-in ATen/cuBLAS kernel -> run natively
         auto bit = rt_fatbins_.find(fit->second.fatbin_handle);
         if (bit == rt_fatbins_.end() || !bit->second) return reject_untrusted(KG_FAULT_UNMAPPED_PTR);
 
@@ -1186,8 +1259,8 @@ int SandboxRuntime::dispatch_cudart_launch(const void* host_or_kernel_func,
             RewriteConfig rcfg;
             rcfg.analysis.enable_sace = sace_enabled();
             rcfg.analysis.write_only_sfi = (session_write_only_.load() != 0);
-            rcfg.abi_mode = CtxAbiMode::ExtraParam; // Multi-stream & CUDA-Graph race-free ABI!
-            rcfg.enable_dual_entry_dispatch = true; // Host-verified Dual-Entry SACE dispatch!
+            rcfg.abi_mode = CtxAbiMode::ExtraParam;
+            rcfg.enable_dual_entry_dispatch = true;
             rcfg.allow_vprintf = allow_vprintf();
             auto rr = rewrite_ptx(fb.orig_ptx, rcfg);
             if (!rr.success) return reject_untrusted(KG_FAULT_UNSAFE_PTX, rr.error_msg);
@@ -1212,51 +1285,57 @@ int SandboxRuntime::dispatch_cudart_launch(const void* host_or_kernel_func,
         const auto pit = art.plans.find(fit->second.device_name);
         if (pit == art.plans.end()) return reject_untrusted(KG_FAULT_UNMAPPED_PTR);
 
-        orig_param_cnt = pit->second.orig_param_count();
+        const RewrittenEntryPlan& plan = pit->second;
+        orig_param_cnt = plan.orig_param_count();
         LaunchPolicy pol{session_cycle_budget_.load(), KG_DEFAULT_STRIDE_MASK};
-        std::vector<uint64_t> decoded_bits = args ? pit->second.decode_cudart_args(args) : std::vector<uint64_t>{};
-        launch_param_ptrs.assign(pit->second.params().size(), 0ULL);
-        for (size_t i = 0; i < std::min(pit->second.params().size(), decoded_bits.size()); ++i) {
-            if (pit->second.params()[i].is_pointer) launch_param_ptrs[i] = decoded_bits[i];
+        std::vector<uint64_t> decoded_bits = args ? plan.decode_cudart_args(args) : std::vector<uint64_t>{};
+        launch_param_ptrs.assign(plan.params().size(), 0ULL);
+        for (size_t i = 0; i < std::min(plan.params().size(), decoded_bits.size()); ++i) {
+            if (plan.params()[i].is_pointer) launch_param_ptrs[i] = decoded_bits[i];
         }
-        prep = pit->second.prepare_launch(snap, decoded_bits, dims, pol);
-        const bool fast_uses_ctx = pit->second.fast_entry_uses_ctx();
+
+        const LaunchRegionsView regions_view{
+            (sorted_regions && !sorted_regions->table.empty()) ? sorted_regions->table.data() : nullptr,
+            sorted_regions ? sorted_regions->table.size() : 0u,
+            sorted_regions ? sorted_regions->ref_base : 0ULL,
+            sorted_regions ? sorted_regions->ref_end : 0ULL,
+        };
+        const LaunchRequest req{
+            decoded_bits.empty() ? nullptr : decoded_bits.data(),
+            decoded_bits.size(),
+            dims,
+            pol,
+            /*skip_ctx_if_unused=*/true,
+        };
+        const FastLaunchDecision decision = plan.prepare_launch_fast(regions_view, req, host_ctx);
 
         try {
-            if (prep.used_watchdog_clone) {
+            if (decision.tier == DispatchTier::Watchdog) {
                 if (fit->second.cached_wd_fn[mode_idx] == 0) {
                     fit->second.cached_wd_fn[mode_idx] =
-                        driver_->module_get_function(art.mod_handle, prep.target_entry);
+                        driver_->module_get_function(art.mod_handle, plan.watchdog_entry_name());
                 }
                 target_fn = fit->second.cached_wd_fn[mode_idx];
-            } else if (prep.used_checked_clone) {
+            } else if (decision.tier == DispatchTier::Checked) {
                 if (fit->second.cached_checked_fn[mode_idx] == 0) {
                     fit->second.cached_checked_fn[mode_idx] =
-                        driver_->module_get_function(art.mod_handle, prep.target_entry);
+                        driver_->module_get_function(art.mod_handle, plan.checked_entry_name());
                 }
                 target_fn = fit->second.cached_checked_fn[mode_idx];
             } else {
                 if (fit->second.cached_fast_fn[mode_idx] == 0) {
                     fit->second.cached_fast_fn[mode_idx] =
-                        driver_->module_get_function(art.mod_handle, prep.target_entry);
+                        driver_->module_get_function(art.mod_handle, plan.entry_name());
                 }
                 target_fn = fit->second.cached_fast_fn[mode_idx];
             }
         } catch (...) {
             return reject_untrusted(KG_FAULT_UNMAPPED_PTR);
         }
-        if (!prep.preconditions_satisfied) {
-            precondition_miss_count_.fetch_add(1, std::memory_order_relaxed);
-        }
-        if (prep.used_watchdog_clone) {
-            dispatch_watchdog_count_.fetch_add(1, std::memory_order_relaxed);
-        } else if (prep.used_checked_clone) {
-            dispatch_checked_count_.fetch_add(1, std::memory_order_relaxed);
-        } else {
-            dispatch_fast_count_.fetch_add(1, std::memory_order_relaxed);
-        }
-        skip_ctx_io = (!fast_uses_ctx && prep.preconditions_satisfied &&
-                       !prep.used_checked_clone && !prep.used_watchdog_clone);
+        record_dispatch_tier(decision.tier, !decision.preconditions_satisfied);
+        skip_ctx_io = !decision.needs_ctx_upload ||
+                      (!plan.fast_entry_uses_ctx() && decision.preconditions_satisfied &&
+                       decision.tier == DispatchTier::Fast);
     }
 
     if (has_fb_stats && stats_fb_handle != nullptr) {
@@ -1302,10 +1381,10 @@ int SandboxRuntime::dispatch_cudart_launch(const void* host_or_kernel_func,
             if (!is_capturing) session_active_streams_.insert(stream);
             auto& arena = ensure_arena_unlocked(cur_dev);
             dctx = arena.acquire_device_ctx_slot(stream);
-            arena.upload_ctx(dctx, prep.host_ctx, stream);
+            arena.upload_ctx(dctx, host_ctx, stream);
         }
         if (is_capturing && cap_id != 0 && dctx != 0) {
-            record_stream_capture_dctx(cap_id, cur_dev, dctx, launch_param_ptrs);
+            graph_tracker_->record_stream_capture_dctx(cap_id, cur_dev, dctx, launch_param_ptrs);
         }
     } else if (!is_capturing) {
         std::lock_guard<std::mutex> lk(vmm_mu_);
@@ -1344,30 +1423,24 @@ int SandboxRuntime::dispatch_cudart_launch(const void* host_or_kernel_func,
         if (skip_ctx_io || is_capturing) {
             return 0;
         }
-        uint64_t done_ev = 0;
-        if (!is_capturing) {
-            done_ev = acquire_audit_event();
-            if (done_ev != 0) {
-                try { driver_->event_record(done_ev, stream); } catch (...) { release_audit_event(done_ev); done_ev = 0; }
-            }
+        uint64_t done_ev = acquire_audit_event();
+        if (done_ev != 0) {
+            try { driver_->event_record(done_ev, stream); } catch (...) { release_audit_event(done_ev); done_ev = 0; }
         }
         size_t pending_sz = 0;
         size_t win = 4;
         {
             std::lock_guard<std::mutex> lk(sess_mu_);
-            sess_pending_audits_.push_back(PendingLaunchAudit{cur_dev, dctx, done_ev, monotonic_now_ns(), std::move(launch_param_ptrs)});
+            sess_pending_audits_.push_back(
+                PendingLaunchAudit{cur_dev, dctx, done_ev, monotonic_now_ns(), std::move(launch_param_ptrs)});
             pending_sz = sess_pending_audits_.size();
             win = sess_audit_window_;
         }
-        if (!is_capturing) {
-            if (pending_sz >= 480) {
-                driver_->synchronize_context();
-                drain_pending_audits_synced();
-            } else if (pending_sz >= win) {
-                // Bounded in-flight audit window: trip session_circuit_broken_ immediately
-                // after the FIRST INFINITE_LOOP_TIMEOUT instead of letting 480+ hanging launches pile up!
-                probe_pending_audits(true);
-            }
+        if (pending_sz >= 480) {
+            driver_->synchronize_context();
+            drain_pending_audits_synced();
+        } else if (pending_sz >= win) {
+            probe_pending_audits(true);
         }
         return 0;
     }
@@ -1495,7 +1568,6 @@ bool SandboxRuntime::is_trusted_driver_function(uint64_t fn_handle) const {
     if (it == trusted_driver_funcs_.end() || it->second == kDriverTrustUntrusted) {
         return false;
     }
-    // R1 P1-3 defense-in-depth: reject write_only-only driver modules/functions during a KG-Full session!
     if (session_active_.load(std::memory_order_acquire) != 0 &&
         session_write_only_.load(std::memory_order_acquire) == 0 &&
         it->second < kDriverTrustFull) {
@@ -1565,8 +1637,8 @@ uint64_t SandboxRuntime::prepare_driver_launch_ctx(uint32_t smem_bytes,
         arena.upload_ctx(dctx, hctx, stream, force_graph_pin);
     }
     if (is_cap && cap_id != 0 && dctx != 0) {
-        record_stream_capture_dctx(cap_id, dev, dctx, param_ptrs, smem_bytes,
-                                   entry_static_smem_bytes, cur_epoch, cur_budget);
+        graph_tracker_->record_stream_capture_dctx(cap_id, dev, dctx, param_ptrs, smem_bytes,
+                                                   entry_static_smem_bytes, cur_epoch, cur_budget);
     }
     return dctx;
 }
@@ -1579,9 +1651,6 @@ void SandboxRuntime::refresh_active_ctx_launch_fields(uint64_t active_ctx,
                                                       uint32_t entry_static_smem_bytes) {
     if (active_ctx == 0) return;
     const bool is_capturing = (stream != nullptr && driver_->is_stream_capturing(stream));
-    // Direct partial device writes invalidate VmmArena's staged host copy for `active_ctx`
-    // so subsequent upload_ctx calls never take SkipAll against stale smem_limit/param_bounds.
-    // R1 P1-1: Also lazily unmap any drained RO slab RW aliases before untrusted launch (guarded against capture).
     {
         std::lock_guard<std::mutex> lk(vmm_mu_);
         for (auto& kv : arenas_by_dev_) {
@@ -1593,10 +1662,6 @@ void SandboxRuntime::refresh_active_ctx_launch_fields(uint64_t active_ctx,
             }
         }
     }
-    static std::mutex s_pinned_refresh_mu;
-    static std::vector<std::unique_ptr<std::array<uint32_t, 2>>> s_pinned_smem;
-    static std::vector<std::unique_ptr<std::array<uint32_t, KG_MAX_PARAMS>>> s_pinned_pmap;
-    static std::vector<std::unique_ptr<std::array<KGParamBound, KG_MAX_PARAMS>>> s_pinned_pbounds;
 
     static constexpr size_t STAGE_N = 1024;
     static uint32_t s_smem_stage[STAGE_N][2];
@@ -1604,28 +1669,38 @@ void SandboxRuntime::refresh_active_ctx_launch_fields(uint64_t active_ctx,
     static KGParamBound s_pbounds_stage[STAGE_N][KG_MAX_PARAMS];
     static std::atomic<uint32_t> s_stage_cur{0};
 
+    constexpr size_t kCapPmapOff = 32;
+    constexpr size_t kCapPboundsOff = kCapPmapOff + sizeof(uint32_t) * KG_MAX_PARAMS;
+    constexpr size_t kCapTotalBytes = kCapPboundsOff + sizeof(KGParamBound) * KG_MAX_PARAMS;
+
     const uint32_t slot = s_stage_cur.fetch_add(1, std::memory_order_relaxed) % STAGE_N;
-    const uint32_t* smem_src = nullptr;
+    uint8_t* cap_raw = nullptr;
+    const void* smem_limit_src = nullptr;
+    const void* static_smem_src = nullptr;
     if (is_capturing) {
-        auto p = std::make_unique<std::array<uint32_t, 2>>(std::array<uint32_t, 2>{smem_bytes, entry_static_smem_bytes});
-        smem_src = p->data();
-        std::lock_guard<std::mutex> lk(s_pinned_refresh_mu);
-        s_pinned_smem.push_back(std::move(p));
+        const size_t alloc_bytes = refresh_param_map ? kCapTotalBytes : (2u * sizeof(uint32_t));
+        auto buf = std::make_unique<uint8_t[]>(alloc_bytes);
+        cap_raw = buf.get();
+        std::memcpy(cap_raw, &smem_bytes, sizeof(uint32_t));
+        std::memcpy(cap_raw + sizeof(uint32_t), &entry_static_smem_bytes, sizeof(uint32_t));
+        smem_limit_src = cap_raw;
+        static_smem_src = cap_raw + sizeof(uint32_t);
+        std::lock_guard<std::mutex> lk(vmm_mu_);
+        capture_refresh_staging_.push_back(std::move(buf));
     } else {
         s_smem_stage[slot][0] = smem_bytes;
         s_smem_stage[slot][1] = entry_static_smem_bytes;
-        smem_src = s_smem_stage[slot];
+        smem_limit_src = &s_smem_stage[slot][0];
+        static_smem_src = &s_smem_stage[slot][1];
     }
-    // C3 fix: smem_limit (offset 68) and entry_static_smem_bytes (offset 100) are NOT contiguous
-    // (cycle_budget occupies offsets 72..79!). Update each 4-byte field individually so cycle_budget
-    // is never clobbered.
+
     static_assert(ctx_off::SMEM_LIMIT == 68 && ctx_off::ENTRY_STATIC_SMEM_BYTES == 100,
                   "KernelGuardCtx layout changed; verify separate 4B HtoD refreshes");
-    driver_->memcpy_htod(active_ctx + ctx_off::SMEM_LIMIT, &smem_src[0], sizeof(uint32_t), stream);
-    driver_->memcpy_htod(active_ctx + ctx_off::ENTRY_STATIC_SMEM_BYTES, &smem_src[1], sizeof(uint32_t), stream);
+    driver_->memcpy_htod(active_ctx + ctx_off::SMEM_LIMIT, smem_limit_src, sizeof(uint32_t), stream);
+    driver_->memcpy_htod(active_ctx + ctx_off::ENTRY_STATIC_SMEM_BYTES, static_smem_src, sizeof(uint32_t), stream);
 
     if (refresh_param_map) {
-        std::shared_ptr<const VmmArena::CachedSortedRegions> cs;
+        std::shared_ptr<const SortedRegionTable> cs;
         {
             std::lock_guard<std::mutex> lk(vmm_mu_);
             int dev = active_device();
@@ -1644,20 +1719,13 @@ void SandboxRuntime::refresh_active_ctx_launch_fields(uint64_t active_ctx,
                 tmp, {}, 0, 0, LaunchPolicy{}, smem_bytes,
                 param_ptrs.empty() ? nullptr : param_ptrs.data(), param_ptrs.size());
         }
-        const uint32_t* pmap_src = nullptr;
-        const KGParamBound* pb_src = nullptr;
+        const void* pmap_src = nullptr;
+        const void* pb_src = nullptr;
         if (is_capturing) {
-            auto p = std::make_unique<std::array<uint32_t, KG_MAX_PARAMS>>();
-            auto pb = std::make_unique<std::array<KGParamBound, KG_MAX_PARAMS>>();
-            for (size_t i = 0; i < KG_MAX_PARAMS; ++i) {
-                (*p)[i] = tmp.param_region_map[i];
-                (*pb)[i] = tmp.param_bounds[i];
-            }
-            pmap_src = p->data();
-            pb_src = pb->data();
-            std::lock_guard<std::mutex> lk(s_pinned_refresh_mu);
-            s_pinned_pmap.push_back(std::move(p));
-            s_pinned_pbounds.push_back(std::move(pb));
+            std::memcpy(cap_raw + kCapPmapOff, tmp.param_region_map, sizeof(uint32_t) * KG_MAX_PARAMS);
+            std::memcpy(cap_raw + kCapPboundsOff, tmp.param_bounds, sizeof(KGParamBound) * KG_MAX_PARAMS);
+            pmap_src = cap_raw + kCapPmapOff;
+            pb_src = cap_raw + kCapPboundsOff;
         } else {
             for (size_t i = 0; i < KG_MAX_PARAMS; ++i) {
                 s_pmap_stage[slot][i] = tmp.param_region_map[i];
@@ -1679,346 +1747,37 @@ void SandboxRuntime::refresh_active_ctx_launch_fields(uint64_t active_ctx,
     }
 }
 
-void SandboxRuntime::retain_graph_dctx_unlocked(int dev, uint64_t dctx) {
-    if (dctx == 0) return;
-    auto it = graph_dctx_refs_.find(dctx);
-    if (it == graph_dctx_refs_.end()) {
-        graph_dctx_refs_[dctx] = {dev, 1};
-    } else {
-        it->second.second++;
-    }
-}
-
-void SandboxRuntime::release_graph_dctx_unlocked(uint64_t dctx,
-                                                 std::vector<std::pair<int, uint64_t>>& to_free_out) {
-    if (dctx == 0) return;
-    auto it = graph_dctx_refs_.find(dctx);
-    if (it == graph_dctx_refs_.end()) return;
-    if (it->second.second > 1) {
-        it->second.second--;
-    } else {
-        to_free_out.emplace_back(it->second.first, dctx);
-        graph_dctx_refs_.erase(it);
-    }
-}
-
-void SandboxRuntime::drain_pending_audits_for_dctxs(const std::unordered_set<uint64_t>& dctxs) {
-    if (dctxs.empty()) return;
-    bool has_pending = false;
-    {
-        std::lock_guard<std::mutex> lk(sess_mu_);
-        for (const auto& p : sess_pending_audits_) {
-            if (dctxs.count(p.dctx)) {
-                has_pending = true;
-                break;
-            }
-        }
-    }
-    if (has_pending) {
-        driver_->synchronize_context();
-        drain_pending_audits_synced();
-    }
-}
-
-void SandboxRuntime::release_freed_graph_dctxs(const std::vector<std::pair<int, uint64_t>>& to_free) {
-    if (to_free.empty()) return;
-    std::lock_guard<std::mutex> lk(vmm_mu_);
-    for (const auto& pr : to_free) {
-        auto it = arenas_by_dev_.find(pr.first);
-        if (it != arenas_by_dev_.end() && it->second) {
-            it->second->release_graph_ctx_slot(pr.second);
-        }
-    }
-}
-
-void SandboxRuntime::record_stream_capture_dctx(uint64_t cap_id,
-                                                int dev,
-                                                uint64_t dctx,
-                                                const std::vector<uint64_t>& param_ptrs,
-                                                uint32_t smem_bytes,
-                                                uint32_t entry_static_smem_bytes,
-                                                uint64_t regions_epoch,
-                                                uint64_t cycle_budget) {
-    if (cap_id == 0 || dctx == 0) return;
-    std::lock_guard<std::mutex> lk(graph_mu_);
-    retain_graph_dctx_unlocked(dev, dctx);
-    active_captures_[cap_id].push_back(TrackedGraphNode{
-        dev, dctx, param_ptrs, true, smem_bytes, entry_static_smem_bytes, regions_epoch, cycle_budget});
-}
-
-static void append_unique_mem_spans(std::vector<SandboxRuntime::TrackedGraphMemSpan>& dst,
-                                    const std::vector<SandboxRuntime::TrackedGraphMemSpan>& src) {
-    for (const auto& s : src) {
-        if (s.bytes == 0) continue;
-        bool exists = false;
-        for (const auto& d : dst) {
-            if (d.addr == s.addr && d.bytes == s.bytes && d.is_write == s.is_write) {
-                exists = true;
-                break;
-            }
-        }
-        if (!exists) dst.push_back(s);
-    }
-}
-
-void SandboxRuntime::update_orphan_mutation_count_unlocked() {
-    const size_t cnt = orphan_node_mem_spans_.size() + orphan_node_kernels_.size() +
-                       orphan_untrusted_nodes_.size() + orphan_node_children_.size() +
-                       orphan_embedded_child_graphs_.size();
-    orphan_node_mutation_count_.store(static_cast<uint32_t>(cnt), std::memory_order_release);
-}
-
-void SandboxRuntime::collect_graph_subtree_unlocked(uint64_t graph_handle,
-                                                    std::vector<TrackedGraphNode>& out_nodes,
-                                                    std::vector<TrackedGraphMemSpan>& out_mem_spans,
-                                                    bool& out_untrusted,
-                                                    std::unordered_set<uint64_t>& visited) const {
-    if (graph_handle == 0 || !visited.insert(graph_handle).second) return;
-    auto it = tracked_graphs_.find(graph_handle);
-    if (it == tracked_graphs_.end()) return;
-    const auto& st = it->second;
-    if (st.has_untrusted_node) out_untrusted = true;
-    for (const auto& kv : st.nodes) out_nodes.push_back(kv.second);
-    for (const auto& n : st.capture_nodes) out_nodes.push_back(n);
-    for (const auto& kv : st.mem_nodes) append_unique_mem_spans(out_mem_spans, kv.second);
-    for (const auto& kv : st.cloned_orig_mem_nodes) append_unique_mem_spans(out_mem_spans, kv.second);
-    append_unique_mem_spans(out_mem_spans, st.capture_mem_ops);
-    for (const auto& kv : st.embedded_child_graphs) {
-        collect_graph_subtree_unlocked(kv.second, out_nodes, out_mem_spans, out_untrusted, visited);
-    }
-}
-
-void SandboxRuntime::destroy_graph_recursive_unlocked(uint64_t graph_handle,
-                                                      std::vector<std::pair<int, uint64_t>>& to_free_out,
-                                                      std::unordered_set<uint64_t>& visited) {
-    if (graph_handle == 0 || !visited.insert(graph_handle).second) return;
-    auto it = tracked_graphs_.find(graph_handle);
-    if (it == tracked_graphs_.end()) return;
-    TrackedGraphState doomed = std::move(it->second);
-    tracked_graphs_.erase(it);
-
-    for (const auto& kv : doomed.nodes) {
-        if (kv.second.owned_by_graph) release_graph_dctx_unlocked(kv.second.dctx, to_free_out);
-    }
-    for (const auto& n : doomed.capture_nodes) {
-        if (n.owned_by_graph) release_graph_dctx_unlocked(n.dctx, to_free_out);
-    }
-    for (uint64_t nh : doomed.owned_nodes) {
-        auto nit = node_to_graph_.find(nh);
-        if (nit != node_to_graph_.end() && nit->second == graph_handle) {
-            node_to_graph_.erase(nit);
-        }
-    }
-    for (const auto& kv : doomed.embedded_child_graphs) {
-        destroy_graph_recursive_unlocked(kv.second, to_free_out, visited);
-    }
-}
-
-void SandboxRuntime::drain_orphan_node_unlocked(uint64_t graph_handle,
-                                                uint64_t node_handle,
-                                                std::vector<std::pair<int, uint64_t>>& to_free_out) {
-    if (graph_handle == 0 || node_handle == 0) return;
-    bool changed = false;
-    auto& st = tracked_graphs_[graph_handle];
-
-    auto mit = orphan_node_mem_spans_.find(node_handle);
-    if (mit != orphan_node_mem_spans_.end()) {
-        st.mem_nodes[node_handle] = std::move(mit->second);
-        orphan_node_mem_spans_.erase(mit);
-        changed = true;
-    }
-    auto kit = orphan_node_kernels_.find(node_handle);
-    if (kit != orphan_node_kernels_.end()) {
-        auto prev = st.nodes.find(node_handle);
-        if (prev != st.nodes.end() && prev->second.owned_by_graph) {
-            release_graph_dctx_unlocked(prev->second.dctx, to_free_out);
-        }
-        st.nodes[node_handle] = std::move(kit->second);
-        orphan_node_kernels_.erase(kit);
-        changed = true;
-    }
-    if (orphan_untrusted_nodes_.erase(node_handle) > 0) {
-        st.has_untrusted_node = true;
-        changed = true;
-    }
-    auto eit = orphan_embedded_child_graphs_.find(node_handle);
-    if (eit != orphan_embedded_child_graphs_.end()) {
-        st.embedded_child_graphs[node_handle] = eit->second;
-        orphan_embedded_child_graphs_.erase(eit);
-        changed = true;
-    }
-    auto cit = orphan_node_children_.find(node_handle);
-    if (cit != orphan_node_children_.end()) {
-        const uint64_t child_gh = cit->second;
-        orphan_node_children_.erase(cit);
-        changed = true;
-        std::vector<TrackedGraphNode> sub_nodes;
-        std::vector<TrackedGraphMemSpan> sub_spans;
-        bool sub_untrusted = false;
-        std::unordered_set<uint64_t> visited;
-        collect_graph_subtree_unlocked(child_gh, sub_nodes, sub_spans, sub_untrusted, visited);
-        auto& parent = tracked_graphs_[graph_handle];
-        if (sub_untrusted) parent.has_untrusted_node = true;
-        parent.mem_nodes[node_handle] = std::move(sub_spans);
-        for (const auto& n : sub_nodes) {
-            if (n.owned_by_graph) retain_graph_dctx_unlocked(n.device, n.dctx);
-            parent.capture_nodes.push_back(n);
-        }
-    }
-    if (changed) update_orphan_mutation_count_unlocked();
-}
-
-void SandboxRuntime::register_node_owner_unlocked(uint64_t graph_handle,
-                                                  uint64_t node_handle,
-                                                  std::vector<std::pair<int, uint64_t>>& to_free_out) {
-    if (graph_handle == 0 || node_handle == 0) return;
-    auto old_it = node_to_graph_.find(node_handle);
-    if (old_it != node_to_graph_.end() && old_it->second != graph_handle) {
-        // Node handle was reused by CUDA across graphs after destruction: purge stale owner entry!
-        auto ogit = tracked_graphs_.find(old_it->second);
-        if (ogit != tracked_graphs_.end()) {
-            ogit->second.owned_nodes.erase(node_handle);
-            ogit->second.mem_nodes.erase(node_handle);
-            ogit->second.recorded_child_nodes.erase(node_handle);
-            auto onit = ogit->second.nodes.find(node_handle);
-            if (onit != ogit->second.nodes.end()) {
-                if (onit->second.owned_by_graph) release_graph_dctx_unlocked(onit->second.dctx, to_free_out);
-                ogit->second.nodes.erase(onit);
-            }
-            auto oeit = ogit->second.embedded_child_graphs.find(node_handle);
-            if (oeit != ogit->second.embedded_child_graphs.end()) {
-                uint64_t stale_emb = oeit->second;
-                ogit->second.embedded_child_graphs.erase(oeit);
-                std::unordered_set<uint64_t> visited;
-                destroy_graph_recursive_unlocked(stale_emb, to_free_out, visited);
-            }
-        }
-    }
-    node_to_graph_[node_handle] = graph_handle;
-    tracked_graphs_[graph_handle].owned_nodes.insert(node_handle);
-    drain_orphan_node_unlocked(graph_handle, node_handle, to_free_out);
-}
-
+// ============================================================================
+// CUDA Graph Delegates -> GraphTracker
+// ============================================================================
 void SandboxRuntime::record_graph_node_owner(uint64_t graph_handle, uint64_t node_handle) {
-    if (graph_handle == 0 || node_handle == 0) return;
-    std::vector<std::pair<int, uint64_t>> to_free;
-    {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        register_node_owner_unlocked(graph_handle, node_handle, to_free);
-    }
-    release_freed_graph_dctxs(to_free);
+    graph_tracker_->record_graph_node_owner(graph_handle, node_handle);
 }
 
 void SandboxRuntime::record_graph_clone_node_mapping(uint64_t cloned_graph_handle,
                                                      uint64_t orig_node_handle,
                                                      uint64_t cloned_node_handle) {
-    if (cloned_graph_handle == 0 || cloned_node_handle == 0) return;
-    std::vector<std::pair<int, uint64_t>> to_free;
-    {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        register_node_owner_unlocked(cloned_graph_handle, cloned_node_handle, to_free);
-        if (orig_node_handle != 0) {
-            auto& st = tracked_graphs_[cloned_graph_handle];
-            auto oit = st.cloned_orig_mem_nodes.find(orig_node_handle);
-            if (oit != st.cloned_orig_mem_nodes.end()) {
-                if (st.mem_nodes.find(cloned_node_handle) == st.mem_nodes.end()) {
-                    st.mem_nodes[cloned_node_handle] = std::move(oit->second);
-                }
-                st.cloned_orig_mem_nodes.erase(oit);
-            }
-        }
-    }
-    release_freed_graph_dctxs(to_free);
+    graph_tracker_->record_graph_clone_node_mapping(cloned_graph_handle, orig_node_handle, cloned_node_handle);
 }
 
 void SandboxRuntime::record_embedded_child_graph(uint64_t child_node_handle, uint64_t embedded_graph_handle) {
-    if (child_node_handle == 0 || embedded_graph_handle == 0) return;
-    std::lock_guard<std::mutex> lk(graph_mu_);
-    auto it = node_to_graph_.find(child_node_handle);
-    if (it != node_to_graph_.end()) {
-        tracked_graphs_[it->second].embedded_child_graphs[child_node_handle] = embedded_graph_handle;
-    } else {
-        orphan_embedded_child_graphs_[child_node_handle] = embedded_graph_handle;
-        update_orphan_mutation_count_unlocked();
-    }
+    graph_tracker_->record_embedded_child_graph(child_node_handle, embedded_graph_handle);
 }
 
 void SandboxRuntime::destroy_graph_node(uint64_t node_handle) {
-    if (node_handle == 0) return;
-    std::vector<std::pair<int, uint64_t>> to_free;
-    {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        bool orphan_changed = false;
-        if (orphan_node_mem_spans_.erase(node_handle) > 0) orphan_changed = true;
-        auto okit = orphan_node_kernels_.find(node_handle);
-        if (okit != orphan_node_kernels_.end()) {
-            if (okit->second.owned_by_graph) release_graph_dctx_unlocked(okit->second.dctx, to_free);
-            orphan_node_kernels_.erase(okit);
-            orphan_changed = true;
-        }
-        if (orphan_untrusted_nodes_.erase(node_handle) > 0) orphan_changed = true;
-        if (orphan_node_children_.erase(node_handle) > 0) orphan_changed = true;
-        auto oeit = orphan_embedded_child_graphs_.find(node_handle);
-        if (oeit != orphan_embedded_child_graphs_.end()) {
-            uint64_t emb_gh = oeit->second;
-            orphan_embedded_child_graphs_.erase(oeit);
-            orphan_changed = true;
-            std::unordered_set<uint64_t> visited;
-            destroy_graph_recursive_unlocked(emb_gh, to_free, visited);
-        }
-        if (orphan_changed) update_orphan_mutation_count_unlocked();
+    graph_tracker_->destroy_graph_node(node_handle);
+}
 
-        auto nit = node_to_graph_.find(node_handle);
-        if (nit != node_to_graph_.end()) {
-            uint64_t gh = nit->second;
-            node_to_graph_.erase(nit);
-            auto git = tracked_graphs_.find(gh);
-            if (git != tracked_graphs_.end()) {
-                auto& st = git->second;
-                st.owned_nodes.erase(node_handle);
-                st.recorded_child_nodes.erase(node_handle);
-                st.mem_nodes.erase(node_handle);
-                auto kit = st.nodes.find(node_handle);
-                if (kit != st.nodes.end()) {
-                    if (kit->second.owned_by_graph) release_graph_dctx_unlocked(kit->second.dctx, to_free);
-                    st.nodes.erase(kit);
-                }
-                auto eit = st.embedded_child_graphs.find(node_handle);
-                if (eit != st.embedded_child_graphs.end()) {
-                    uint64_t emb_gh = eit->second;
-                    st.embedded_child_graphs.erase(eit);
-                    std::unordered_set<uint64_t> visited;
-                    destroy_graph_recursive_unlocked(emb_gh, to_free, visited);
-                }
-            }
-        }
-    }
-    release_freed_graph_dctxs(to_free);
+bool SandboxRuntime::has_orphan_graph_node_mutations() const {
+    return graph_tracker_->has_orphan_graph_node_mutations();
 }
 
 void SandboxRuntime::sync_graph_node_owners(uint64_t graph_handle, const std::vector<uint64_t>& node_handles) {
-    if (graph_handle == 0 || node_handles.empty()) return;
-    std::vector<std::pair<int, uint64_t>> to_free;
-    {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        for (uint64_t nh : node_handles) {
-            if (nh != 0) register_node_owner_unlocked(graph_handle, nh, to_free);
-        }
-    }
-    release_freed_graph_dctxs(to_free);
+    graph_tracker_->sync_graph_node_owners(graph_handle, node_handles);
 }
 
 std::vector<uint64_t> SandboxRuntime::get_embedded_child_graphs(uint64_t graph_handle) const {
-    std::vector<uint64_t> out;
-    if (graph_handle == 0) return out;
-    std::lock_guard<std::mutex> lk(graph_mu_);
-    auto it = tracked_graphs_.find(graph_handle);
-    if (it == tracked_graphs_.end()) return out;
-    out.reserve(it->second.embedded_child_graphs.size());
-    for (const auto& kv : it->second.embedded_child_graphs) {
-        if (kv.second != 0) out.push_back(kv.second);
-    }
-    return out;
+    return graph_tracker_->get_embedded_child_graphs(graph_handle);
 }
 
 void SandboxRuntime::record_graph_kernel_node(uint64_t graph_handle,
@@ -2028,36 +1787,8 @@ void SandboxRuntime::record_graph_kernel_node(uint64_t graph_handle,
                                               bool owned_by_graph,
                                               uint32_t smem_bytes,
                                               uint32_t entry_static_smem_bytes) {
-    if (graph_handle == 0 || dctx == 0) return;
-    int dev = active_device();
-    uint64_t cur_epoch = 0;
-    {
-        std::lock_guard<std::mutex> lk(vmm_mu_);
-        auto it = arenas_by_dev_.find(dev);
-        if (it != arenas_by_dev_.end() && it->second) cur_epoch = it->second->regions_epoch();
-    }
-    const uint64_t cur_budget = session_cycle_budget_.load();
-    std::vector<std::pair<int, uint64_t>> to_free;
-    {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        if (node_handle != 0) {
-            register_node_owner_unlocked(graph_handle, node_handle, to_free);
-        }
-        auto& st = tracked_graphs_[graph_handle];
-        if (owned_by_graph) retain_graph_dctx_unlocked(dev, dctx);
-        TrackedGraphNode tn{dev, dctx, param_ptrs, owned_by_graph, smem_bytes, entry_static_smem_bytes,
-                            cur_epoch, cur_budget};
-        if (node_handle != 0) {
-            auto prev = st.nodes.find(node_handle);
-            if (prev != st.nodes.end() && prev->second.owned_by_graph) {
-                release_graph_dctx_unlocked(prev->second.dctx, to_free);
-            }
-            st.nodes[node_handle] = std::move(tn);
-        } else {
-            st.capture_nodes.push_back(std::move(tn));
-        }
-    }
-    release_freed_graph_dctxs(to_free);
+    graph_tracker_->record_graph_kernel_node(
+        graph_handle, node_handle, dctx, param_ptrs, owned_by_graph, smem_bytes, entry_static_smem_bytes);
 }
 
 void SandboxRuntime::update_graph_kernel_node(uint64_t node_handle,
@@ -2066,428 +1797,86 @@ void SandboxRuntime::update_graph_kernel_node(uint64_t node_handle,
                                               bool owned_by_graph,
                                               uint32_t smem_bytes,
                                               uint32_t entry_static_smem_bytes) {
-    if (node_handle == 0 || new_dctx == 0) return;
-    int dev = active_device();
-    uint64_t cur_epoch = 0;
-    {
-        std::lock_guard<std::mutex> lk(vmm_mu_);
-        auto it = arenas_by_dev_.find(dev);
-        if (it != arenas_by_dev_.end() && it->second) cur_epoch = it->second->regions_epoch();
-    }
-    const uint64_t cur_budget = session_cycle_budget_.load();
-    std::vector<std::pair<int, uint64_t>> to_free;
-    {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        if (owned_by_graph) retain_graph_dctx_unlocked(dev, new_dctx);
-        TrackedGraphNode tn{dev, new_dctx, param_ptrs, owned_by_graph,
-                            smem_bytes, entry_static_smem_bytes, cur_epoch, cur_budget};
-        auto git_map = node_to_graph_.find(node_handle);
-        if (git_map != node_to_graph_.end()) {
-            auto& st = tracked_graphs_[git_map->second];
-            auto nit = st.nodes.find(node_handle);
-            if (nit != st.nodes.end() && nit->second.owned_by_graph) {
-                release_graph_dctx_unlocked(nit->second.dctx, to_free);
-            }
-            st.nodes[node_handle] = std::move(tn);
-        } else {
-            // Node owner not yet observed (e.g. retrieved via GetEdges/GetDependencies) -> store orphan mutation!
-            auto oit = orphan_node_kernels_.find(node_handle);
-            if (oit != orphan_node_kernels_.end() && oit->second.owned_by_graph) {
-                release_graph_dctx_unlocked(oit->second.dctx, to_free);
-            }
-            orphan_node_kernels_[node_handle] = std::move(tn);
-            update_orphan_mutation_count_unlocked();
-        }
-    }
-    release_freed_graph_dctxs(to_free);
+    graph_tracker_->update_graph_kernel_node(
+        node_handle, new_dctx, param_ptrs, owned_by_graph, smem_bytes, entry_static_smem_bytes);
 }
 
 void SandboxRuntime::record_graph_mem_node(uint64_t graph_handle,
                                            uint64_t node_handle,
                                            const std::vector<TrackedGraphMemSpan>& spans) {
-    if (graph_handle == 0) return;
-    std::vector<std::pair<int, uint64_t>> to_free;
-    {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        if (node_handle != 0) {
-            register_node_owner_unlocked(graph_handle, node_handle, to_free);
-            std::vector<TrackedGraphMemSpan> dedup;
-            append_unique_mem_spans(dedup, spans);
-            tracked_graphs_[graph_handle].mem_nodes[node_handle] = std::move(dedup);
-        } else {
-            append_unique_mem_spans(tracked_graphs_[graph_handle].capture_mem_ops, spans);
-        }
-    }
-    release_freed_graph_dctxs(to_free);
+    graph_tracker_->record_graph_mem_node(graph_handle, node_handle, spans);
 }
 
 void SandboxRuntime::update_graph_mem_node(uint64_t node_handle,
                                            const std::vector<TrackedGraphMemSpan>& spans) {
-    if (node_handle == 0) return;
-    std::lock_guard<std::mutex> lk(graph_mu_);
-    std::vector<TrackedGraphMemSpan> dedup;
-    append_unique_mem_spans(dedup, spans);
-    auto git_map = node_to_graph_.find(node_handle);
-    if (git_map != node_to_graph_.end()) {
-        tracked_graphs_[git_map->second].mem_nodes[node_handle] = std::move(dedup);
-    } else {
-        orphan_node_mem_spans_[node_handle] = std::move(dedup);
-        update_orphan_mutation_count_unlocked();
-    }
+    graph_tracker_->update_graph_mem_node(node_handle, spans);
 }
 
 void SandboxRuntime::update_graph_exec_mem_node(uint64_t exec_handle,
                                                 uint64_t node_handle,
                                                 const std::vector<TrackedGraphMemSpan>& spans) {
-    if (exec_handle == 0) return;
-    std::lock_guard<std::mutex> lk(graph_mu_);
-    auto& st = tracked_graph_execs_[exec_handle];
-    if (node_handle != 0) {
-        std::vector<TrackedGraphMemSpan> dedup;
-        append_unique_mem_spans(dedup, spans);
-        st.mem_nodes[node_handle] = std::move(dedup);
-    } else {
-        append_unique_mem_spans(st.capture_mem_ops, spans);
-    }
+    graph_tracker_->update_graph_exec_mem_node(exec_handle, node_handle, spans);
 }
 
 void SandboxRuntime::record_stream_capture_mem_ops(uint64_t capture_id,
                                                    const std::vector<TrackedGraphMemSpan>& spans) {
-    if (capture_id == 0 || spans.empty()) return;
-    std::lock_guard<std::mutex> lk(graph_mu_);
-    append_unique_mem_spans(active_capture_mem_ops_[capture_id], spans);
+    graph_tracker_->record_stream_capture_mem_ops(capture_id, spans);
 }
 
 void SandboxRuntime::mark_graph_has_untrusted_node(uint64_t graph_handle) {
-    if (graph_handle == 0) return;
-    std::lock_guard<std::mutex> lk(graph_mu_);
-    tracked_graphs_[graph_handle].has_untrusted_node = true;
+    graph_tracker_->mark_graph_has_untrusted_node(graph_handle);
 }
 
 void SandboxRuntime::mark_graph_node_untrusted(uint64_t node_handle) {
-    if (node_handle == 0) return;
-    std::lock_guard<std::mutex> lk(graph_mu_);
-    auto git_map = node_to_graph_.find(node_handle);
-    if (git_map != node_to_graph_.end()) {
-        tracked_graphs_[git_map->second].has_untrusted_node = true;
-    } else {
-        orphan_untrusted_nodes_.insert(node_handle);
-        update_orphan_mutation_count_unlocked();
-    }
+    graph_tracker_->mark_graph_node_untrusted(node_handle);
 }
 
 void SandboxRuntime::mark_graph_exec_has_untrusted_node(uint64_t exec_handle) {
-    if (exec_handle == 0) return;
-    std::lock_guard<std::mutex> lk(graph_mu_);
-    tracked_graph_execs_[exec_handle].has_untrusted_node = true;
+    graph_tracker_->mark_graph_exec_has_untrusted_node(exec_handle);
 }
 
 void SandboxRuntime::mark_stream_capture_untrusted(uint64_t capture_id) {
-    if (capture_id == 0) return;
-    std::lock_guard<std::mutex> lk(graph_mu_);
-    active_capture_untrusted_.insert(capture_id);
+    graph_tracker_->mark_stream_capture_untrusted(capture_id);
 }
 
 bool SandboxRuntime::graph_exec_has_untrusted_node(uint64_t exec_handle) const {
-    if (exec_handle == 0) return false;
-    std::lock_guard<std::mutex> lk(graph_mu_);
-    auto it = tracked_graph_execs_.find(exec_handle);
-    return (it != tracked_graph_execs_.end() && it->second.has_untrusted_node);
+    return graph_tracker_->graph_exec_has_untrusted_node(exec_handle);
 }
 
 bool SandboxRuntime::validate_graph_exec_mem_ops(uint64_t exec_handle) {
-    if (exec_handle == 0 || !is_enabled() || session_active_.load() == 0) return true;
-    std::vector<TrackedGraphMemSpan> spans;
-    {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        auto it = tracked_graph_execs_.find(exec_handle);
-        if (it == tracked_graph_execs_.end()) return true;
-        for (const auto& kv : it->second.mem_nodes) {
-            append_unique_mem_spans(spans, kv.second);
-        }
-        for (const auto& kv : it->second.cloned_orig_mem_nodes) {
-            append_unique_mem_spans(spans, kv.second);
-        }
-        append_unique_mem_spans(spans, it->second.capture_mem_ops);
-    }
-    for (const auto& s : spans) {
-        if (s.bytes == 0) continue;
-        if (s.is_write) {
-            if (!validate_host_mem_write(s.addr, s.bytes)) return false;
-        } else {
-            if (!validate_host_mem_read(s.addr, s.bytes)) return false;
-        }
-    }
-    return true;
+    return graph_tracker_->validate_graph_exec_mem_ops(exec_handle);
 }
 
 void SandboxRuntime::record_graph_clone(uint64_t cloned_graph_handle, uint64_t src_graph_handle) {
-    if (cloned_graph_handle == 0 || src_graph_handle == 0 || cloned_graph_handle == src_graph_handle) return;
-    std::vector<std::pair<int, uint64_t>> to_free;
-    {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        std::unordered_set<uint64_t> destroy_visited;
-        destroy_graph_recursive_unlocked(cloned_graph_handle, to_free, destroy_visited);
-
-        auto sit = tracked_graphs_.find(src_graph_handle);
-        if (sit != tracked_graphs_.end()) {
-            // Cloned graph gets new CUgraphNode handles; preserve per-orig-node mem spans in
-            // cloned_orig_mem_nodes (so FindInClone + SetParams bad->clean clears old spans cleanly!)
-            // and recursively fold any live embedded child graphs into capture_nodes / capture_mem_ops.
-            TrackedGraphState cloned;
-            cloned.has_untrusted_node = sit->second.has_untrusted_node;
-            for (const auto& kv : sit->second.nodes) {
-                if (kv.second.owned_by_graph) retain_graph_dctx_unlocked(kv.second.device, kv.second.dctx);
-                cloned.capture_nodes.push_back(kv.second);
-            }
-            for (const auto& n : sit->second.capture_nodes) {
-                if (n.owned_by_graph) retain_graph_dctx_unlocked(n.device, n.dctx);
-                cloned.capture_nodes.push_back(n);
-            }
-            for (const auto& kv : sit->second.mem_nodes) {
-                std::vector<TrackedGraphMemSpan> dedup;
-                append_unique_mem_spans(dedup, kv.second);
-                cloned.cloned_orig_mem_nodes[kv.first] = std::move(dedup);
-            }
-            for (const auto& kv : sit->second.cloned_orig_mem_nodes) {
-                append_unique_mem_spans(cloned.capture_mem_ops, kv.second);
-            }
-            append_unique_mem_spans(cloned.capture_mem_ops, sit->second.capture_mem_ops);
-            for (const auto& kv : sit->second.embedded_child_graphs) {
-                std::vector<TrackedGraphNode> sub_nodes;
-                std::vector<TrackedGraphMemSpan> sub_spans;
-                bool sub_untrusted = false;
-                std::unordered_set<uint64_t> visited;
-                visited.insert(src_graph_handle);
-                collect_graph_subtree_unlocked(kv.second, sub_nodes, sub_spans, sub_untrusted, visited);
-                if (sub_untrusted) cloned.has_untrusted_node = true;
-                append_unique_mem_spans(cloned.capture_mem_ops, sub_spans);
-                for (const auto& n : sub_nodes) {
-                    if (n.owned_by_graph) retain_graph_dctx_unlocked(n.device, n.dctx);
-                    cloned.capture_nodes.push_back(n);
-                }
-            }
-            tracked_graphs_[cloned_graph_handle] = std::move(cloned);
-        }
-    }
-    release_freed_graph_dctxs(to_free);
+    graph_tracker_->record_graph_clone(cloned_graph_handle, src_graph_handle);
 }
 
 void SandboxRuntime::record_graph_child(uint64_t parent_graph_handle,
                                         uint64_t child_graph_handle,
                                         uint64_t child_node_handle) {
-    if (parent_graph_handle == 0 || child_graph_handle == 0) return;
-    std::vector<std::pair<int, uint64_t>> to_free;
-    {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        if (child_node_handle != 0) {
-            register_node_owner_unlocked(parent_graph_handle, child_node_handle, to_free);
-        }
-        std::vector<TrackedGraphNode> sub_nodes;
-        std::vector<TrackedGraphMemSpan> sub_spans;
-        bool sub_untrusted = false;
-        std::unordered_set<uint64_t> visited;
-        collect_graph_subtree_unlocked(child_graph_handle, sub_nodes, sub_spans, sub_untrusted, visited);
-        if (sub_nodes.empty() && sub_spans.empty() && !sub_untrusted) {
-            // Still ensure parent entry exists (already created by register_node_owner_unlocked if node != 0)
-        } else {
-            auto& parent = tracked_graphs_[parent_graph_handle];
-            if (sub_untrusted) parent.has_untrusted_node = true;
-            if (child_node_handle != 0) {
-                parent.mem_nodes[child_node_handle] = std::move(sub_spans);
-            } else {
-                append_unique_mem_spans(parent.capture_mem_ops, sub_spans);
-            }
-            if (child_node_handle == 0 || parent.recorded_child_nodes.insert(child_node_handle).second) {
-                for (const auto& n : sub_nodes) {
-                    if (n.owned_by_graph) retain_graph_dctx_unlocked(n.device, n.dctx);
-                    parent.capture_nodes.push_back(n);
-                }
-            }
-        }
-    }
-    release_freed_graph_dctxs(to_free);
+    graph_tracker_->record_graph_child(parent_graph_handle, child_graph_handle, child_node_handle);
 }
 
 void SandboxRuntime::record_graph_node_child(uint64_t node_handle, uint64_t child_graph_handle) {
-    if (node_handle == 0 || child_graph_handle == 0) return;
-    std::vector<std::pair<int, uint64_t>> to_free;
-    {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        auto git_map = node_to_graph_.find(node_handle);
-        if (git_map == node_to_graph_.end()) {
-            orphan_node_children_[node_handle] = child_graph_handle;
-            update_orphan_mutation_count_unlocked();
-            return;
-        }
-        auto pit = tracked_graphs_.find(git_map->second);
-        if (pit == tracked_graphs_.end()) return;
-        std::vector<TrackedGraphNode> sub_nodes;
-        std::vector<TrackedGraphMemSpan> sub_spans;
-        bool sub_untrusted = false;
-        std::unordered_set<uint64_t> visited;
-        collect_graph_subtree_unlocked(child_graph_handle, sub_nodes, sub_spans, sub_untrusted, visited);
-        auto& parent = pit->second;
-        // If ChildGraphNodeGetGraph previously returned an embedded handle for this node, clear its
-        // superseded spans/nodes before applying the replacement child graph's state.
-        auto eit = parent.embedded_child_graphs.find(node_handle);
-        if (eit != parent.embedded_child_graphs.end() && eit->second != child_graph_handle) {
-            std::unordered_set<uint64_t> dvis;
-            destroy_graph_recursive_unlocked(eit->second, to_free, dvis);
-        }
-        if (sub_untrusted) parent.has_untrusted_node = true;
-        if (sub_spans.empty()) {
-            parent.mem_nodes.erase(node_handle);
-        } else {
-            parent.mem_nodes[node_handle] = std::move(sub_spans);
-        }
-        for (const auto& n : sub_nodes) {
-            if (n.owned_by_graph) retain_graph_dctx_unlocked(n.device, n.dctx);
-            parent.capture_nodes.push_back(n);
-        }
-    }
-    release_freed_graph_dctxs(to_free);
+    graph_tracker_->record_graph_node_child(node_handle, child_graph_handle);
 }
 
 void SandboxRuntime::record_graph_exec_child(uint64_t exec_handle,
                                              uint64_t child_graph_handle,
                                              uint64_t child_node_handle) {
-    if (exec_handle == 0 || child_graph_handle == 0) return;
-    std::lock_guard<std::mutex> lk(graph_mu_);
-    std::vector<TrackedGraphNode> sub_nodes;
-    std::vector<TrackedGraphMemSpan> sub_spans;
-    bool sub_untrusted = false;
-    std::unordered_set<uint64_t> visited;
-    collect_graph_subtree_unlocked(child_graph_handle, sub_nodes, sub_spans, sub_untrusted, visited);
-    auto& parent = tracked_graph_execs_[exec_handle];
-    if (sub_untrusted) parent.has_untrusted_node = true;
-    if (child_node_handle != 0) {
-        if (sub_spans.empty()) parent.mem_nodes.erase(child_node_handle);
-        else parent.mem_nodes[child_node_handle] = std::move(sub_spans);
-    } else {
-        append_unique_mem_spans(parent.capture_mem_ops, sub_spans);
-    }
-    for (const auto& n : sub_nodes) {
-        if (n.owned_by_graph) retain_graph_dctx_unlocked(n.device, n.dctx);
-        parent.capture_nodes.push_back(n);
-    }
+    graph_tracker_->record_graph_exec_child(exec_handle, child_graph_handle, child_node_handle);
 }
 
 void SandboxRuntime::record_stream_capture_begin(uint64_t capture_id) {
-    if (capture_id == 0) return;
-    std::lock_guard<std::mutex> lk(graph_mu_);
-    // H4 fix: register active capture_id immediately at BeginCapture so has_live_graphs()
-    // stays true throughout the entire BeginCapture -> EndCapture window, even before any
-    // custom kernel node is captured (blocking concurrent peer-stream VMM reclamation).
-    (void)active_captures_[capture_id];
+    graph_tracker_->record_stream_capture_begin(capture_id);
 }
 
 void SandboxRuntime::bind_stream_capture_to_graph(uint64_t capture_id, uint64_t graph_handle) {
-    if (capture_id == 0) return;
-    std::vector<std::pair<int, uint64_t>> to_free;
-    {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        // H4 fix: Always register EVERY captured graph_handle in tracked_graphs_ even when
-        // no custom kernel nodes were captured (e.g. pure PyTorch/cuBLAS or skip_ctx_io), so
-        // has_live_graphs() remains true across the EndCapture -> Instantiate window!
-        if (graph_handle != 0) {
-            (void)tracked_graphs_[graph_handle];
-        }
-        const bool had_untrusted = (active_capture_untrusted_.erase(capture_id) > 0);
-        if (had_untrusted && graph_handle != 0) {
-            tracked_graphs_[graph_handle].has_untrusted_node = true;
-        }
-        auto mit = active_capture_mem_ops_.find(capture_id);
-        if (mit != active_capture_mem_ops_.end()) {
-            if (graph_handle != 0) {
-                append_unique_mem_spans(tracked_graphs_[graph_handle].capture_mem_ops, mit->second);
-            }
-            active_capture_mem_ops_.erase(mit);
-        }
-        auto it = active_captures_.find(capture_id);
-        if (it != active_captures_.end()) {
-            if (graph_handle == 0) {
-                for (const auto& n : it->second) {
-                    if (n.owned_by_graph) release_graph_dctx_unlocked(n.dctx, to_free);
-                }
-            } else {
-                auto& st = tracked_graphs_[graph_handle];
-                for (auto& n : it->second) {
-                    st.capture_nodes.push_back(std::move(n));
-                }
-            }
-            active_captures_.erase(it);
-        }
-    }
-    release_freed_graph_dctxs(to_free);
+    graph_tracker_->bind_stream_capture_to_graph(capture_id, graph_handle);
 }
 
 void SandboxRuntime::record_graph_instantiate(uint64_t exec_handle, uint64_t graph_handle) {
-    if (exec_handle == 0 || graph_handle == 0) return;
-    // Drain pending audits for any prior exec_handle state (e.g. cuGraphExecUpdate) before releasing old slots!
-    std::unordered_set<uint64_t> old_dctxs;
-    {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        auto old_it = tracked_graph_execs_.find(exec_handle);
-        if (old_it != tracked_graph_execs_.end()) {
-            for (const auto& kv : old_it->second.nodes) {
-                if (kv.second.dctx != 0) old_dctxs.insert(kv.second.dctx);
-            }
-            for (const auto& n : old_it->second.capture_nodes) {
-                if (n.dctx != 0) old_dctxs.insert(n.dctx);
-            }
-        }
-    }
-    drain_pending_audits_for_dctxs(old_dctxs);
-
-    std::vector<std::pair<int, uint64_t>> to_free;
-    {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        auto old_it = tracked_graph_execs_.find(exec_handle);
-        if (old_it != tracked_graph_execs_.end()) {
-            for (const auto& kv : old_it->second.nodes) {
-                if (kv.second.owned_by_graph) release_graph_dctx_unlocked(kv.second.dctx, to_free);
-            }
-            for (const auto& n : old_it->second.capture_nodes) {
-                if (n.owned_by_graph) release_graph_dctx_unlocked(n.dctx, to_free);
-            }
-            tracked_graph_execs_.erase(old_it);
-        }
-        auto git = tracked_graphs_.find(graph_handle);
-        if (git != tracked_graphs_.end()) {
-            TrackedGraphState cloned = git->second;
-            for (const auto& kv : cloned.nodes) {
-                if (kv.second.owned_by_graph) retain_graph_dctx_unlocked(kv.second.device, kv.second.dctx);
-            }
-            for (const auto& n : cloned.capture_nodes) {
-                if (n.owned_by_graph) retain_graph_dctx_unlocked(n.device, n.dctx);
-            }
-            // Fold live embedded child graphs (obtained via ChildGraphNodeGetGraph & mutated before instantiate!)
-            for (const auto& kv : git->second.embedded_child_graphs) {
-                std::vector<TrackedGraphNode> sub_nodes;
-                std::vector<TrackedGraphMemSpan> sub_spans;
-                bool sub_untrusted = false;
-                std::unordered_set<uint64_t> visited;
-                visited.insert(graph_handle);
-                collect_graph_subtree_unlocked(kv.second, sub_nodes, sub_spans, sub_untrusted, visited);
-                if (sub_untrusted) cloned.has_untrusted_node = true;
-                append_unique_mem_spans(cloned.mem_nodes[kv.first], sub_spans);
-                for (const auto& n : sub_nodes) {
-                    if (n.owned_by_graph) retain_graph_dctx_unlocked(n.device, n.dctx);
-                    cloned.capture_nodes.push_back(n);
-                }
-            }
-            cloned.owned_nodes.clear();
-            cloned.embedded_child_graphs.clear();
-            tracked_graph_execs_[exec_handle] = std::move(cloned);
-        } else {
-            // SEC-H5: Always track live CUgraphExec handles even if the graph had no custom
-            // kernel nodes (e.g., pure PyTorch/cuBLAS graph with captured VMM frees), so
-            // has_live_graphs() prevents premature VMM reclamation until cuGraphExecDestroy.
-            tracked_graph_execs_[exec_handle] = TrackedGraphState{};
-        }
-    }
-    release_freed_graph_dctxs(to_free);
+    graph_tracker_->record_graph_instantiate(exec_handle, graph_handle);
 }
 
 void SandboxRuntime::update_graph_exec_kernel_node(uint64_t exec_handle,
@@ -2497,261 +1886,28 @@ void SandboxRuntime::update_graph_exec_kernel_node(uint64_t exec_handle,
                                                    bool owned_by_graph,
                                                    uint32_t smem_bytes,
                                                    uint32_t entry_static_smem_bytes) {
-    if (exec_handle == 0 || node_handle == 0 || new_dctx == 0) return;
-    // Drain any in-flight audits referencing this node's prior dctx BEFORE releasing it!
-    std::unordered_set<uint64_t> old_dctxs;
-    {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        auto eit = tracked_graph_execs_.find(exec_handle);
-        if (eit != tracked_graph_execs_.end()) {
-            auto nit = eit->second.nodes.find(node_handle);
-            if (nit != eit->second.nodes.end() && nit->second.dctx != 0) {
-                old_dctxs.insert(nit->second.dctx);
-            }
-        }
-    }
-    drain_pending_audits_for_dctxs(old_dctxs);
-
-    int dev = active_device();
-    uint64_t cur_epoch = 0;
-    {
-        std::lock_guard<std::mutex> lk(vmm_mu_);
-        auto it = arenas_by_dev_.find(dev);
-        if (it != arenas_by_dev_.end() && it->second) cur_epoch = it->second->regions_epoch();
-    }
-    const uint64_t cur_budget = session_cycle_budget_.load();
-    std::vector<std::pair<int, uint64_t>> to_free;
-    {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        auto& st = tracked_graph_execs_[exec_handle];
-        if (owned_by_graph) retain_graph_dctx_unlocked(dev, new_dctx);
-        auto nit = st.nodes.find(node_handle);
-        if (nit != st.nodes.end() && nit->second.owned_by_graph) {
-            release_graph_dctx_unlocked(nit->second.dctx, to_free);
-        }
-        st.nodes[node_handle] = TrackedGraphNode{dev, new_dctx, param_ptrs, owned_by_graph,
-                                                 smem_bytes, entry_static_smem_bytes, cur_epoch, cur_budget};
-    }
-    release_freed_graph_dctxs(to_free);
+    graph_tracker_->update_graph_exec_kernel_node(
+        exec_handle, node_handle, new_dctx, param_ptrs, owned_by_graph, smem_bytes, entry_static_smem_bytes);
 }
 
 void SandboxRuntime::prepare_graph_exec_launch(uint64_t exec_handle, void* stream) {
-    if (exec_handle == 0) return;
-    // Launching a graph exec into a capturing stream records it into the parent graph rather than
-    // executing immediately; do NOT synchronize context or inject extra ctx writes during capture!
-    if (stream != nullptr && driver_->is_stream_capturing(stream)) return;
-    // R1 P1-1: Lazily unmap any drained RO slab RW aliases before launching a CUDA Graph exec (~1 ns atomic fast-path when 0).
-    {
-        std::lock_guard<std::mutex> lk(vmm_mu_);
-        for (auto& kv : arenas_by_dev_) {
-            if (kv.second) {
-                kv.second->unmap_drained_ro_rw_aliases();
-            }
-        }
-    }
-    std::vector<TrackedGraphNode> nodes_snap;
-    std::unordered_set<uint64_t> dctx_set;
-    {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        auto it = tracked_graph_execs_.find(exec_handle);
-        if (it == tracked_graph_execs_.end()) return;
-        for (const auto& kv : it->second.nodes) {
-            if (kv.second.dctx != 0) {
-                nodes_snap.push_back(kv.second);
-                dctx_set.insert(kv.second.dctx);
-            }
-        }
-        for (const auto& n : it->second.capture_nodes) {
-            if (n.dctx != 0) {
-                nodes_snap.push_back(n);
-                dctx_set.insert(n.dctx);
-            }
-        }
-    }
-    if (nodes_snap.empty()) return;
-    // Drain any prior unaudited launch of this graph exec so replay N+1 never overwrites launch N's fault header!
-    drain_pending_audits_for_dctxs(dctx_set);
-
-    // Soundness (W1.6 cross-session / post-permission-change replay):
-    // If VmmArena's regions_epoch or session_cycle_budget changed since a graph node's dctx was last
-    // uploaded (e.g. a buffer was freed, reallocated as RO/REF, or locked via set_permissions),
-    // refresh the full KernelGuardCtx with the LIVE region table & param_bounds before launching!
-    // When unchanged (fast repeated replays), only reset the 64B fault/timer header.
-    const uint64_t cur_budget = session_cycle_budget_.load();
-    std::unordered_map<uint64_t, std::pair<uint64_t, uint64_t>> refreshed_meta;
-    std::unordered_set<uint64_t> seen_dctx;
-    for (const auto& n : nodes_snap) {
-        if (!seen_dctx.insert(n.dctx).second) continue;
-        bool need_full_refresh = false;
-        uint64_t cur_epoch = 0;
-        {
-            std::lock_guard<std::mutex> lk(vmm_mu_);
-            auto it = arenas_by_dev_.find(n.device);
-            if (it != arenas_by_dev_.end() && it->second) {
-                cur_epoch = it->second->regions_epoch();
-                if (n.uploaded_regions_epoch == 0 || cur_epoch != n.uploaded_regions_epoch ||
-                    cur_budget != n.uploaded_cycle_budget) {
-                    need_full_refresh = true;
-                    auto cs = it->second->cached_sorted_regions_ptr();
-                    KernelGuardCtx hctx{};
-                    assemble_guard_ctx_from_sorted(
-                        hctx,
-                        cs->table,
-                        cs->ref_base,
-                        cs->ref_end,
-                        LaunchPolicy{cur_budget, KG_DEFAULT_STRIDE_MASK},
-                        n.smem_bytes,
-                        n.param_ptrs.empty() ? nullptr : n.param_ptrs.data(),
-                        n.param_ptrs.size());
-                    hctx.entry_static_smem_bytes = n.entry_static_smem_bytes;
-                    try {
-                        it->second->invalidate_ctx_slot_cache(n.dctx);
-                        it->second->upload_ctx(n.dctx, hctx, stream, /*force_graph_pin=*/true);
-                        refreshed_meta[n.dctx] = {cur_epoch, cur_budget};
-                    } catch (...) {
-                    }
-                }
-            }
-        }
-        if (!need_full_refresh) {
-            try {
-                driver_->memset_d8(n.dctx, 0, 64, stream);
-            } catch (...) {
-            }
-        }
-    }
-    if (!refreshed_meta.empty()) {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        auto it = tracked_graph_execs_.find(exec_handle);
-        if (it != tracked_graph_execs_.end()) {
-            for (auto& kv : it->second.nodes) {
-                auto rit = refreshed_meta.find(kv.second.dctx);
-                if (rit != refreshed_meta.end()) {
-                    kv.second.uploaded_regions_epoch = rit->second.first;
-                    kv.second.uploaded_cycle_budget = rit->second.second;
-                }
-            }
-            for (auto& n : it->second.capture_nodes) {
-                auto rit = refreshed_meta.find(n.dctx);
-                if (rit != refreshed_meta.end()) {
-                    n.uploaded_regions_epoch = rit->second.first;
-                    n.uploaded_cycle_budget = rit->second.second;
-                }
-            }
-        }
-    }
+    graph_tracker_->prepare_graph_exec_launch(exec_handle, stream);
 }
 
 void SandboxRuntime::audit_graph_exec_launch(uint64_t exec_handle, void* stream) {
-    if (exec_handle == 0) return;
-    const bool is_capturing = (stream != nullptr && is_enabled() && driver_->is_stream_capturing(stream));
-    if (!is_capturing && !session_active()) return;
-    std::vector<TrackedGraphNode> nodes_snap;
-    std::vector<TrackedGraphMemSpan> mem_spans_snap;
-    bool has_untrusted = false;
-    {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        auto it = tracked_graph_execs_.find(exec_handle);
-        if (it == tracked_graph_execs_.end()) return;
-        has_untrusted = it->second.has_untrusted_node;
-        for (const auto& kv : it->second.nodes) {
-            if (kv.second.dctx != 0) nodes_snap.push_back(kv.second);
-        }
-        for (const auto& n : it->second.capture_nodes) {
-            if (n.dctx != 0) nodes_snap.push_back(n);
-        }
-        if (is_capturing) {
-            for (const auto& kv : it->second.mem_nodes) {
-                append_unique_mem_spans(mem_spans_snap, kv.second);
-            }
-            for (const auto& kv : it->second.cloned_orig_mem_nodes) {
-                append_unique_mem_spans(mem_spans_snap, kv.second);
-            }
-            append_unique_mem_spans(mem_spans_snap, it->second.capture_mem_ops);
-        }
-    }
-    if (is_capturing) {
-        // Launching a graph into a capturing stream records it into the parent graph rather than
-        // executing immediately; propagate kernel nodes, mem spans, and untrusted bit to the capture!
-        const uint64_t cap_id = driver_->stream_capture_id(stream);
-        if (cap_id != 0) {
-            if (has_untrusted) mark_stream_capture_untrusted(cap_id);
-            if (!mem_spans_snap.empty()) record_stream_capture_mem_ops(cap_id, mem_spans_snap);
-            for (const auto& n : nodes_snap) {
-                record_stream_capture_dctx(cap_id, n.device, n.dctx, n.param_ptrs,
-                                           n.smem_bytes, n.entry_static_smem_bytes,
-                                           n.uploaded_regions_epoch, n.uploaded_cycle_budget);
-            }
-        }
-        return;
-    }
-    if (nodes_snap.empty()) return;
-    for (const auto& n : nodes_snap) {
-        uint64_t done_ev = acquire_audit_event();
-        if (done_ev != 0) {
-            try { driver_->event_record(done_ev, stream); } catch (...) { release_audit_event(done_ev); done_ev = 0; }
-        }
-        size_t pending_sz = 0;
-        size_t win = 4;
-        {
-            std::lock_guard<std::mutex> lk(sess_mu_);
-            sess_pending_audits_.push_back(PendingLaunchAudit{n.device, n.dctx, done_ev, monotonic_now_ns(), n.param_ptrs});
-            pending_sz = sess_pending_audits_.size();
-            win = sess_audit_window_;
-        }
-        if (pending_sz >= 480) {
-            driver_->synchronize_context();
-            drain_pending_audits_synced();
-        } else if (pending_sz >= win) {
-            probe_pending_audits(true);
-        }
-    }
+    graph_tracker_->audit_graph_exec_launch(exec_handle, stream);
 }
 
 void SandboxRuntime::destroy_graph(uint64_t graph_handle) {
-    if (graph_handle == 0) return;
-    std::vector<std::pair<int, uint64_t>> to_free;
-    {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        std::unordered_set<uint64_t> visited;
-        destroy_graph_recursive_unlocked(graph_handle, to_free, visited);
-    }
-    release_freed_graph_dctxs(to_free);
+    graph_tracker_->destroy_graph(graph_handle);
 }
 
 void SandboxRuntime::destroy_graph_exec(uint64_t exec_handle) {
-    if (exec_handle == 0) return;
-    // Drain any pending audits referencing this exec's dctx slots BEFORE releasing the slots!
-    std::unordered_set<uint64_t> exec_dctxs;
-    {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        auto it = tracked_graph_execs_.find(exec_handle);
-        if (it == tracked_graph_execs_.end()) return;
-        for (const auto& kv : it->second.nodes) exec_dctxs.insert(kv.second.dctx);
-        for (const auto& n : it->second.capture_nodes) exec_dctxs.insert(n.dctx);
-    }
-    drain_pending_audits_for_dctxs(exec_dctxs);
-    std::vector<std::pair<int, uint64_t>> to_free;
-    {
-        std::lock_guard<std::mutex> lk(graph_mu_);
-        auto it = tracked_graph_execs_.find(exec_handle);
-        if (it == tracked_graph_execs_.end()) return;
-        for (const auto& kv : it->second.nodes) {
-            if (kv.second.owned_by_graph) release_graph_dctx_unlocked(kv.second.dctx, to_free);
-        }
-        for (const auto& n : it->second.capture_nodes) {
-            if (n.owned_by_graph) release_graph_dctx_unlocked(n.dctx, to_free);
-        }
-        tracked_graph_execs_.erase(it);
-    }
-    release_freed_graph_dctxs(to_free);
+    graph_tracker_->destroy_graph_exec(exec_handle);
 }
 
 void SandboxRuntime::release_orphan_graph_dctx(uint64_t dctx) {
-    if (dctx == 0) return;
-    int dev = active_device();
-    std::vector<std::pair<int, uint64_t>> to_free = {{dev, dctx}};
-    release_freed_graph_dctxs(to_free);
+    graph_tracker_->release_orphan_graph_dctx(dctx);
 }
 
 void SandboxRuntime::pinned_graph_slot_counts(size_t& out_ctx_slots, size_t& out_region_slots) {

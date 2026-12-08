@@ -11,6 +11,7 @@ python/kernelguard/_kernelguard_cpp*.so
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.hypothesis/
 *.egg-info/
 
 # Local transient tool packages & legacy backups
