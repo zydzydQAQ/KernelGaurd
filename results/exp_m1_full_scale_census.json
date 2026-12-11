@@ -94,6 +94,8 @@
     "total_wrong_output_no_mem_fault": 769,
     "total_python_runtime_error": 1272,
     "total_fatal_sticky_error": 286,
+    "total_gpu_fatal_sticky_error": 281,
+    "fatal_sticky_error_breakdown_note": "286 total_fatal_sticky_error = 281 GPU fatal sticky errors + 5 out-of-scope host-CPU SIGSEGV crashes",
     "total_hang_timeout": 52,
     "total_silent_canary_corruption": 38,
     "total_false_safe_silent_corruption": 4,

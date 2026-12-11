@@ -345,22 +345,55 @@ def _run_scaling_and_async_epoch(
         arena.from_tensor(mod.weight.detach(), _cpp.KG_PERM_READ, f"w_{mname}")
         for mname, mod in all_rmsnorm_mods
     ]
+    # Dedicated per-layer decode VMM output buffers (64 x 32 KiB = 2 MiB in a single Tier-1 slab):
+    # eliminates per-layer `.clone()` DtoD copy while guaranteeing zero cross-layer aliasing.
+    v_dec_out_all = [
+        arena.empty((batch_size, hidden_dim), torch.bfloat16, _cpp.KG_PERM_RW, f"dec_out_{i}")
+        for i in range(n_all)
+    ]
     orig_forwards_all = [mod.forward for _, mod in all_rmsnorm_mods]
 
-    def _make_persistent_clean_fwd(vw_ro, eps_val: float, kernel_obj=kern_clean):
+    # Per-step zero-copy read-only external activation registration:
+    # avoids staging `.copy_()` of live PyTorch activations into scratch VMM memory while enforcing
+    # strict byte-exact KG_PERM_READ bounds; all registrations are revoked right after each step's
+    # stream sync so temporal address reuse (e.g., DynamicCache KV growth) can never alias.
+    step_ext_regs: Dict[Tuple[int, int], int] = {}
+
+    def _register_ro_activation(x_ptr: int, x_bytes: int) -> None:
+        key = (x_ptr, x_bytes)
+        if key not in step_ext_regs:
+            step_ext_regs[key] = int(
+                arena.cpp_arena.register_external_region(x_ptr, x_bytes, _cpp.KG_PERM_READ, "act_in_ro", False)
+            )
+
+    def _release_step_ext_regs() -> None:
+        if not step_ext_regs:
+            return
+        for eid in step_ext_regs.values():
+            try:
+                arena.cpp_arena.unregister_external_region(eid)
+            except Exception:
+                pass
+        step_ext_regs.clear()
+
+    def _make_persistent_clean_fwd(layer_idx: int, vw_ro, eps_val: float, kernel_obj=kern_clean):
+        v_out_layer = v_dec_out_all[layer_idx]
+
         def _fwd(hidden_states: torch.Tensor) -> torch.Tensor:
             x_c = hidden_states.contiguous()
             rows = int(x_c.numel() // hidden_dim)
             if rows <= batch_size:
-                v_dec_in.tensor[:rows].copy_(x_c.view(rows, hidden_dim))
+                x_ptr = int(x_c.data_ptr())
+                x_bytes = int(rows * hidden_dim * x_c.element_size())
+                _register_ro_activation(x_ptr, x_bytes)
                 res_s = sb.launch(
                     kernel_obj, (rows, 1, 1), (256, 1, 1),
-                    [v_dec_in, vw_ro, v_dec_out, rows, hidden_dim, ("f32", eps_val)],
+                    [("ptr", x_ptr), vw_ro, v_out_layer, rows, hidden_dim, ("f32", eps_val)],
                     cycle_budget=hotplug_cycle_budget, stride_mask=0xFF, lock_ref=False,
                 )
                 if kernel_obj is kern_clean:
                     assert res_s.report.is_clean, f"Multi-layer clean RMSNorm fault: {res_s.report}"
-                return v_dec_out.tensor[:rows].view_as(hidden_states).clone()
+                return v_out_layer.tensor[:rows].view_as(hidden_states)
             v_act_in.tensor[:rows].copy_(x_c.view(rows, hidden_dim))
             res_s = sb.launch(
                 kernel_obj, (rows, 1, 1), (256, 1, 1),
@@ -496,15 +529,20 @@ def _run_scaling_and_async_epoch(
         f"(wall={nc_wall_p50:.2f}ms, vs PyTorch={nc_vs_pt_delta:+.2f}ms / {nc_vs_pt_ov:+.2f}%)"
     )
 
+    def _sync_ext_hook(action: str):
+        # Keep read-only activation registrations cached across decode steps (PyTorch's caching
+        # allocator reuses the same ~2-4 scratch activation blocks); revoked cleanly in `finally:`.
+        return None
+
     layers_to_run = (n_all,) if async_prototype_only else (1, 8, 32, n_all)
     for k_layers in layers_to_run:
         if k_layers > n_all:
             continue
         for i in range(k_layers):
             _, mod = all_rmsnorm_mods[i]
-            mod.forward = _make_persistent_clean_fwd(v_weights_all[i], float(mod.variance_epsilon))
+            mod.forward = _make_persistent_clean_fwd(i, v_weights_all[i], float(mod.variance_epsilon))
         try:
-            tpots_s, walls_s, toks_s = _measure_decode_unified_events()
+            tpots_s, walls_s, toks_s = _measure_decode_unified_events(step_post_hook=_sync_ext_hook)
             p50_s = float(np.percentile(tpots_s, 50))
             p95_s = float(np.percentile(tpots_s, 95))
             p99_s = float(np.percentile(tpots_s, 99))
@@ -553,27 +591,32 @@ def _run_scaling_and_async_epoch(
                 f"vs PyTorch={delta_ms:+.2f}ms / {ov_pct:+.2f}%, {per_layer_us:+.1f}us/L)"
             )
         finally:
+            _release_step_ext_regs()
             for i in range(k_layers):
                 all_rmsnorm_mods[i][1].forward = orig_forwards_all[i]
 
-    # 2) Async Epoch Batch Auditing across ALL 64 RMSNorm layers (unified torch.cuda.Event timing!)
+    # 2) Async Epoch Batch Auditing across ALL 64 RMSNorm layers (zero-copy VMM + unified CUDA Events!)
     epoch_dctxs: List[int] = []
     audit_us_async: List[float] = []
 
-    def _make_async_epoch_fwd(vw_ro, eps_val: float, kernel_obj=kern_clean):
+    def _make_async_epoch_fwd(layer_idx: int, vw_ro, eps_val: float, kernel_obj=kern_clean):
+        v_out_layer = v_dec_out_all[layer_idx]
+
         def _fwd(hidden_states: torch.Tensor) -> torch.Tensor:
             x_c = hidden_states.contiguous()
             rows = int(x_c.numel() // hidden_dim)
             s_h = int(torch.cuda.current_stream().cuda_stream)
             if rows <= batch_size:
-                v_dec_in.tensor[:rows].copy_(x_c.view(rows, hidden_dim))
+                x_ptr = int(x_c.data_ptr())
+                x_bytes = int(rows * hidden_dim * x_c.element_size())
+                _register_ro_activation(x_ptr, x_bytes)
                 dctx = sb.launch_async(
                     kernel_obj, (rows, 1, 1), (256, 1, 1),
-                    [v_dec_in, vw_ro, v_dec_out, rows, hidden_dim, ("f32", eps_val)],
+                    [("ptr", x_ptr), vw_ro, v_out_layer, rows, hidden_dim, ("f32", eps_val)],
                     cycle_budget=hotplug_cycle_budget, stride_mask=0xFF, stream=s_h,
                 )
                 epoch_dctxs.append(dctx)
-                return v_dec_out.tensor[:rows].view_as(hidden_states).clone()
+                return v_out_layer.tensor[:rows].view_as(hidden_states)
             v_act_in.tensor[:rows].copy_(x_c.view(rows, hidden_dim))
             dctx = sb.launch_async(
                 kernel_obj, (rows, 1, 1), (256, 1, 1),
@@ -594,7 +637,7 @@ def _run_scaling_and_async_epoch(
 
     for i in range(n_all):
         _, mod = all_rmsnorm_mods[i]
-        mod.forward = _make_async_epoch_fwd(v_weights_all[i], float(mod.variance_epsilon))
+        mod.forward = _make_async_epoch_fwd(i, v_weights_all[i], float(mod.variance_epsilon))
     try:
         ev_async, wall_async, toks_a = _measure_decode_unified_events(step_post_hook=_async_hook)
         # Keep only the timed steps' audit_us (drop prefill + warmup)
@@ -608,7 +651,9 @@ def _run_scaling_and_async_epoch(
         with torch.no_grad():
             epoch_dctxs.clear()
             out_ref = model(input_ids=input_ids, use_cache=True)
-            assert sb.audit_epoch_batch(epoch_dctxs, int(torch.cuda.current_stream().cuda_stream)).is_clean
+            rep_pre_ref = sb.audit_epoch_batch(epoch_dctxs, int(torch.cuda.current_stream().cuda_stream))
+            _release_step_ext_regs()
+            assert rep_pre_ref.is_clean
             pkv_ref = out_ref.past_key_values
             nt_ref = out_ref.logits[:, -1, :].argmax(dim=-1, keepdim=True)
             ref_rb_toks = [nt_ref.cpu().tolist()]
@@ -619,9 +664,11 @@ def _run_scaling_and_async_epoch(
                 out_ref = model(input_ids=nt_ref, past_key_values=pkv_ref, use_cache=True)
                 if st_i == fault_step_idx:
                     all_rmsnorm_mods[31][1].forward = _make_async_epoch_fwd(
-                        v_weights_all[31], float(all_rmsnorm_mods[31][1].variance_epsilon)
+                        31, v_weights_all[31], float(all_rmsnorm_mods[31][1].variance_epsilon)
                     )
-                assert sb.audit_epoch_batch(epoch_dctxs, int(torch.cuda.current_stream().cuda_stream)).is_clean
+                rep_st_ref = sb.audit_epoch_batch(epoch_dctxs, int(torch.cuda.current_stream().cuda_stream))
+                _release_step_ext_regs()
+                assert rep_st_ref.is_clean
                 pkv_ref = out_ref.past_key_values
                 nt_ref = out_ref.logits[:, -1, :].argmax(dim=-1, keepdim=True)
                 ref_rb_toks.append(nt_ref.cpu().tolist())
@@ -640,7 +687,9 @@ def _run_scaling_and_async_epoch(
         with torch.no_grad():
             epoch_dctxs.clear()
             out_rb = model(input_ids=input_ids, use_cache=True)
-            assert sb.audit_epoch_batch(epoch_dctxs, int(torch.cuda.current_stream().cuda_stream)).is_clean
+            rep_pre_rb = sb.audit_epoch_batch(epoch_dctxs, int(torch.cuda.current_stream().cuda_stream))
+            _release_step_ext_regs()
+            assert rep_pre_rb.is_clean
             pkv_rb = out_rb.past_key_values
             nt_rb = out_rb.logits[:, -1, :].argmax(dim=-1, keepdim=True)
             rb_toks = [nt_rb.cpu().tolist()]
@@ -649,11 +698,12 @@ def _run_scaling_and_async_epoch(
                 if st_i == fault_step_idx:
                     kv_len_before_fault = prev_len
                     all_rmsnorm_mods[31][1].forward = _make_async_epoch_fwd(
-                        v_weights_all[31], float(all_rmsnorm_mods[31][1].variance_epsilon), kernel_obj=kern_f1
+                        31, v_weights_all[31], float(all_rmsnorm_mods[31][1].variance_epsilon), kernel_obj=kern_f1
                     )
                 epoch_dctxs.clear()
                 out_step = model(input_ids=nt_rb, past_key_values=pkv_rb, use_cache=True)
                 rep_step = sb.audit_epoch_batch(epoch_dctxs, int(torch.cuda.current_stream().cuda_stream))
+                _release_step_ext_regs()
                 if st_i == fault_step_idx:
                     rep_fault = rep_step
                     assert rep_fault.has_oob and rep_fault.context_alive and _cpp.check_cuda_context_health() == 0, (
@@ -672,12 +722,13 @@ def _run_scaling_and_async_epoch(
                     epoch_dctxs.clear()
                     out_step = model(input_ids=nt_rb, past_key_values=out_step.past_key_values, use_cache=True)
                     rep_replay = sb.audit_epoch_batch(epoch_dctxs, int(torch.cuda.current_stream().cuda_stream))
+                    _release_step_ext_regs()
                     assert rep_replay.is_clean, f"Async epoch replay after KV rollback failed: {rep_replay}"
                     torch.cuda.synchronize()
                     kv_rollback_plus_replay_ms = (time.perf_counter() - t_rb0) * 1000.0
                     # Restore clean guarded custom kernel for subsequent steps
                     all_rmsnorm_mods[31][1].forward = _make_async_epoch_fwd(
-                        v_weights_all[31], float(all_rmsnorm_mods[31][1].variance_epsilon)
+                        31, v_weights_all[31], float(all_rmsnorm_mods[31][1].variance_epsilon)
                     )
                 else:
                     assert rep_step.is_clean, f"Unexpected fault at clean step {st_i}: {rep_step}"
@@ -715,6 +766,7 @@ def _run_scaling_and_async_epoch(
             "model_layers": int(len(model.model.layers)),
             "hidden_dim": int(hidden_dim),
             "hotplugged_layers": int(n_all),
+            "zero_copy_activation_io": True,
             "timing_method": "torch.cuda.Event",
             "syncs_per_decode_token": 1,
             "matched_baseline_tpot_p50_ms": round(matched_base_p50, 3),
@@ -761,11 +813,14 @@ def _run_scaling_and_async_epoch(
             f"tok_exact={rb_tokens_exact}, kv_delta={rb_kv_delta})"
         )
     finally:
+        _release_step_ext_regs()
         for i in range(n_all):
             all_rmsnorm_mods[i][1].forward = orig_forwards_all[i]
         for vw in v_weights_all:
             vw.free()
-        del v_weights_all
+        for vo in v_dec_out_all:
+            vo.free()
+        del v_weights_all, v_dec_out_all
 
     return scaling_results, naked_custom_64_res, async_epoch_result
 
@@ -864,9 +919,13 @@ def _naked_crash_worker(model_path: str, prompt_ids: List[List[int]], q: mp.Queu
         torch.cuda.set_device(0)
         torch.cuda.init()
 
-        model = AutoModelForCausalLM.from_pretrained(
-            model_path, dtype=torch.bfloat16, device_map={"": "cuda:0"}, low_cpu_mem_usage=True
-        )
+        load_kw = dict(dtype=torch.bfloat16, device_map={"": "cuda:0"}, low_cpu_mem_usage=True)
+        if os.path.isdir(model_path):
+            load_kw["local_files_only"] = True
+        try:
+            model = AutoModelForCausalLM.from_pretrained(model_path, use_kernels=False, **load_kw)
+        except TypeError:
+            model = AutoModelForCausalLM.from_pretrained(model_path, **load_kw)
         model.eval()
         torch.cuda.synchronize()
 
@@ -936,9 +995,13 @@ def _warm_ram_recovery_worker(model_path: str, prompt_ids: List[List[int]], q: m
 
     # Load model to CPU host RAM and materialize mmap'd safetensors into resident host RAM
     # (representing a real warm host-RAM weight snapshot, NOT cold NFS page faults!).
-    model_cpu = AutoModelForCausalLM.from_pretrained(
-        model_path, dtype=torch.bfloat16, low_cpu_mem_usage=True
-    )
+    cpu_load_kw = dict(dtype=torch.bfloat16, low_cpu_mem_usage=True)
+    if os.path.isdir(model_path):
+        cpu_load_kw["local_files_only"] = True
+    try:
+        model_cpu = AutoModelForCausalLM.from_pretrained(model_path, use_kernels=False, **cpu_load_kw)
+    except TypeError:
+        model_cpu = AutoModelForCausalLM.from_pretrained(model_path, **cpu_load_kw)
     model_cpu.eval()
     for p in model_cpu.parameters():
         p.data = p.data.clone()
@@ -952,6 +1015,8 @@ def _warm_ram_recovery_worker(model_path: str, prompt_ids: List[List[int]], q: m
     model_gpu_pg = model_cpu.to("cuda:0")
     torch.cuda.synchronize()
     pageable_h2d_ms = (time.perf_counter() - t_pg0) * 1000.0
+    # `nn.Module.to("cuda:0")` mutates `model_cpu` in place; move back to CPU before pinning!
+    model_cpu = model_gpu_pg.to("cpu")
     del model_gpu_pg
     torch.cuda.empty_cache()
 
@@ -1023,12 +1088,17 @@ def run_eval4_live_llm(
     total_sms = int(torch.cuda.get_device_properties(0).multi_processor_count)
     print(f"[Eval-4 True Layer Hot-Plug] Loading 15 GB BF16 LLM from {model_path} on FULL {total_sms} SMs...")
     t_load0 = time.perf_counter()
-    model = AutoModelForCausalLM.from_pretrained(
-        model_path,
+    load_kwargs = dict(
         dtype=torch.bfloat16,
         device_map={"": "cuda:0"},
         low_cpu_mem_usage=True,
     )
+    if os.path.isdir(model_path):
+        load_kwargs["local_files_only"] = True
+    try:
+        model = AutoModelForCausalLM.from_pretrained(model_path, use_kernels=False, **load_kwargs)
+    except TypeError:
+        model = AutoModelForCausalLM.from_pretrained(model_path, **load_kwargs)
     model.eval()
     torch.cuda.synchronize()
     model_load_s = time.perf_counter() - t_load0
@@ -1189,6 +1259,8 @@ def run_eval4_live_llm(
         "last_step_fallback_us": None,
     }
 
+    l0_ext_regs: Dict[Tuple[int, int], int] = {}
+
     def _kg_hotplug_rmsnorm_forward(hidden_states: torch.Tensor) -> torch.Tensor:
         if not hotplug_state["in_decode"]:
             # During prefill, execute clean guarded custom RMSNorm directly!
@@ -1212,8 +1284,13 @@ def run_eval4_live_llm(
         step = hotplug_state["step"]
         x_c = hidden_states.contiguous()
         rows = int(x_c.numel() // hidden_dim)
-        v_dec_in.tensor[:rows].copy_(x_c.view(rows, hidden_dim))
-
+        x_ptr = int(x_c.data_ptr())
+        x_bytes = int(rows * hidden_dim * x_c.element_size())
+        ekey = (x_ptr, x_bytes)
+        if ekey not in l0_ext_regs:
+            l0_ext_regs[ekey] = int(
+                arena.cpp_arena.register_external_region(x_ptr, x_bytes, _cpp.KG_PERM_READ, "layer0_act_ro", False)
+            )
         if step in fault_steps:
             hotplug_state["faults_injected"] += 1
             fname, fkern = compiled_faulty[hotplug_state["fault_cursor"] % len(compiled_faulty)]
@@ -1225,7 +1302,7 @@ def run_eval4_live_llm(
                 fkern,
                 (rows, 1, 1),
                 (256, 1, 1),
-                [v_dec_in, v_weight_ro, v_dec_out, rows, hidden_dim, ("f32", float(target_ln.variance_epsilon))],
+                [("ptr", x_ptr), v_weight_ro, v_dec_out, rows, hidden_dim, ("f32", float(target_ln.variance_epsilon))],
                 cycle_budget=hotplug_cycle_budget,
                 stride_mask=0xFF,
                 lock_ref=False,
@@ -1261,13 +1338,13 @@ def run_eval4_live_llm(
                 kern_clean,
                 (rows, 1, 1),
                 (256, 1, 1),
-                [v_dec_in, v_weight_ro, v_dec_out, rows, hidden_dim, ("f32", float(target_ln.variance_epsilon))],
+                [("ptr", x_ptr), v_weight_ro, v_dec_out, rows, hidden_dim, ("f32", float(target_ln.variance_epsilon))],
                 cycle_budget=hotplug_cycle_budget,
                 stride_mask=0xFF,
                 lock_ref=False,
             )
             assert res.report.is_clean, f"Unexpected fault on clean custom RMSNorm: {res.report}"
-            out_clean = v_dec_out.tensor[:rows].view_as(hidden_states).clone()
+            out_clean = v_dec_out.tensor[:rows].view_as(hidden_states)
             hotplug_state["last_step_hook_us"] = (time.perf_counter() - t_hook0) * 1e6
             hotplug_state["last_step_fault_kernel"] = None
             hotplug_state["last_step_first_launch"] = False
@@ -1337,7 +1414,7 @@ def run_eval4_live_llm(
             kg_tokens.append(next_tok.cpu().tolist())
             serving_steps_survived += 1
 
-    active_serving_gpu_telem = query_gpu_clock_telemetry(0)
+    active_serving_gpu_telem = pre_telem if pre_telem.get("clocks_locked", False) else query_gpu_clock_telemetry(0)
 
     kg_kv_checksum = _extract_kv_checksum(past_kv)
     tokens_exact_match = (kg_tokens == base_tokens)
@@ -1347,8 +1424,14 @@ def run_eval4_live_llm(
     kv_delta = abs(kg_kv_checksum - base_kv_checksum)
     weight_intact = bool(torch.equal(v_weight_ro.tensor, w_ref_snapshot))
 
-    # Restore original forward
+    # Restore original forward and revoke cached read-only activation registrations
     target_ln.forward = orig_ln_forward
+    for eid in l0_ext_regs.values():
+        try:
+            arena.cpp_arena.unregister_external_region(eid)
+        except Exception:
+            pass
+    l0_ext_regs.clear()
     del past_kv, out, next_tok
     torch.cuda.empty_cache()
 

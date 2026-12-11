@@ -114,6 +114,12 @@ def _aggregate_triton_sace(st_list: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     ds = sum(int(s.get("dynamic_scan_checks", 0)) for s in st_list)
     tb = sum(int(s.get("total_barriers", 0)) for s in st_list)
     sb = sum(int(s.get("soft_barriers_rewritten", 0)) for s in st_list)
+    gf_npb = sum(int(s.get("global_fail_non_param_base", 0)) for s in st_list)
+    gf_nai = sum(int(s.get("global_fail_non_affine_index", 0)) for s in st_list)
+    gf_mbg = sum(int(s.get("global_fail_missing_bound_guard", 0)) for s in st_list)
+    gf_s32 = sum(int(s.get("global_fail_s32_overflow", 0)) for s in st_list)
+    gf_aln = sum(int(s.get("global_fail_alignment", 0)) for s in st_list)
+    gf_oth = sum(int(s.get("global_fail_other", 0)) for s in st_list)
     return {
         "total_global_mem_ops": tg,
         "total_shared_mem_ops": ts,
@@ -126,6 +132,12 @@ def _aggregate_triton_sace(st_list: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         "dynamic_scan_checks": ds,
         "total_barriers": tb,
         "soft_barriers_rewritten": sb,
+        "global_fail_non_param_base": gf_npb,
+        "global_fail_non_affine_index": gf_nai,
+        "global_fail_missing_bound_guard": gf_mbg,
+        "global_fail_s32_overflow": gf_s32,
+        "global_fail_alignment": gf_aln,
+        "global_fail_other": gf_oth,
         "global_sace_ratio": round((ea + ec) / tg, 4) if tg > 0 else None,
         "shared_sace_ratio": round(es / ts, 4) if ts > 0 else None,
         "zero_dynamic_checks_and_soft_barriers": (df == 0 and ds == 0 and sb == 0),
@@ -412,26 +424,9 @@ def _cmd_overhead_cdf(argv: Sequence[str]) -> int:
                 torch.cuda.synchronize()
                 adaptive_budget = _compute_adaptive_budget((time.perf_counter() - t_n0) * 1000.0)
 
-                os.environ["TRITON_CACHE_DIR"] = os.path.join(base_td, "wo")
-                autotune_state["mode"] = "replay"
-                ns_wo: Dict[str, Any] = {}
-                with ModelNewSandboxSession(
-                    cycle_budget=adaptive_budget, write_only=True, enable_sace=True, manage_vmm_alloc=False
-                ) as s_wo0:
-                    tracker.exec(raw, ns_wo)
-                    torch.manual_seed(42)
-                    torch.cuda.manual_seed_all(42)
-                    out_wo = ns_wo[fn_name]()
-                    torch.cuda.synchronize()
-                if not s_wo0.result.is_clean:
-                    raise RuntimeError(f"WO warmup fault: {s_wo0.result.fault_names}")
-                wo_allclose = nested_allclose(out_ref, out_wo, allow_matching_nonfinite=True)
-                if not wo_allclose:
-                    raise RuntimeError("WO numerical mismatch vs naked")
-                del out_wo
-                ns_wo.pop("result_gold", None)
-                gc.collect()
-
+                # Run KG-Full safety check BEFORE WO and BEFORE numerical allclose so upstream
+                # read-OOB bugs (e.g., chunk_bwd_dqkg, chunk_gla_simple) are faithfully classified
+                # as `sandbox_fault` rather than silently misclassified as `WO numerical mismatch`.
                 os.environ["TRITON_CACHE_DIR"] = os.path.join(base_td, "full")
                 autotune_state["mode"] = "replay"
                 ns_full: Dict[str, Any] = {}
@@ -448,12 +443,32 @@ def _cmd_overhead_cdf(argv: Sequence[str]) -> int:
                 full_allclose = nested_allclose(out_ref, out_full, allow_matching_nonfinite=True)
                 if not full_allclose:
                     raise RuntimeError("Full numerical mismatch vs naked")
-                del out_ref, out_full
+                del out_full
                 ns_full.pop("result_gold", None)
                 gc.collect()
                 sace_stats = s_full.result.triton_stats
                 if not sace_stats:
                     raise RuntimeError("No Triton kernels compiled")
+
+                os.environ["TRITON_CACHE_DIR"] = os.path.join(base_td, "wo")
+                autotune_state["mode"] = "replay"
+                ns_wo: Dict[str, Any] = {}
+                with ModelNewSandboxSession(
+                    cycle_budget=adaptive_budget, write_only=True, enable_sace=True, manage_vmm_alloc=False
+                ) as s_wo0:
+                    tracker.exec(raw, ns_wo)
+                    torch.manual_seed(42)
+                    torch.cuda.manual_seed_all(42)
+                    out_wo = ns_wo[fn_name]()
+                    torch.cuda.synchronize()
+                if not s_wo0.result.is_clean:
+                    raise RuntimeError(f"WO warmup fault: {s_wo0.result.fault_names}")
+                wo_allclose = nested_allclose(out_ref, out_wo, allow_matching_nonfinite=True)
+                if not wo_allclose:
+                    raise RuntimeError("WO numerical mismatch vs naked")
+                del out_ref, out_wo
+                ns_wo.pop("result_gold", None)
+                gc.collect()
                 autotune_state["mode"] = "off"
 
                 def run_n() -> None:
@@ -532,18 +547,6 @@ def _cmd_overhead_cdf(argv: Sequence[str]) -> int:
                     torch.cuda.synchronize()
                     adaptive_budget = _compute_adaptive_budget((time.perf_counter() - t_n0) * 1000.0)
 
-                    with ModelNewSandboxSession(
-                        cycle_budget=adaptive_budget, write_only=True, enable_sace=True, manage_vmm_alloc=False
-                    ) as s_wo0:
-                        with torch.no_grad():
-                            out_wo = model(*inputs)
-                    if not s_wo0.result.is_clean:
-                        raise RuntimeError(f"WO warmup fault: {s_wo0.result.fault_names}")
-                    wo_allclose = nested_allclose(out_ref, out_wo, allow_matching_nonfinite=True)
-                    if not wo_allclose:
-                        raise RuntimeError("WO numerical mismatch vs naked")
-                    del out_wo
-
                     last_cuda_stats: Dict[str, Any] = {}
                     with ModelNewSandboxSession(
                         cycle_budget=adaptive_budget, write_only=False, enable_sace=True, manage_vmm_alloc=False
@@ -557,7 +560,19 @@ def _cmd_overhead_cdf(argv: Sequence[str]) -> int:
                         raise RuntimeError("Full numerical mismatch vs naked")
                     if s_f0.result.cuda_stats and s_f0.result.cuda_stats.get("total_global_mem_ops", 0) > 0:
                         last_cuda_stats = s_f0.result.cuda_stats
-                    del out_ref, out_f
+                    del out_f
+
+                    with ModelNewSandboxSession(
+                        cycle_budget=adaptive_budget, write_only=True, enable_sace=True, manage_vmm_alloc=False
+                    ) as s_wo0:
+                        with torch.no_grad():
+                            out_wo = model(*inputs)
+                    if not s_wo0.result.is_clean:
+                        raise RuntimeError(f"WO warmup fault: {s_wo0.result.fault_names}")
+                    wo_allclose = nested_allclose(out_ref, out_wo, allow_matching_nonfinite=True)
+                    if not wo_allclose:
+                        raise RuntimeError("WO numerical mismatch vs naked")
+                    del out_ref, out_wo
 
                     def run_n() -> None:
                         bridge.set_enabled(False)
@@ -622,27 +637,6 @@ def _cmd_overhead_cdf(argv: Sequence[str]) -> int:
                     torch.cuda.synchronize()
                     adaptive_budget = _compute_adaptive_budget((time.perf_counter() - t_n0) * 1000.0)
 
-                    os.environ["TRITON_CACHE_DIR"] = os.path.join(base_td, "wo")
-                    autotune_state["mode"] = "replay"
-                    ns_wo = {}
-                    with ModelNewSandboxSession(
-                        cycle_budget=adaptive_budget, write_only=True, enable_sace=True, manage_vmm_alloc=False
-                    ) as s_wo0:
-                        tracker.exec(code, ns_wo)
-                        m_wo = ns_wo["ModelNew"](*init_in).cuda().eval()
-                        try:
-                            m_wo.load_state_dict(sd_ref, strict=False)
-                        except Exception:
-                            pass
-                        with torch.no_grad():
-                            out_wo = m_wo(*inputs)
-                    if not s_wo0.result.is_clean:
-                        raise RuntimeError(f"WO warmup fault: {s_wo0.result.fault_names}")
-                    wo_allclose = nested_allclose(out_ref, out_wo, allow_matching_nonfinite=True)
-                    if not wo_allclose:
-                        raise RuntimeError("WO numerical mismatch vs naked")
-                    del out_wo
-
                     os.environ["TRITON_CACHE_DIR"] = os.path.join(base_td, "full")
                     autotune_state["mode"] = "replay"
                     ns_f: Dict[str, Any] = {}
@@ -662,7 +656,28 @@ def _cmd_overhead_cdf(argv: Sequence[str]) -> int:
                     full_allclose = nested_allclose(out_ref, out_f, allow_matching_nonfinite=True)
                     if not full_allclose:
                         raise RuntimeError("Full numerical mismatch vs naked")
-                    del out_ref, out_f
+                    del out_f
+
+                    os.environ["TRITON_CACHE_DIR"] = os.path.join(base_td, "wo")
+                    autotune_state["mode"] = "replay"
+                    ns_wo = {}
+                    with ModelNewSandboxSession(
+                        cycle_budget=adaptive_budget, write_only=True, enable_sace=True, manage_vmm_alloc=False
+                    ) as s_wo0:
+                        tracker.exec(code, ns_wo)
+                        m_wo = ns_wo["ModelNew"](*init_in).cuda().eval()
+                        try:
+                            m_wo.load_state_dict(sd_ref, strict=False)
+                        except Exception:
+                            pass
+                        with torch.no_grad():
+                            out_wo = m_wo(*inputs)
+                    if not s_wo0.result.is_clean:
+                        raise RuntimeError(f"WO warmup fault: {s_wo0.result.fault_names}")
+                    wo_allclose = nested_allclose(out_ref, out_wo, allow_matching_nonfinite=True)
+                    if not wo_allclose:
+                        raise RuntimeError("WO numerical mismatch vs naked")
+                    del out_ref, out_wo
                     autotune_state["mode"] = "off"
 
                     def run_n() -> None:

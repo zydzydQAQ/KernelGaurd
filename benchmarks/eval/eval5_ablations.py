@@ -56,8 +56,9 @@ def stabilize_gpu_clocks(ms: float = 100.0):
 
 
 def bench_vmm_handle_caching(trials: int = 100) -> Dict[str, float]:
-    # 1) No caching: fresh cuMemCreate + cuMemRelease every cycle
+    # 1) No caching: fresh cuMemCreate + cuMemAddressReserve + cuMemMap + unmap + release every cycle
     a_cold = VmmSandboxArena(device_id=0, enable_handle_caching=False, prewarm_granules=0)
+    a_cold.cpp_arena.set_tier2_va_pool_enabled(False)
     cold_us = []
     with _gc_paused():
         for _ in range(trials):
@@ -68,8 +69,28 @@ def bench_vmm_handle_caching(trials: int = 100) -> Dict[str, float]:
     a_cold.free_all()
     del a_cold
 
-    # 2) Handle caching enabled (prewarmed)
+    # 2) Handle caching ONLY (Tier-2 VA Block Pool OFF): physical handles cached, VA unmapped/remapped per cycle
+    a_honly = VmmSandboxArena(device_id=0, enable_handle_caching=True, prewarm_granules=8)
+    a_honly.cpp_arena.set_tier2_va_pool_enabled(False)
+    for _ in range(5):
+        v = a_honly.empty((1024 * 1024,), torch.float32, _cpp.KG_PERM_RW, "tmp")
+        v.free()
+    honly_us = []
+    with _gc_paused():
+        for _ in range(trials):
+            t0 = time.perf_counter()
+            v = a_honly.empty((1024 * 1024,), torch.float32, _cpp.KG_PERM_RW, "tmp")
+            v.free()
+            honly_us.append((time.perf_counter() - t0) * 1e6)
+    a_honly.free_all()
+    del a_honly
+
+    # 3) Handle caching + Tier-2 VA Block Pool ON (full steady-state warm mapped VA reuse)
     a_hot = VmmSandboxArena(device_id=0, enable_handle_caching=True, prewarm_granules=8)
+    a_hot.cpp_arena.set_tier2_va_pool_enabled(True)
+    for _ in range(5):
+        v = a_hot.empty((1024 * 1024,), torch.float32, _cpp.KG_PERM_RW, "tmp")
+        v.free()
     hot_us = []
     with _gc_paused():
         for _ in range(trials):
@@ -78,7 +99,7 @@ def bench_vmm_handle_caching(trials: int = 100) -> Dict[str, float]:
             v.free()
             hot_us.append((time.perf_counter() - t0) * 1e6)
 
-    # 3) Protect toggle latency (PROT_NONE <-> PROT_READ for ref_output)
+    # 4) Protect toggle latency (PROT_NONE <-> PROT_READ for ref_output)
     vref = a_hot.empty((1024 * 1024,), torch.float32, _cpp.KG_PERM_READ, "ref", is_ref_ground_truth=True)
     prot_us = []
     with _gc_paused():
@@ -91,10 +112,16 @@ def bench_vmm_handle_caching(trials: int = 100) -> Dict[str, float]:
     del vref, a_hot
     gc.collect()
 
+    med_cold = float(np.median(cold_us))
+    med_honly = float(np.median(honly_us))
+    med_hot = float(np.median(hot_us))
     return {
-        "vmm_cold_alloc_free_median_us": round(float(np.median(cold_us)), 2),
-        "vmm_cached_alloc_free_median_us": round(float(np.median(hot_us)), 2),
-        "vmm_caching_speedup_x": round(float(np.median(cold_us)) / max(float(np.median(hot_us)), 0.1), 2),
+        "vmm_cold_alloc_free_median_us": round(med_cold, 2),
+        "vmm_handle_only_alloc_free_median_us": round(med_honly, 2),
+        "vmm_cached_alloc_free_median_us": round(med_hot, 2),
+        "vmm_handle_only_speedup_x": round(med_cold / max(med_honly, 0.1), 2),
+        "vmm_tier2_va_pool_speedup_x": round(med_honly / max(med_hot, 0.1), 2),
+        "vmm_caching_speedup_x": round(med_cold / max(med_hot, 0.1), 2),
         "vmm_ref_lock_unlock_median_us": round(float(np.median(prot_us)), 2),
     }
 
@@ -309,14 +336,14 @@ def bench_vmm_slab_vs_dedicated(
 
 
 def bench_vmm_async_reclamation_and_e2e() -> Dict[str, Any]:
-    """Measure PyTorch VMM pluggable allocator E2E wall-clock & CUevent async in-session reclamation."""
+    """Measure PyTorch VMM pluggable allocator E2E wall-clock, CUevent async reclamation, and Tier-2 VA Pool ON/OFF."""
     import os
     import sys
 
     sub_code = r'''
-import json, os, sys, time, torch
+import json, os, sys, time, numpy as np, torch
 mode = sys.argv[1]
-use_vmm = (mode == "vmm_async")
+use_vmm = (mode in ("vmm_async", "vmm_no_va_pool"))
 if use_vmm:
     from kernelguard.modelnew_sandbox import install_pluggable_vmm_allocator, set_vmm_alloc_mode
     install_pluggable_vmm_allocator()
@@ -324,64 +351,101 @@ if use_vmm:
 torch.cuda.set_device(0)
 torch.cuda.init()
 
-# 1) Out-of-session 200-step alloc+compute+free loop (4 MiB tensors)
+# Thorough warmup covering BOTH mul_() kernel JIT and allocator pools (eliminates cold-start inversion!)
 x_ref = torch.ones((1024 * 1024,), dtype=torch.float32, device="cuda")
-for _ in range(10):
-    t = torch.empty_like(x_ref); t.copy_(x_ref); del t
-torch.cuda.synchronize()
-t0 = time.perf_counter()
-for _ in range(200):
+for _ in range(25):
     t = torch.empty_like(x_ref)
+    t.copy_(x_ref)
     t.mul_(2.0)
     del t
 torch.cuda.synchronize()
-out_of_sess_ms = (time.perf_counter() - t0) * 1000.0
 
-# 2) Simulated pre-fix synchronous-free baseline (synchronize per free)
-t0 = time.perf_counter()
-for _ in range(200):
-    t = torch.empty_like(x_ref)
-    t.mul_(2.0)
-    del t
+# 1) & 2) Symmetric ABBA multi-trial (5 rounds) of Async Free vs Sync-Per-Free (200x 4 MiB)
+def _run_async_loop():
     torch.cuda.synchronize()
-sync_free_ms = (time.perf_counter() - t0) * 1000.0
+    t0 = time.perf_counter()
+    for _ in range(200):
+        t = torch.empty_like(x_ref)
+        t.mul_(2.0)
+        del t
+    torch.cuda.synchronize()
+    return (time.perf_counter() - t0) * 1000.0
 
-# 3) In-session 60x 64 MiB (= 3.84 GiB cumulative!) bounded VRAM stress test
-in_sess_ms = None
+def _run_sync_loop():
+    torch.cuda.synchronize()
+    t0 = time.perf_counter()
+    for _ in range(200):
+        t = torch.empty_like(x_ref)
+        t.mul_(2.0)
+        del t
+        torch.cuda.synchronize()
+    return (time.perf_counter() - t0) * 1000.0
+
+async_samples, sync_samples = [], []
+for r in range(5):
+    if r % 2 == 0:
+        async_samples.append(_run_async_loop())
+        sync_samples.append(_run_sync_loop())
+    else:
+        sync_samples.append(_run_sync_loop())
+        async_samples.append(_run_async_loop())
+out_of_sess_ms = float(np.median(async_samples))
+sync_free_ms = float(np.median(sync_samples))
+
+# 3) In-session 60x 64 MiB (= 3.84 GiB cumulative!) bounded VRAM stress test (3-trial median after 1 warmup)
+in_sess_samples = []
 peak_vram_mb = None
 if use_vmm:
     from kernelguard.modelnew_sandbox import ModelNewSandboxSession
-    base_free, total_b = torch.cuda.mem_get_info(0)
-    min_free = base_free
-    t0 = time.perf_counter()
+    # Warmup fill_() kernel & 64 MiB slot once
     with ModelNewSandboxSession(write_only=False):
+        buf = torch.empty((16 * 1024 * 1024,), dtype=torch.float32, device="cuda")
+        buf.fill_(1.0)
+        del buf
+    torch.cuda.synchronize()
+    for ti in range(3):
+        base_free, _ = torch.cuda.mem_get_info(0)
+        min_free = base_free
+        t0 = time.perf_counter()
+        with ModelNewSandboxSession(write_only=False):
+            for _ in range(60):
+                buf = torch.empty((16 * 1024 * 1024,), dtype=torch.float32, device="cuda")
+                buf.fill_(1.0)
+                if ti == 0:
+                    f_now, _ = torch.cuda.mem_get_info(0)
+                    if f_now < min_free:
+                        min_free = f_now
+                del buf
+        torch.cuda.synchronize()
+        in_sess_samples.append((time.perf_counter() - t0) * 1000.0)
+        if ti == 0:
+            peak_vram_mb = round(max(0.0, (base_free - min_free) / (1024 ** 2)), 2)
+else:
+    buf = torch.empty((16 * 1024 * 1024,), dtype=torch.float32, device="cuda")
+    buf.fill_(1.0)
+    del buf
+    torch.cuda.synchronize()
+    for ti in range(3):
+        base_free, _ = torch.cuda.mem_get_info(0)
+        min_free = base_free
+        t0 = time.perf_counter()
         for _ in range(60):
             buf = torch.empty((16 * 1024 * 1024,), dtype=torch.float32, device="cuda")
             buf.fill_(1.0)
-            f_now, _ = torch.cuda.mem_get_info(0)
-            if f_now < min_free:
-                min_free = f_now
+            if ti == 0:
+                f_now, _ = torch.cuda.mem_get_info(0)
+                if f_now < min_free:
+                    min_free = f_now
             del buf
-    torch.cuda.synchronize()
-    in_sess_ms = (time.perf_counter() - t0) * 1000.0
-    peak_vram_mb = round((base_free - min_free) / (1024 ** 2), 2)
-else:
-    base_free, _ = torch.cuda.mem_get_info(0)
-    min_free = base_free
-    t0 = time.perf_counter()
-    for _ in range(60):
-        buf = torch.empty((16 * 1024 * 1024,), dtype=torch.float32, device="cuda")
-        buf.fill_(1.0)
-        f_now, _ = torch.cuda.mem_get_info(0)
-        if f_now < min_free:
-            min_free = f_now
-        del buf
-    torch.cuda.synchronize()
-    in_sess_ms = (time.perf_counter() - t0) * 1000.0
-    peak_vram_mb = round((base_free - min_free) / (1024 ** 2), 2)
+        torch.cuda.synchronize()
+        in_sess_samples.append((time.perf_counter() - t0) * 1000.0)
+        if ti == 0:
+            peak_vram_mb = round(max(0.0, (base_free - min_free) / (1024 ** 2)), 2)
+in_sess_ms = float(np.median(in_sess_samples))
 
 print("JSON_RESULT:" + json.dumps({
     "mode": mode,
+    "tier2_va_pool_enabled": (mode != "vmm_no_va_pool"),
     "out_of_sess_200x4mb_ms": round(out_of_sess_ms, 3),
     "sync_per_free_200x4mb_ms": round(sync_free_ms, 3),
     "in_sess_60x64mb_ms": round(in_sess_ms, 3),
@@ -391,11 +455,15 @@ print("JSON_RESULT:" + json.dumps({
 '''
     from kernelguard.modelnew_sandbox import find_hook_so_path
     res = {}
-    for m in ("pytorch_default", "vmm_async"):
+    for m in ("pytorch_default", "vmm_no_va_pool", "vmm_async"):
         env = dict(os.environ)
-        if m == "vmm_async":
+        if m in ("vmm_async", "vmm_no_va_pool"):
             env["LD_PRELOAD"] = find_hook_so_path()
-        p = subprocess.run([sys.executable, "-c", sub_code, m], capture_output=True, text=True, env=env, timeout=120)
+        if m == "vmm_no_va_pool":
+            env["KG_DISABLE_TIER2_VA_POOL"] = "1"
+        else:
+            env.pop("KG_DISABLE_TIER2_VA_POOL", None)
+        p = subprocess.run([sys.executable, "-c", sub_code, m], capture_output=True, text=True, env=env, timeout=180)
         for ln in p.stdout.splitlines():
             if ln.startswith("JSON_RESULT:"):
                 res[m] = json.loads(ln[len("JSON_RESULT:"):])
@@ -405,7 +473,9 @@ print("JSON_RESULT:" + json.dumps({
     if "pytorch_default" in res and "vmm_async" in res and "out_of_sess_200x4mb_ms" in res["vmm_async"]:
         vd = res["vmm_async"]
         pd = res["pytorch_default"]
-        res["summary"] = {
+        nv = res.get("vmm_no_va_pool", {})
+        summ: Dict[str, Any] = {
+            "timing_protocol": "Warmup (25 iters mul_+copy_) + 5-round ABBA median (200x4MiB) + 3-trial median (60x64MiB)",
             "async_vs_sync_per_free_speedup_x": round(
                 vd["sync_per_free_200x4mb_ms"] / max(vd["out_of_sess_200x4mb_ms"], 0.01), 2
             ),
@@ -419,6 +489,16 @@ print("JSON_RESULT:" + json.dumps({
             "vmm_in_sess_60x64mb_ms": vd["in_sess_60x64mb_ms"],
             "pytorch_60x64mb_ms": pd["in_sess_60x64mb_ms"],
         }
+        if "in_sess_60x64mb_ms" in nv and "out_of_sess_200x4mb_ms" in nv:
+            summ["vmm_no_va_pool_out_of_sess_200x4mb_ms"] = nv["out_of_sess_200x4mb_ms"]
+            summ["vmm_no_va_pool_in_sess_60x64mb_ms"] = nv["in_sess_60x64mb_ms"]
+            summ["tier2_va_pool_out_of_sess_speedup_x"] = round(
+                nv["out_of_sess_200x4mb_ms"] / max(vd["out_of_sess_200x4mb_ms"], 0.01), 2
+            )
+            summ["tier2_va_pool_in_sess_60x64mb_speedup_x"] = round(
+                nv["in_sess_60x64mb_ms"] / max(vd["in_sess_60x64mb_ms"], 0.01), 2
+            )
+        res["summary"] = summ
     return res
 
 
@@ -493,8 +573,11 @@ def main():
         per_kernel = []
 
         print(f"[Eval-5] Running compiler optimization ablations across {len(kernels)} Tier 4 CUDA kernels...")
-        stabilize_gpu_clocks(200.0)
-        active_gpu_telem = query_gpu_clock_telemetry(0)
+        if not pre_telem.get("clocks_locked", False):
+            stabilize_gpu_clocks(200.0)
+            active_gpu_telem = query_gpu_clock_telemetry(0)
+        else:
+            active_gpu_telem = pre_telem
         for spec in kernels:
             arena.free_all()
             ro, out_sh, grid, block, smem = spec.make_inputs("cuda")
@@ -508,7 +591,8 @@ def main():
             for cname, copts in configs.items():
                 compiled[cname] = sb.compile_cuda(spec.cuda_src, entry_name=spec.entry_name, options=copts)
 
-            stabilize_gpu_clocks(150.0)
+            if not pre_telem.get("clocks_locked", False):
+                stabilize_gpu_clocks(150.0)
             for kname, kc in compiled.items():
                 for _ in range(15):
                     r_w = sb.launch(kc, grid, block, kargs, shared_mem_bytes=smem, lock_ref=False)

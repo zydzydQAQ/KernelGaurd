@@ -129,8 +129,9 @@ def _summarize_cdf(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
             "kernels_with_any_checked_fallback": k_any_chk,
         }
 
-    # Space-disaggregated SACE + barrier demotion + zero-check fast-path breakdown
+    # Space-disaggregated SACE + barrier demotion + zero-check fast-path + .global failure breakdown
     tg = ts = tl = ea = ec = es = el = df = ds = tb = sb = 0
+    gf_npb = gf_nai = gf_mbg = gf_s32 = gf_aln = gf_oth = 0
     g_kernel_ratios = []
     zero_check_fast_k = 0
     for r in valid:
@@ -150,6 +151,12 @@ def _summarize_cdf(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
             tg += rg; ts += rs_m; tl += rl
             ea += rea; ec += rec; es += res_m; el += rel
             df += rdf; ds += rds; tb += rtb; sb += rsb
+            gf_npb += int(st.get("global_fail_non_param_base", 0))
+            gf_nai += int(st.get("global_fail_non_affine_index", 0))
+            gf_mbg += int(st.get("global_fail_missing_bound_guard", 0))
+            gf_s32 += int(st.get("global_fail_s32_overflow", 0))
+            gf_aln += int(st.get("global_fail_alignment", 0))
+            gf_oth += int(st.get("global_fail_other", 0))
             if rg > 0:
                 g_kernel_ratios.append((rea + rec) / rg)
             dc = _extract_dispatch_counts(r)
@@ -193,6 +200,14 @@ def _summarize_cdf(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
             "soft_barriers_rewritten": sb,
             "soft_barrier_demotion_pct": round(100.0 * sb / tb, 2) if tb > 0 else None,
             "zero_check_100pct_sace_fast_kernels": zero_check_fast_k,
+            "global_sace_failure_reasons": {
+                "non_param_base": gf_npb,
+                "non_affine_index": gf_nai,
+                "missing_bound_guard": gf_mbg,
+                "s32_overflow": gf_s32,
+                "alignment": gf_aln,
+                "other": gf_oth,
+            },
         },
     }
     if dispatch_summary is not None:

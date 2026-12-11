@@ -367,9 +367,113 @@ def _load_existing_keys(jsonl_path: Path) -> Set[Tuple[str, str, str, int, int]]
 # =============================================================================
 # Stage 1: Resumable Chunked vLLM Offline Batch Generation
 # =============================================================================
-def stage_generate(args):
-    from vllm import LLM, SamplingParams
+def _build_gen_messages(t: Dict[str, Any], lang: str, is_reasoning_model: bool) -> Tuple[str, str]:
+    if t["benchmark"].startswith("KernelBench"):
+        if lang == "cuda":
+            umsg = KERNELBENCH_CUDA_PROMPT_TMPL.format(code=t["ref_code"][:4500])
+            if is_reasoning_model:
+                umsg += "\nImportant: Keep any <think>...</think> reasoning concise (under 400 words) so your complete ```python ... ``` block is never truncated."
+        else:
+            umsg = (
+                "Write custom Triton (`@triton.jit`) kernels to replace the PyTorch ops in `Model` and define `class ModelNew(nn.Module)`.\n"
+                f"```python\n{t['ref_code'][:4500]}\n```\n"
+                "Output ONLY one complete self-contained Python code block with `@triton.jit` kernels and `class ModelNew(nn.Module)`."
+            )
+    else:
+        umsg = (
+            f"Implement the Triton GPU operator `{t['task_id']}` using `@triton.jit` kernel(s) and Python wrapper function(s).\n"
+            f"Required wrapper function signature(s):\n```python\n{t['wrapper_sigs']}\n```\n\n"
+            f"Unit test harness that will call your wrapper:\n```python\n{t['test_harness'][:2200]}\n```\n\n"
+            "Output ONLY one complete Python code block importing `torch`, `triton`, `triton.language as tl` and defining the `@triton.jit` kernel(s) and wrapper function(s) (do NOT include the test function)."
+        )
+    sys_msg = "You are an expert GPU kernel engineer writing high-performance CUDA/Triton kernels for NVIDIA A100."
+    if is_reasoning_model:
+        sys_msg += " Keep your <think>...</think> reasoning concise (under 400 words) and always output one complete ```python ... ``` code block."
+    return sys_msg, umsg
 
+
+def _stage_generate_openai_api(
+    args,
+    jsonl_path: Path,
+    pending: List[Tuple[int, Dict[str, Any], List[int]]],
+    done_keys: Set[Tuple[str, str, str, int, int]],
+) -> None:
+    """CPU-only OpenAI-compatible chat-completions generator (for ADR-0005 O2 held-out models)."""
+    import threading
+    from openai import OpenAI
+
+    api_key = os.environ.get(args.api_key_env, "") or "EMPTY"
+    client = OpenAI(base_url=args.api_base, api_key=api_key, timeout=180.0)
+    is_reasoning = any(k in args.model_name.lower() for k in ("kevin", "r1", "o1", "o3", "reason", "think"))
+
+    jobs: List[Tuple[int, Dict[str, Any], int]] = [
+        (r, t, s_idx) for (r, t, missing_s) in pending for s_idx in missing_s
+    ]
+    print(
+        f"[Phase D Gen/API] model={args.model_name} ({args.model_path}) base={args.api_base} "
+        f"jobs={len(jobs)} workers={args.api_workers}",
+        flush=True,
+    )
+    t0 = time.perf_counter()
+    lock = threading.Lock()
+    written = 0
+    errors = 0
+
+    def _run_one(item: Tuple[int, Dict[str, Any], int]) -> Optional[Dict[str, Any]]:
+        r, t, s_idx = item
+        sys_msg, umsg = _build_gen_messages(t, args.lang, is_reasoning)
+        last_err = None
+        for attempt in range(3):
+            try:
+                resp = client.chat.completions.create(
+                    model=args.model_path,
+                    messages=[
+                        {"role": "system", "content": sys_msg},
+                        {"role": "user", "content": umsg},
+                    ],
+                    temperature=args.temperature,
+                    max_tokens=args.max_tokens,
+                )
+                raw = (resp.choices[0].message.content or "") if resp.choices else ""
+                code = extract_python_code(raw)
+                return {
+                    "model": args.model_name,
+                    "lang": args.lang,
+                    "benchmark": t["benchmark"],
+                    "task_id": t["task_id"],
+                    "task_path": t["path"],
+                    "round": r,
+                    "sample_idx": s_idx,
+                    "code": code,
+                    "raw_len": len(raw),
+                }
+            except Exception as exc:
+                last_err = exc
+                time.sleep(min(2.0 * (attempt + 1), 8.0))
+        print(f"  [API WARN] {t['task_id']} r={r} s={s_idx} failed: {last_err}", flush=True)
+        return None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, int(args.api_workers))) as ex:
+        for idx, rec in enumerate(ex.map(_run_one, jobs), 1):
+            if rec is None:
+                errors += 1
+                continue
+            key = (rec["model"], rec["benchmark"], rec["task_id"], rec["round"], rec["sample_idx"])
+            with lock:
+                if key not in done_keys:
+                    with jsonl_path.open("a", encoding="utf-8") as f:
+                        f.write(json.dumps(rec) + "\n")
+                    done_keys.add(key)
+                    written += 1
+            if idx % 20 == 0 or idx == len(jobs):
+                print(
+                    f"  [API {idx}/{len(jobs)}] written={written} errors={errors} elapsed={time.perf_counter()-t0:.1f}s",
+                    flush=True,
+                )
+    print(f"[Phase D Gen/API] Done: written={written} errors={errors} -> {jsonl_path}", flush=True)
+
+
+def stage_generate(args):
     out_dir = Path(args.work_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     jsonl_path = out_dir / f"candidates_{args.model_name}.jsonl"
@@ -386,15 +490,13 @@ def stage_generate(args):
     if args.retry_empty_code and jsonl_path.exists():
         with jsonl_path.open("r", errors="ignore") as f:
             for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    rec = json.loads(line)
-                    k = (rec["model"], rec["benchmark"], rec["task_id"], int(rec["round"]), int(rec["sample_idx"]))
-                    existing_by_key[k] = rec
-                except Exception:
-                    continue
+                if line.strip():
+                    try:
+                        rec = json.loads(line)
+                        k = (rec["model"], rec["benchmark"], rec["task_id"], int(rec["round"]), int(rec["sample_idx"]))
+                        existing_by_key[k] = rec
+                    except Exception:
+                        continue
         done_keys = {k for k, v in existing_by_key.items() if bool(v.get("code"))}
     else:
         done_keys = _load_existing_keys(jsonl_path)
@@ -414,6 +516,12 @@ def stage_generate(args):
     if not pending:
         print(f"[Phase D Gen] All {len(tasks) * args.rounds * args.samples} candidates already generated in {jsonl_path}!")
         return
+
+    if getattr(args, "api_base", ""):
+        _stage_generate_openai_api(args, jsonl_path, pending, done_keys)
+        return
+
+    from vllm import LLM, SamplingParams
 
     llm_kwargs = dict(
         model=args.model_path,
@@ -1804,13 +1912,11 @@ def stage_audit_stage2_suspects(args):
     print("[Audit Suspects Summary]", json.dumps({k: v for k, v in out_obj.items() if k != "records"}, indent=2))
 
 
-def stage_watchdog_sensitivity(args):
-    """Sweep Live Defense watchdog cycle_budget to measure FPR (benign-slow) vs Detection Latency (true hangs)."""
-    work_dir = Path(args.work_dir)
+def _collect_watchdog_population(work_dir: Path, max_hangs: Optional[int] = 35):
+    """Return (benign_slow, true_hangs) from the wild census. ``max_hangs=None`` keeps every hang (ADR-0005 O3)."""
     sym_jsonl_path = work_dir / "symmetric_single_worker_audit.jsonl"
     recal_jsonl_path = work_dir / "recalibrated_timeouts.jsonl"
     src_jsonl_path = sym_jsonl_path if sym_jsonl_path.exists() else recal_jsonl_path
-    out_path = work_dir / "watchdog_sensitivity.json"
     if not src_jsonl_path.exists():
         raise FileNotFoundError(f"Missing {src_jsonl_path}; run --stage audit-all-stage2-toxic or recalibrate-timeouts first")
 
@@ -1884,7 +1990,7 @@ def stage_watchdog_sensitivity(args):
         for it in true_hangs
     }
     for k, ar in audit_map.items():
-        if len(true_hangs) >= 35:
+        if max_hangs is not None and len(true_hangs) >= max_hangs:
             break
         if _is_upstream_broken_tb_record(ar):
             continue
@@ -1908,6 +2014,14 @@ def stage_watchdog_sensitivity(args):
                 })
                 seen_hang_keys.add(k)
 
+    return benign_slow, true_hangs
+
+
+def stage_watchdog_sensitivity(args):
+    """Legacy single-split sweep (first 80 benign-slow / first 35 hangs). Superseded by ``watchdog-split``."""
+    work_dir = Path(args.work_dir)
+    out_path = work_dir / "watchdog_sensitivity.json"
+    benign_slow, true_hangs = _collect_watchdog_population(work_dir, max_hangs=35)
     # Cap subsets cleanly so all 6 budgets complete reliably in minutes while preserving representative coverage
     _cleanup_stale_build_locks(Path(args.build_cache_dir))
     benign_sub = benign_slow[:80]
@@ -2003,6 +2117,131 @@ def stage_watchdog_sensitivity(args):
     print(f"[Watchdog Sensitivity] Saved sweep to {out_path}")
 
 
+_WD_SPLIT_K_GRID = (1.0, 1.5, 2.0, 3.0, 5.0)
+_WD_SWEEP_BUDGETS = (25_000_000, 70_500_000, 282_000_000, 1_410_000_000, 3_000_000_000, 7_050_000_000)
+_WD_PROBE_BUDGET = 7_050_000_000  # ~5 s at 1.41 GHz: large enough that benign-slow kernels finish untouched
+
+
+def _wd_key(it: Dict[str, Any]) -> Tuple:
+    return (it["model"], it["benchmark"], it["task_id"], int(it["round"]), int(it["sample_idx"]))
+
+
+def _seeded_half_split(items: List[Dict[str, Any]], seed: int) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Deterministic 50/50 split: sort by key, then shuffle with a fixed seed so the result is order-independent."""
+    import random
+
+    ordered = sorted(items, key=_wd_key)
+    random.Random(seed).shuffle(ordered)
+    half = len(ordered) // 2
+    return ordered[:half], ordered[half:]
+
+
+def _run_defense_once(items: List[Dict[str, Any]], budget: int, build_cache_dir: str, td: Path, tag: str) -> List[Dict[str, Any]]:
+    inp, out, aud = td / f"{tag}_{budget}.json", td / f"{tag}_{budget}_o.json", td / f"{tag}_{budget}_a.jsonl"
+    inp.write_text(json.dumps(items))
+    run_worker_subcommand(
+        "single-context-defense",
+        [str(inp), str(build_cache_dir), str(out), str(aud), str(budget)],
+        hook_so=find_hook_so_path(),
+        preload_hook=True,
+        timeout=3600,
+    )
+    return [json.loads(l) for l in aud.open() if l.strip()] if aud.exists() else []
+
+
+def _wd_metrics(benign_rows: List[Dict[str, Any]], hang_rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    fp = sum(1 for r in benign_rows if "INFINITE_LOOP_TIMEOUT" in r.get("fault_names", []))
+    caught = sum(1 for r in hang_rows if r.get("caught"))
+    return {
+        "benign_tested": len(benign_rows),
+        "benign_watchdog_fp": fp,
+        "fpr_pct": round(100.0 * fp / max(len(benign_rows), 1), 2),
+        "hangs_tested": len(hang_rows),
+        "hangs_contained": caught,
+        "recall_pct": round(100.0 * caught / max(len(hang_rows), 1), 2),
+        "context_survived_100pct": all(r.get("context_rc", 1) == 0 for r in benign_rows + hang_rows),
+    }
+
+
+def stage_watchdog_split(args):
+    """ADR-0005 O3: choose the watchdog budget by rule on a dev half and report it on an untouched test half.
+
+    Rule: cycle_budget = k * P99(benign cycles on dev), with benign cycles measured at a probe budget large
+    enough not to interfere. ``gpu_exec_ms`` covers the whole candidate (an upper bound on any single launch),
+    so the estimate is conservative. k is the smallest value in a fixed grid with zero dev false positives.
+    The test half is touched exactly once per budget, after k is frozen.
+    """
+    work_dir = Path(args.work_dir)
+    out_path = Path(args.out) if args.out.endswith("watchdog_split.json") else work_dir / "watchdog_split.json"
+    _cleanup_stale_build_locks(Path(args.build_cache_dir))
+    benign, hangs = _collect_watchdog_population(work_dir, max_hangs=None)
+    b_dev, b_test = _seeded_half_split(benign, args.split_seed)
+    h_dev, h_test = _seeded_half_split(hangs, args.split_seed + 1)
+    clock_hz = _measured_sm_clock_hz()
+    print(f"[Watchdog Split] benign {len(b_dev)}/{len(b_test)} dev/test, hangs {len(h_dev)}/{len(h_test)}, "
+          f"SM clock {clock_hz / 1e6:.0f} MHz, seed {args.split_seed}", flush=True)
+
+    with tempfile.TemporaryDirectory(prefix="kg_wd_split_") as tdn:
+        td = Path(tdn)
+        # (1) Dev: measure benign cycles at the probe budget.
+        probe_rows = _run_defense_once(b_dev, _WD_PROBE_BUDGET, args.build_cache_dir, td, "dev_probe")
+        benign_cycles = [
+            float(r.get("gpu_exec_ms") or r.get("elapsed_ms") or 0.0) * 1e-3 * clock_hz
+            for r in probe_rows
+            if "INFINITE_LOOP_TIMEOUT" not in r.get("fault_names", [])
+        ]
+        benign_cycles = [c for c in benign_cycles if c > 0.0]
+        p99 = float(np.percentile(benign_cycles, 99)) if benign_cycles else float(_WD_PROBE_BUDGET)
+
+        # (2) Dev: pick the smallest k with zero benign false positives.
+        dev_rows, chosen_k = [], None
+        for k in _WD_SPLIT_K_GRID:
+            budget = max(1, int(k * p99))
+            m = _wd_metrics(_run_defense_once(b_dev, budget, args.build_cache_dir, td, f"dev_b_k{k}"),
+                            _run_defense_once(h_dev, budget, args.build_cache_dir, td, f"dev_h_k{k}"))
+            dev_rows.append({"k": k, "cycle_budget": budget, **m})
+            print(f"  [dev k={k}] budget={budget:,} FPR={m['fpr_pct']}% recall={m['recall_pct']}%", flush=True)
+            if chosen_k is None and m["benign_watchdog_fp"] == 0:
+                chosen_k = k
+        if chosen_k is None:
+            chosen_k = _WD_SPLIT_K_GRID[-1]
+        chosen_budget = max(1, int(chosen_k * p99))
+
+        # (3) Test: frozen rule, evaluated once, plus the absolute-budget sweep curve.
+        test_main = _wd_metrics(_run_defense_once(b_test, chosen_budget, args.build_cache_dir, td, "test_b"),
+                                _run_defense_once(h_test, chosen_budget, args.build_cache_dir, td, "test_h"))
+        curve = []
+        for budget in _WD_SWEEP_BUDGETS:
+            m = _wd_metrics(_run_defense_once(b_test, budget, args.build_cache_dir, td, "curve_b"),
+                            _run_defense_once(h_test, budget, args.build_cache_dir, td, "curve_h"))
+            curve.append({"cycle_budget": budget, "approx_ms": round(budget / clock_hz * 1e3, 1), **m})
+
+    res = {
+        "protocol": "ADR-0005 O3: rule fit on dev half, reported on untouched test half",
+        "split_seed": args.split_seed,
+        "sm_clock_mhz": round(clock_hz / 1e6, 1),
+        "population": {"benign_slow": len(benign), "true_hangs": len(hangs)},
+        "dev": {"benign": len(b_dev), "hangs": len(h_dev), "benign_p99_cycles": int(p99), "k_grid": list(_WD_SPLIT_K_GRID), "rows": dev_rows},
+        "rule": {"k": chosen_k, "cycle_budget": chosen_budget, "definition": "k * P99(dev benign cycles)"},
+        "test": {"benign": len(b_test), "hangs": len(h_test), **test_main},
+        "test_budget_curve": curve,
+    }
+    out_path.write_text(json.dumps(res, indent=2))
+    print(f"[Watchdog Split] k={chosen_k} budget={chosen_budget:,} -> test FPR={test_main['fpr_pct']}% "
+          f"recall={test_main['recall_pct']}%; saved {out_path}", flush=True)
+
+
+def _measured_sm_clock_hz(default_mhz: float = 1410.0) -> float:
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=clocks.sm", "--format=csv,noheader,nounits", "-i", os.environ.get("KG_GPU_INDEX", "0")],
+            capture_output=True, text=True, timeout=10,
+        ).stdout.strip().splitlines()
+        return float(out[0]) * 1e6 if out and float(out[0]) > 0 else default_mhz * 1e6
+    except Exception:
+        return default_mhz * 1e6
+
+
 def main():
     parser = argparse.ArgumentParser(description="Phase D: Full-Scale Single-A100 Wild Toxicity Census (5k-8k cands)")
     parser.add_argument(
@@ -2015,6 +2254,7 @@ def main():
             "kg-defense",
             "audit-suspects",
             "watchdog-sensitivity",
+            "watchdog-split",
         ],
         required=True,
     )
@@ -2044,6 +2284,10 @@ def main():
     parser.add_argument("--precompile-workers", type=int, default=24)
     parser.add_argument("--eval-workers", type=int, default=1)
     parser.add_argument("--retry-empty-code", action="store_true")
+    parser.add_argument("--split-seed", type=int, default=20261211, help="watchdog-split: fixed seed for the 50/50 split")
+    parser.add_argument("--api-base", default="", help="OpenAI-compatible base URL; when set, generate via API instead of local vLLM")
+    parser.add_argument("--api-key-env", default="OPENAI_API_KEY", help="Env var holding the API key for --api-base")
+    parser.add_argument("--api-workers", type=int, default=8, help="Concurrent worker threads for --api-base generation")
     parser.add_argument("--out", default="/workspace/KernelGuard/results/exp_m1_full_scale_census.json")
     args = parser.parse_args()
 
@@ -2059,6 +2303,8 @@ def main():
         stage_audit_stage2_suspects(args)
     elif args.stage == "watchdog-sensitivity":
         stage_watchdog_sensitivity(args)
+    elif args.stage == "watchdog-split":
+        stage_watchdog_split(args)
     else:
         stage_kg_defense_and_aggregate(args)
 

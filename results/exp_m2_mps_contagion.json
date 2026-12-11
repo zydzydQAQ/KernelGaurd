@@ -14,7 +14,7 @@
     "use_kernelguard": true,
     "healthy_client_a": {
       "status": "survived",
-      "iters": 15729
+      "iters": 14298
     },
     "faulty_client_b": {
       "status": "contained",

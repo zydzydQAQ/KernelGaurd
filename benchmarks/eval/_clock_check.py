@@ -17,37 +17,39 @@ from kernelguard.worker import query_gpu_clock_telemetry
 def query_verified_gpu_clock_telemetry(device_ordinal: int = 0) -> Dict[str, Any]:
     """Return enriched GPU clock telemetry accurately detecting both `-ac` and `-lgc` clock locks."""
     info = dict(query_gpu_clock_telemetry(device_ordinal))
-    info["persistence_mode"] = "unknown"
-    info["pstate"] = "unknown"
-    info["graphics_clock_mhz"] = None
-    info["graphics_max_clock_mhz"] = None
-    info["lgc_hardware_locked"] = False
-    info["clock_lock_method"] = "nvidia_smi_ac" if info.get("clocks_locked") else "unlocked"
+    info.setdefault("persistence_mode", "unknown")
+    info.setdefault("pstate", "unknown")
+    info.setdefault("graphics_clock_mhz", None)
+    info.setdefault("graphics_max_clock_mhz", None)
+    info.setdefault("lgc_hardware_locked", False)
+    if not info.get("clock_lock_method"):
+        info["clock_lock_method"] = "nvidia_smi_ac" if info.get("clocks_locked") else "unlocked"
 
-    try:
-        r = subprocess.run(
-            [
-                "nvidia-smi",
-                f"--id={int(device_ordinal)}",
-                "--query-gpu=persistence_mode,pstate,clocks.current.graphics,clocks.max.graphics",
-                "--format=csv,noheader,nounits",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        if r.returncode == 0 and r.stdout.strip():
-            parts = [p.strip() for p in r.stdout.strip().splitlines()[0].split(",")]
-            if len(parts) >= 4:
-                info["persistence_mode"] = parts[0]
-                info["pstate"] = parts[1]
-                try:
-                    info["graphics_clock_mhz"] = float(parts[2])
-                    info["graphics_max_clock_mhz"] = float(parts[3])
-                except Exception:
-                    pass
-    except Exception:
-        pass
+    if str(info.get("persistence_mode", "unknown")).lower() == "unknown" or info.get("graphics_clock_mhz") is None:
+        try:
+            r = subprocess.run(
+                [
+                    "nvidia-smi",
+                    f"--id={int(device_ordinal)}",
+                    "--query-gpu=persistence_mode,pstate,clocks.current.graphics,clocks.max.graphics",
+                    "--format=csv,noheader,nounits",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if r.returncode == 0 and r.stdout.strip():
+                parts = [p.strip() for p in r.stdout.strip().splitlines()[0].split(",")]
+                if len(parts) >= 4:
+                    info["persistence_mode"] = parts[0]
+                    info["pstate"] = parts[1]
+                    try:
+                        info["graphics_clock_mhz"] = float(parts[2])
+                        info["graphics_max_clock_mhz"] = float(parts[3])
+                    except Exception:
+                        pass
+        except Exception:
+            pass
 
     sm_cur = info.get("sm_clock_mhz")
     sm_max = info.get("sm_max_clock_mhz")
@@ -55,20 +57,23 @@ def query_verified_gpu_clock_telemetry(device_ordinal: int = 0) -> Dict[str, Any
     gr_max = info.get("graphics_max_clock_mhz")
     pers_on = str(info.get("persistence_mode", "")).lower() == "enabled"
     pstate_p0 = str(info.get("pstate", "")).upper() == "P0"
+    at_max_clock = (
+        pers_on
+        and pstate_p0
+        and sm_cur is not None
+        and sm_max is not None
+        and sm_max > 0
+        and abs(sm_cur - sm_max) <= 5.0
+        and (gr_cur is None or gr_max is None or abs(gr_cur - gr_max) <= 5.0)
+    )
 
-    if not info.get("clocks_locked"):
-        if (
-            pers_on
-            and pstate_p0
-            and sm_cur is not None
-            and sm_max is not None
-            and sm_max > 0
-            and abs(sm_cur - sm_max) <= 5.0
-            and (gr_cur is None or gr_max is None or abs(gr_cur - gr_max) <= 5.0)
-        ):
-            info["clocks_locked"] = True
-            info["lgc_hardware_locked"] = True
-            info["clock_lock_method"] = "nvidia_smi_lgc"
+    if info.get("clock_lock_method") == "nvidia_smi_lgc" or (
+        at_max_clock and info.get("clock_lock_method") != "nvidia_smi_ac"
+    ):
+        info["clocks_locked"] = True
+        info["lgc_hardware_locked"] = True
+        info["clock_lock_method"] = "nvidia_smi_lgc"
+        if sm_cur is not None:
             info["clock_mode"] = f"locked_gpu_clocks_{int(round(sm_cur))}mhz"
 
     return info

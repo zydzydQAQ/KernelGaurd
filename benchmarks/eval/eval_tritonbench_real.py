@@ -148,6 +148,13 @@ def main():
     dyn_s = sum(int(k.get("dynamic_scan_checks", 0)) for k in admitted_kernels)
     tot_b = sum(int(k.get("total_barriers", 0)) for k in admitted_kernels)
     soft_b = sum(int(k.get("soft_barriers_rewritten", 0)) for k in admitted_kernels)
+    gf_npb = sum(int(k.get("global_fail_non_param_base", 0)) for k in admitted_kernels)
+    gf_nai = sum(int(k.get("global_fail_non_affine_index", 0)) for k in admitted_kernels)
+    gf_mbg = sum(int(k.get("global_fail_missing_bound_guard", 0)) for k in admitted_kernels)
+    gf_s32 = sum(int(k.get("global_fail_s32_overflow", 0)) for k in admitted_kernels)
+    gf_aln = sum(int(k.get("global_fail_alignment", 0)) for k in admitted_kernels)
+    gf_oth = sum(int(k.get("global_fail_other", 0)) for k in admitted_kernels)
+    gf_tot = max(gf_npb + gf_nai + gf_mbg + gf_s32 + gf_aln + gf_oth, 1)
     g_aff_ratios = [
         int(k.get("eliminated_static_affine", 0)) / int(k["total_global_mem_ops"])
         for k in admitted_kernels if int(k.get("total_global_mem_ops", 0)) > 0
@@ -194,6 +201,20 @@ def main():
             "total_barriers": tot_b,
             "soft_barriers_rewritten": soft_b,
             "soft_barrier_demotion_pct": round(100.0 * soft_b / max(tot_b, 1), 2),
+            "global_sace_failure_reasons": {
+                "non_param_base": gf_npb,
+                "non_param_base_pct": round(100.0 * gf_npb / gf_tot, 2),
+                "non_affine_index": gf_nai,
+                "non_affine_index_pct": round(100.0 * gf_nai / gf_tot, 2),
+                "missing_bound_guard": gf_mbg,
+                "missing_bound_guard_pct": round(100.0 * gf_mbg / gf_tot, 2),
+                "s32_overflow": gf_s32,
+                "s32_overflow_pct": round(100.0 * gf_s32 / gf_tot, 2),
+                "alignment": gf_aln,
+                "alignment_pct": round(100.0 * gf_aln / gf_tot, 2),
+                "other": gf_oth,
+                "other_pct": round(100.0 * gf_oth / gf_tot, 2),
+            },
         },
         "ptx_line_expansion_dist": _dist(line_exp),
         "lazy_ptx_line_expansion_dist": _dist(lazy_line_exp),

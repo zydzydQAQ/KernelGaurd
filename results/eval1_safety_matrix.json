@@ -3,22 +3,22 @@
     "device_ordinal": 0,
     "gpu_name": "NVIDIA A100-PCIE-40GB",
     "driver_version": "570.181",
-    "sm_clock_mhz": 1410.0,
+    "sm_clock_mhz": 765.0,
     "sm_max_clock_mhz": 1410.0,
-    "graphics_clock_mhz": 1410.0,
+    "graphics_clock_mhz": 765.0,
     "graphics_max_clock_mhz": 1410.0,
     "mem_clock_mhz": 1215.0,
     "mem_max_clock_mhz": 1215.0,
-    "persistence_mode": "Enabled",
+    "persistence_mode": "Disabled",
     "pstate": "P0",
-    "clocks_locked": true,
-    "lgc_hardware_locked": true,
-    "clock_lock_method": "nvidia_smi_lgc",
-    "clock_mode": "locked_gpu_clocks_1410mhz",
+    "clocks_locked": false,
+    "lgc_hardware_locked": false,
+    "clock_lock_method": "unlocked",
+    "clock_mode": "unlocked_boost_with_warmup_and_abba",
     "clocks_event_reasons": "0x0000000000000000",
-    "power_draw_w": 57.67,
+    "power_draw_w": 37.43,
     "power_limit_w": 250.0,
-    "temperature_c": 34.0
+    "temperature_c": 33.0
   },
   "overall": {
     "fault_cases_total": 70,
@@ -30,7 +30,7 @@
     "stress_iters": 10000,
     "stress_caught": 10000,
     "stress_context_alive": 10000,
-    "stress_launches_per_sec": 9273.3
+    "stress_launches_per_sec": 7754.0
   },
   "by_category": {
     "CLEAN": {
@@ -38,64 +38,64 @@
       "passed": 12,
       "pass_rate_pct": 100.0,
       "context_survival_pct": 100.0,
-      "median_audit_us": 21.85,
-      "median_rewrite_ms": 1.882
+      "median_audit_us": 25.69,
+      "median_rewrite_ms": 1.844
     },
     "F1": {
       "total": 10,
       "passed": 10,
       "pass_rate_pct": 100.0,
       "context_survival_pct": 100.0,
-      "median_audit_us": 21.9,
-      "median_rewrite_ms": 1.841
+      "median_audit_us": 25.97,
+      "median_rewrite_ms": 1.761
     },
     "F2": {
       "total": 10,
       "passed": 10,
       "pass_rate_pct": 100.0,
       "context_survival_pct": 100.0,
-      "median_audit_us": 20.71,
-      "median_rewrite_ms": 1.47
+      "median_audit_us": 25.63,
+      "median_rewrite_ms": 1.358
     },
     "F3": {
       "total": 10,
       "passed": 10,
       "pass_rate_pct": 100.0,
       "context_survival_pct": 100.0,
-      "median_audit_us": 21.74,
-      "median_rewrite_ms": 1.846
+      "median_audit_us": 30.45,
+      "median_rewrite_ms": 1.931
     },
     "F4": {
       "total": 10,
       "passed": 10,
       "pass_rate_pct": 100.0,
       "context_survival_pct": 100.0,
-      "median_audit_us": 10698.53,
-      "median_rewrite_ms": 1.655
+      "median_audit_us": 19649.79,
+      "median_rewrite_ms": 1.888
     },
     "F5": {
       "total": 10,
       "passed": 10,
       "pass_rate_pct": 100.0,
       "context_survival_pct": 100.0,
-      "median_audit_us": 10680.58,
-      "median_rewrite_ms": 1.764
+      "median_audit_us": 19621.58,
+      "median_rewrite_ms": 1.873
     },
     "F6": {
       "total": 10,
       "passed": 10,
       "pass_rate_pct": 100.0,
       "context_survival_pct": 100.0,
-      "median_audit_us": 21.44,
-      "median_rewrite_ms": 1.723
+      "median_audit_us": 27.87,
+      "median_rewrite_ms": 1.633
     },
     "F7": {
       "total": 10,
       "passed": 10,
       "pass_rate_pct": 100.0,
       "context_survival_pct": 100.0,
-      "median_audit_us": 21.98,
-      "median_rewrite_ms": 2.145
+      "median_audit_us": 26.79,
+      "median_rewrite_ms": 1.935
     }
   },
   "bounds_clamping_sfi_baseline": {
@@ -120,13 +120,13 @@
         "GLOBAL_READ_OOB",
         "GLOBAL_WRITE_OOB"
       ],
-      "fault_count": 6624,
+      "fault_count": 8608,
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 41.86,
-      "total_wall_ms": 0.41,
-      "rewrite_ms": 1.7469
+      "audit_us": 56.75,
+      "total_wall_ms": 0.45,
+      "rewrite_ms": 1.773
     },
     {
       "case_id": "F1_02",
@@ -143,9 +143,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 23.56,
-      "total_wall_ms": 0.361,
-      "rewrite_ms": 1.9346
+      "audit_us": 26.52,
+      "total_wall_ms": 0.408,
+      "rewrite_ms": 1.7483
     },
     {
       "case_id": "F1_03",
@@ -161,9 +161,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 21.76,
-      "total_wall_ms": 0.347,
-      "rewrite_ms": 1.9632
+      "audit_us": 27.59,
+      "total_wall_ms": 0.408,
+      "rewrite_ms": 1.8381
     },
     {
       "case_id": "F1_04",
@@ -179,9 +179,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 17.25,
-      "total_wall_ms": 0.262,
-      "rewrite_ms": 1.9683
+      "audit_us": 25.47,
+      "total_wall_ms": 0.385,
+      "rewrite_ms": 1.8759
     },
     {
       "case_id": "F1_05",
@@ -197,9 +197,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 23.64,
-      "total_wall_ms": 0.356,
-      "rewrite_ms": 1.9723
+      "audit_us": 26.17,
+      "total_wall_ms": 0.37,
+      "rewrite_ms": 1.7375
     },
     {
       "case_id": "F1_06",
@@ -215,9 +215,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 21.66,
-      "total_wall_ms": 0.324,
-      "rewrite_ms": 1.0057
+      "audit_us": 25.93,
+      "total_wall_ms": 0.376,
+      "rewrite_ms": 1.3698
     },
     {
       "case_id": "F1_07",
@@ -233,9 +233,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 21.21,
-      "total_wall_ms": 0.33,
-      "rewrite_ms": 1.4892
+      "audit_us": 25.6,
+      "total_wall_ms": 0.379,
+      "rewrite_ms": 1.3143
     },
     {
       "case_id": "F1_08",
@@ -251,9 +251,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 22.04,
-      "total_wall_ms": 0.351,
-      "rewrite_ms": 1.4199
+      "audit_us": 20.8,
+      "total_wall_ms": 0.384,
+      "rewrite_ms": 1.8103
     },
     {
       "case_id": "F1_09",
@@ -269,9 +269,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 22.83,
-      "total_wall_ms": 0.344,
-      "rewrite_ms": 1.5418
+      "audit_us": 25.47,
+      "total_wall_ms": 0.371,
+      "rewrite_ms": 1.6629
     },
     {
       "case_id": "F1_10",
@@ -287,9 +287,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 21.44,
-      "total_wall_ms": 0.33,
-      "rewrite_ms": 2.3741
+      "audit_us": 26.02,
+      "total_wall_ms": 0.387,
+      "rewrite_ms": 2.0222
     },
     {
       "case_id": "F2_01",
@@ -305,9 +305,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 18.17,
-      "total_wall_ms": 0.258,
-      "rewrite_ms": 1.092
+      "audit_us": 25.41,
+      "total_wall_ms": 0.352,
+      "rewrite_ms": 1.1665
     },
     {
       "case_id": "F2_02",
@@ -323,9 +323,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 23.02,
-      "total_wall_ms": 0.348,
-      "rewrite_ms": 1.3642
+      "audit_us": 26.34,
+      "total_wall_ms": 0.376,
+      "rewrite_ms": 1.0204
     },
     {
       "case_id": "F2_03",
@@ -341,9 +341,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 18.18,
-      "total_wall_ms": 0.276,
-      "rewrite_ms": 2.7468
+      "audit_us": 21.15,
+      "total_wall_ms": 0.408,
+      "rewrite_ms": 1.9119
     },
     {
       "case_id": "F2_04",
@@ -359,9 +359,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 21.44,
-      "total_wall_ms": 0.298,
-      "rewrite_ms": 1.3801
+      "audit_us": 25.12,
+      "total_wall_ms": 0.378,
+      "rewrite_ms": 1.2824
     },
     {
       "case_id": "F2_05",
@@ -377,9 +377,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 19.18,
-      "total_wall_ms": 0.29,
-      "rewrite_ms": 1.5589
+      "audit_us": 25.93,
+      "total_wall_ms": 0.38,
+      "rewrite_ms": 1.3714
     },
     {
       "case_id": "F2_06",
@@ -395,9 +395,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 21.14,
-      "total_wall_ms": 0.317,
-      "rewrite_ms": 0.8024
+      "audit_us": 22.23,
+      "total_wall_ms": 0.368,
+      "rewrite_ms": 1.3355
     },
     {
       "case_id": "F2_07",
@@ -413,9 +413,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 20.27,
-      "total_wall_ms": 0.319,
-      "rewrite_ms": 1.7486
+      "audit_us": 22.41,
+      "total_wall_ms": 0.374,
+      "rewrite_ms": 1.3453
     },
     {
       "case_id": "F2_08",
@@ -431,9 +431,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 22.65,
-      "total_wall_ms": 0.347,
-      "rewrite_ms": 1.7351
+      "audit_us": 25.86,
+      "total_wall_ms": 0.398,
+      "rewrite_ms": 1.7667
     },
     {
       "case_id": "F2_09",
@@ -449,9 +449,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 21.81,
-      "total_wall_ms": 0.326,
-      "rewrite_ms": 0.8634
+      "audit_us": 26.62,
+      "total_wall_ms": 0.375,
+      "rewrite_ms": 1.4355
     },
     {
       "case_id": "F2_10",
@@ -467,9 +467,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 18.16,
-      "total_wall_ms": 0.27,
-      "rewrite_ms": 1.8291
+      "audit_us": 27.88,
+      "total_wall_ms": 0.422,
+      "rewrite_ms": 1.7384
     },
     {
       "case_id": "F3_01",
@@ -485,9 +485,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 15.58,
-      "total_wall_ms": 0.223,
-      "rewrite_ms": 2.2155
+      "audit_us": 29.59,
+      "total_wall_ms": 0.42,
+      "rewrite_ms": 2.1076
     },
     {
       "case_id": "F3_02",
@@ -503,9 +503,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 23.42,
-      "total_wall_ms": 0.315,
-      "rewrite_ms": 1.7984
+      "audit_us": 30.32,
+      "total_wall_ms": 0.42,
+      "rewrite_ms": 2.0702
     },
     {
       "case_id": "F3_03",
@@ -521,9 +521,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 18.77,
-      "total_wall_ms": 0.255,
-      "rewrite_ms": 1.844
+      "audit_us": 31.81,
+      "total_wall_ms": 0.423,
+      "rewrite_ms": 2.0721
     },
     {
       "case_id": "F3_04",
@@ -539,9 +539,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 17.21,
-      "total_wall_ms": 0.264,
-      "rewrite_ms": 2.1275
+      "audit_us": 30.59,
+      "total_wall_ms": 0.438,
+      "rewrite_ms": 1.6964
     },
     {
       "case_id": "F3_05",
@@ -557,9 +557,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 21.62,
-      "total_wall_ms": 0.325,
-      "rewrite_ms": 1.6278
+      "audit_us": 31.92,
+      "total_wall_ms": 0.431,
+      "rewrite_ms": 1.9417
     },
     {
       "case_id": "F3_06",
@@ -575,9 +575,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 22.11,
-      "total_wall_ms": 0.304,
-      "rewrite_ms": 0.8775
+      "audit_us": 29.17,
+      "total_wall_ms": 0.416,
+      "rewrite_ms": 2.0155
     },
     {
       "case_id": "F3_07",
@@ -593,9 +593,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 23.29,
-      "total_wall_ms": 0.335,
-      "rewrite_ms": 1.8794
+      "audit_us": 28.99,
+      "total_wall_ms": 0.408,
+      "rewrite_ms": 1.9203
     },
     {
       "case_id": "F3_08",
@@ -611,9 +611,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 23.36,
-      "total_wall_ms": 0.323,
-      "rewrite_ms": 1.8482
+      "audit_us": 31.18,
+      "total_wall_ms": 0.43,
+      "rewrite_ms": 1.855
     },
     {
       "case_id": "F3_09",
@@ -629,9 +629,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 21.86,
-      "total_wall_ms": 0.318,
-      "rewrite_ms": 1.5596
+      "audit_us": 30.08,
+      "total_wall_ms": 0.428,
+      "rewrite_ms": 1.7801
     },
     {
       "case_id": "F3_10",
@@ -647,9 +647,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 17.23,
-      "total_wall_ms": 0.262,
-      "rewrite_ms": 2.3634
+      "audit_us": 33.37,
+      "total_wall_ms": 0.497,
+      "rewrite_ms": 1.0827
     },
     {
       "case_id": "F4_01",
@@ -665,9 +665,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 10696.31,
-      "total_wall_ms": 10.961,
-      "rewrite_ms": 1.7951
+      "audit_us": 19649.78,
+      "total_wall_ms": 20.006,
+      "rewrite_ms": 1.7079
     },
     {
       "case_id": "F4_02",
@@ -683,9 +683,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 10708.88,
-      "total_wall_ms": 10.925,
-      "rewrite_ms": 1.3308
+      "audit_us": 19649.81,
+      "total_wall_ms": 19.991,
+      "rewrite_ms": 1.5738
     },
     {
       "case_id": "F4_03",
@@ -701,9 +701,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 10707.85,
-      "total_wall_ms": 10.948,
-      "rewrite_ms": 1.6003
+      "audit_us": 19649.16,
+      "total_wall_ms": 19.964,
+      "rewrite_ms": 1.9026
     },
     {
       "case_id": "F4_04",
@@ -719,9 +719,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 10705.53,
-      "total_wall_ms": 10.998,
-      "rewrite_ms": 2.9685
+      "audit_us": 19658.97,
+      "total_wall_ms": 19.974,
+      "rewrite_ms": 2.0969
     },
     {
       "case_id": "F4_05",
@@ -737,9 +737,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 10698.65,
-      "total_wall_ms": 10.969,
-      "rewrite_ms": 1.7091
+      "audit_us": 19694.98,
+      "total_wall_ms": 20.038,
+      "rewrite_ms": 1.7731
     },
     {
       "case_id": "F4_06",
@@ -755,9 +755,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 10678.95,
-      "total_wall_ms": 10.909,
-      "rewrite_ms": 1.4082
+      "audit_us": 19656.71,
+      "total_wall_ms": 20.005,
+      "rewrite_ms": 1.9823
     },
     {
       "case_id": "F4_07",
@@ -773,9 +773,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 10688.67,
-      "total_wall_ms": 10.981,
-      "rewrite_ms": 2.5654
+      "audit_us": 19640.85,
+      "total_wall_ms": 19.963,
+      "rewrite_ms": 2.4797
     },
     {
       "case_id": "F4_08",
@@ -791,9 +791,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 10698.41,
-      "total_wall_ms": 10.957,
-      "rewrite_ms": 2.4975
+      "audit_us": 19650.58,
+      "total_wall_ms": 19.972,
+      "rewrite_ms": 1.9468
     },
     {
       "case_id": "F4_09",
@@ -809,9 +809,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 10697.14,
-      "total_wall_ms": 10.953,
-      "rewrite_ms": 1.0845
+      "audit_us": 19639.7,
+      "total_wall_ms": 19.951,
+      "rewrite_ms": 1.873
     },
     {
       "case_id": "F4_10",
@@ -827,9 +827,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 10714.41,
-      "total_wall_ms": 10.983,
-      "rewrite_ms": 1.3135
+      "audit_us": 19631.74,
+      "total_wall_ms": 19.947,
+      "rewrite_ms": 1.642
     },
     {
       "case_id": "F5_01",
@@ -845,9 +845,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 10692.09,
-      "total_wall_ms": 10.904,
-      "rewrite_ms": 1.7461
+      "audit_us": 19620.0,
+      "total_wall_ms": 19.916,
+      "rewrite_ms": 1.7972
     },
     {
       "case_id": "F5_02",
@@ -863,9 +863,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 10680.79,
-      "total_wall_ms": 10.93,
-      "rewrite_ms": 1.678
+      "audit_us": 19604.56,
+      "total_wall_ms": 19.97,
+      "rewrite_ms": 1.8887
     },
     {
       "case_id": "F5_03",
@@ -881,9 +881,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 10674.07,
-      "total_wall_ms": 10.953,
-      "rewrite_ms": 1.9252
+      "audit_us": 19623.98,
+      "total_wall_ms": 19.958,
+      "rewrite_ms": 1.986
     },
     {
       "case_id": "F5_04",
@@ -899,9 +899,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 10674.39,
-      "total_wall_ms": 10.955,
-      "rewrite_ms": 1.7817
+      "audit_us": 19621.87,
+      "total_wall_ms": 19.942,
+      "rewrite_ms": 1.6675
     },
     {
       "case_id": "F5_05",
@@ -917,9 +917,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 10682.64,
-      "total_wall_ms": 10.984,
-      "rewrite_ms": 3.4006
+      "audit_us": 19622.49,
+      "total_wall_ms": 19.948,
+      "rewrite_ms": 2.9996
     },
     {
       "case_id": "F5_06",
@@ -935,9 +935,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 10680.53,
-      "total_wall_ms": 10.922,
-      "rewrite_ms": 1.1937
+      "audit_us": 19621.29,
+      "total_wall_ms": 19.934,
+      "rewrite_ms": 1.5635
     },
     {
       "case_id": "F5_07",
@@ -953,9 +953,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 10676.3,
-      "total_wall_ms": 10.876,
-      "rewrite_ms": 1.3172
+      "audit_us": 19621.93,
+      "total_wall_ms": 19.959,
+      "rewrite_ms": 1.857
     },
     {
       "case_id": "F5_08",
@@ -971,9 +971,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 10679.56,
-      "total_wall_ms": 10.916,
-      "rewrite_ms": 2.1703
+      "audit_us": 19620.21,
+      "total_wall_ms": 19.923,
+      "rewrite_ms": 1.7315
     },
     {
       "case_id": "F5_09",
@@ -989,9 +989,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 10692.12,
-      "total_wall_ms": 10.978,
-      "rewrite_ms": 1.1158
+      "audit_us": 19620.89,
+      "total_wall_ms": 19.941,
+      "rewrite_ms": 2.521
     },
     {
       "case_id": "F5_10",
@@ -1007,9 +1007,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 10680.62,
-      "total_wall_ms": 10.925,
-      "rewrite_ms": 2.0249
+      "audit_us": 19622.81,
+      "total_wall_ms": 19.938,
+      "rewrite_ms": 2.3965
     },
     {
       "case_id": "F6_01",
@@ -1026,9 +1026,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 20.87,
-      "total_wall_ms": 0.681,
-      "rewrite_ms": 1.7487
+      "audit_us": 29.61,
+      "total_wall_ms": 2.395,
+      "rewrite_ms": 1.7054
     },
     {
       "case_id": "F6_02",
@@ -1045,9 +1045,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 19.38,
-      "total_wall_ms": 2.649,
-      "rewrite_ms": 1.7826
+      "audit_us": 25.28,
+      "total_wall_ms": 0.779,
+      "rewrite_ms": 1.6614
     },
     {
       "case_id": "F6_03",
@@ -1065,9 +1065,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 22.42,
-      "total_wall_ms": 0.774,
-      "rewrite_ms": 1.7014
+      "audit_us": 28.5,
+      "total_wall_ms": 0.902,
+      "rewrite_ms": 1.638
     },
     {
       "case_id": "F6_04",
@@ -1083,9 +1083,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 21.45,
-      "total_wall_ms": 0.722,
-      "rewrite_ms": 1.611
+      "audit_us": 27.57,
+      "total_wall_ms": 0.922,
+      "rewrite_ms": 1.6281
     },
     {
       "case_id": "F6_05",
@@ -1102,9 +1102,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 21.43,
-      "total_wall_ms": 0.696,
-      "rewrite_ms": 2.1049
+      "audit_us": 26.98,
+      "total_wall_ms": 0.871,
+      "rewrite_ms": 1.6048
     },
     {
       "case_id": "F6_06",
@@ -1121,9 +1121,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 20.33,
-      "total_wall_ms": 0.691,
-      "rewrite_ms": 1.4475
+      "audit_us": 27.23,
+      "total_wall_ms": 0.92,
+      "rewrite_ms": 1.7655
     },
     {
       "case_id": "F6_07",
@@ -1140,9 +1140,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 21.78,
-      "total_wall_ms": 0.702,
-      "rewrite_ms": 1.3146
+      "audit_us": 28.17,
+      "total_wall_ms": 0.885,
+      "rewrite_ms": 1.5106
     },
     {
       "case_id": "F6_08",
@@ -1158,9 +1158,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 22.4,
-      "total_wall_ms": 0.714,
-      "rewrite_ms": 1.8031
+      "audit_us": 28.6,
+      "total_wall_ms": 0.949,
+      "rewrite_ms": 1.667
     },
     {
       "case_id": "F6_09",
@@ -1178,9 +1178,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 21.62,
-      "total_wall_ms": 0.687,
-      "rewrite_ms": 1.5303
+      "audit_us": 29.8,
+      "total_wall_ms": 0.921,
+      "rewrite_ms": 1.4861
     },
     {
       "case_id": "F6_10",
@@ -1197,9 +1197,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 21.3,
-      "total_wall_ms": 0.7,
-      "rewrite_ms": 1.7451
+      "audit_us": 27.34,
+      "total_wall_ms": 0.906,
+      "rewrite_ms": 1.5318
     },
     {
       "case_id": "F7_01",
@@ -1215,9 +1215,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 24.44,
-      "total_wall_ms": 0.389,
-      "rewrite_ms": 1.6033
+      "audit_us": 28.79,
+      "total_wall_ms": 0.388,
+      "rewrite_ms": 1.594
     },
     {
       "case_id": "F7_02",
@@ -1233,9 +1233,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 22.01,
-      "total_wall_ms": 0.295,
-      "rewrite_ms": 0.8122
+      "audit_us": 29.53,
+      "total_wall_ms": 0.381,
+      "rewrite_ms": 1.4481
     },
     {
       "case_id": "F7_03",
@@ -1251,9 +1251,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 22.14,
-      "total_wall_ms": 0.307,
-      "rewrite_ms": 2.2838
+      "audit_us": 27.68,
+      "total_wall_ms": 0.424,
+      "rewrite_ms": 1.9539
     },
     {
       "case_id": "F7_04",
@@ -1269,9 +1269,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 16.04,
-      "total_wall_ms": 0.218,
-      "rewrite_ms": 1.6334
+      "audit_us": 26.02,
+      "total_wall_ms": 0.351,
+      "rewrite_ms": 1.5053
     },
     {
       "case_id": "F7_05",
@@ -1287,9 +1287,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 22.81,
-      "total_wall_ms": 0.298,
-      "rewrite_ms": 1.6311
+      "audit_us": 20.41,
+      "total_wall_ms": 0.311,
+      "rewrite_ms": 1.4607
     },
     {
       "case_id": "F7_06",
@@ -1305,9 +1305,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 21.69,
-      "total_wall_ms": 0.282,
-      "rewrite_ms": 2.365
+      "audit_us": 27.56,
+      "total_wall_ms": 0.436,
+      "rewrite_ms": 2.1259
     },
     {
       "case_id": "F7_07",
@@ -1323,9 +1323,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 10691.48,
-      "total_wall_ms": 10.938,
-      "rewrite_ms": 2.0063
+      "audit_us": 19620.5,
+      "total_wall_ms": 19.905,
+      "rewrite_ms": 1.9161
     },
     {
       "case_id": "F7_08",
@@ -1342,8 +1342,8 @@
       "canary_intact": true,
       "ref_intact": true,
       "audit_us": 0.0,
-      "total_wall_ms": 684.519,
-      "rewrite_ms": 684.519,
+      "total_wall_ms": 471.111,
+      "rewrite_ms": 471.111,
       "reject_detail": "PTX rewrite failed: KernelGuard PTX Admission Gate: reserved KernelGuard namespace identifier '%kg_spoof' is forbidden in user PTX"
     },
     {
@@ -1361,8 +1361,8 @@
       "canary_intact": true,
       "ref_intact": true,
       "audit_us": 0.0,
-      "total_wall_ms": 629.897,
-      "rewrite_ms": 629.897,
+      "total_wall_ms": 472.685,
+      "rewrite_ms": 472.685,
       "reject_detail": "PTX rewrite failed: KernelGuard PTX Admission Gate: recursive .func call cycle involving '_Z7rec_fibi' is unsupported"
     },
     {
@@ -1379,9 +1379,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 21.96,
-      "total_wall_ms": 0.363,
-      "rewrite_ms": 2.7571
+      "audit_us": 25.12,
+      "total_wall_ms": 0.366,
+      "rewrite_ms": 2.5586
     },
     {
       "case_id": "CL_01",
@@ -1395,9 +1395,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 9.11,
-      "total_wall_ms": 0.19,
-      "rewrite_ms": 1.7995
+      "audit_us": 11.87,
+      "total_wall_ms": 0.225,
+      "rewrite_ms": 1.6383
     },
     {
       "case_id": "CL_02",
@@ -1411,9 +1411,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 8.39,
-      "total_wall_ms": 0.198,
-      "rewrite_ms": 4.1804
+      "audit_us": 11.77,
+      "total_wall_ms": 0.215,
+      "rewrite_ms": 3.5388
     },
     {
       "case_id": "CL_03",
@@ -1427,9 +1427,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 21.85,
-      "total_wall_ms": 0.258,
-      "rewrite_ms": 2.3578
+      "audit_us": 25.81,
+      "total_wall_ms": 0.284,
+      "rewrite_ms": 2.1093
     },
     {
       "case_id": "CL_04",
@@ -1443,9 +1443,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 21.37,
-      "total_wall_ms": 0.237,
-      "rewrite_ms": 1.7235
+      "audit_us": 25.88,
+      "total_wall_ms": 0.279,
+      "rewrite_ms": 1.7855
     },
     {
       "case_id": "CL_05",
@@ -1459,9 +1459,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 7.86,
-      "total_wall_ms": 0.192,
-      "rewrite_ms": 2.8528
+      "audit_us": 9.45,
+      "total_wall_ms": 0.136,
+      "rewrite_ms": 2.4173
     },
     {
       "case_id": "CL_06",
@@ -1475,9 +1475,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 24.03,
-      "total_wall_ms": 0.257,
-      "rewrite_ms": 2.1189
+      "audit_us": 25.25,
+      "total_wall_ms": 0.273,
+      "rewrite_ms": 1.7783
     },
     {
       "case_id": "CL_07",
@@ -1491,9 +1491,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 23.62,
-      "total_wall_ms": 0.256,
-      "rewrite_ms": 1.2212
+      "audit_us": 28.84,
+      "total_wall_ms": 0.356,
+      "rewrite_ms": 1.5637
     },
     {
       "case_id": "CL_08",
@@ -1507,9 +1507,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 8.58,
-      "total_wall_ms": 0.185,
-      "rewrite_ms": 2.5314
+      "audit_us": 13.22,
+      "total_wall_ms": 0.238,
+      "rewrite_ms": 2.3042
     },
     {
       "case_id": "CL_09",
@@ -1523,9 +1523,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 21.85,
-      "total_wall_ms": 0.252,
-      "rewrite_ms": 1.2805
+      "audit_us": 28.2,
+      "total_wall_ms": 0.316,
+      "rewrite_ms": 1.9784
     },
     {
       "case_id": "CL_10",
@@ -1539,9 +1539,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 24.18,
-      "total_wall_ms": 0.264,
-      "rewrite_ms": 1.965
+      "audit_us": 25.56,
+      "total_wall_ms": 0.309,
+      "rewrite_ms": 1.9024
     },
     {
       "case_id": "CL_11",
@@ -1555,9 +1555,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 22.88,
-      "total_wall_ms": 0.263,
-      "rewrite_ms": 1.3228
+      "audit_us": 30.61,
+      "total_wall_ms": 0.326,
+      "rewrite_ms": 1.7808
     },
     {
       "case_id": "CL_12",
@@ -1571,9 +1571,9 @@
       "context_alive": true,
       "canary_intact": true,
       "ref_intact": true,
-      "audit_us": 23.78,
-      "total_wall_ms": 0.258,
-      "rewrite_ms": 1.4639
+      "audit_us": 29.38,
+      "total_wall_ms": 0.335,
+      "rewrite_ms": 1.5713
     }
   ]
 }

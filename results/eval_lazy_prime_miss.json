@@ -13,13 +13,13 @@
     "persistence_mode": "Enabled",
     "pstate": "P0",
     "clocks_locked": true,
-    "lgc_hardware_locked": false,
-    "clock_lock_method": "nvidia_smi_ac",
+    "lgc_hardware_locked": true,
+    "clock_lock_method": "nvidia_smi_lgc",
     "clock_mode": "locked_gpu_clocks_1410mhz",
-    "clocks_event_reasons": "0x0000000000000001",
-    "power_draw_w": 57.58,
+    "clocks_event_reasons": "0x0000000000000000",
+    "power_draw_w": 58.82,
     "power_limit_w": 250.0,
-    "temperature_c": 34.0
+    "temperature_c": 36.0
   },
   "summary": {
     "num_kernels": 8,
@@ -29,90 +29,21 @@
     "prime_perturbed_fallback_rate_pct": 0.0,
     "oob_fault_caught_count": 8,
     "oob_containment_rate_pct": 100.0,
-    "median_eager_cold_ms": 629.95,
-    "median_lazy_stage1_cold_ms": 536.62,
-    "median_lazy_vs_eager_hit_speedup_x": 1.18,
+    "median_eager_cold_ms": 506.34,
+    "median_lazy_stage1_cold_ms": 463.32,
+    "median_lazy_vs_eager_hit_speedup_x": 1.08,
     "on_demand_fallback_samples": 6,
-    "median_on_demand_fallback_compile_ms": 93.51,
-    "p90_on_demand_fallback_compile_ms": 136.25,
-    "max_on_demand_fallback_compile_ms": 168.76
+    "median_on_demand_fallback_compile_ms": 69.47,
+    "p90_on_demand_fallback_compile_ms": 139.15,
+    "max_on_demand_fallback_compile_ms": 195.36
   },
   "per_kernel": [
     {
       "kernel": "vec_add",
       "sace_elim_ratio": 1.0,
-      "eager_cold_ms": 518.39,
-      "lazy_stage1_cold_ms": 417.69,
-      "lazy_vs_eager_cold_speedup_x": 1.24,
-      "nominal_warm_wall_ms": 0.186,
-      "nominal_lazy_deltas": {
-        "fast": 1,
-        "wd": 0,
-        "checked": 0
-      },
-      "nominal_dispatch_stats": {
-        "dispatch_fast_count": 1,
-        "dispatch_watchdog_count": 0,
-        "dispatch_checked_count": 0,
-        "precondition_miss_count": 0,
-        "total_dispatches": 1,
-        "lazy_fast_compiles": 1,
-        "lazy_wd_compiles": 0,
-        "lazy_checked_compiles": 0,
-        "lazy_fallback_compile_count": 0
-      },
-      "nominal_precond_missed": false,
-      "prime_first_wall_ms": 181.14,
-      "prime_warm_wall_ms": 0.191,
-      "prime_lazy_deltas": {
-        "fast": 1,
-        "wd": 0,
-        "checked": 0
-      },
-      "prime_dispatch_stats": {
-        "dispatch_fast_count": 1,
-        "dispatch_watchdog_count": 0,
-        "dispatch_checked_count": 0,
-        "precondition_miss_count": 0,
-        "total_dispatches": 1,
-        "lazy_fast_compiles": 1,
-        "lazy_wd_compiles": 0,
-        "lazy_checked_compiles": 0,
-        "lazy_fallback_compile_count": 0
-      },
-      "prime_triggered_fallback": false,
-      "oob_first_wall_ms": 59.95,
-      "oob_cached_wall_ms": 0.301,
-      "oob_lazy_deltas": {
-        "fast": 0,
-        "wd": 0,
-        "checked": 1
-      },
-      "oob_dispatch_stats": {
-        "dispatch_fast_count": 0,
-        "dispatch_watchdog_count": 0,
-        "dispatch_checked_count": 1,
-        "precondition_miss_count": 1,
-        "total_dispatches": 1,
-        "lazy_fast_compiles": 0,
-        "lazy_wd_compiles": 0,
-        "lazy_checked_compiles": 1,
-        "lazy_fallback_compile_count": 1
-      },
-      "on_demand_fallback_compile_ms": 59.65,
-      "oob_fault_caught": true,
-      "oob_fault_names": [
-        "GLOBAL_READ_OOB",
-        "GLOBAL_WRITE_OOB"
-      ],
-      "oob_context_alive": true
-    },
-    {
-      "kernel": "fused_silu_mul",
-      "sace_elim_ratio": 1.0,
-      "eager_cold_ms": 504.63,
-      "lazy_stage1_cold_ms": 464.49,
-      "lazy_vs_eager_cold_speedup_x": 1.09,
+      "eager_cold_ms": 470.57,
+      "lazy_stage1_cold_ms": 443.05,
+      "lazy_vs_eager_cold_speedup_x": 1.06,
       "nominal_warm_wall_ms": 0.206,
       "nominal_lazy_deltas": {
         "fast": 1,
@@ -131,8 +62,8 @@
         "lazy_fallback_compile_count": 0
       },
       "nominal_precond_missed": false,
-      "prime_first_wall_ms": 201.27,
-      "prime_warm_wall_ms": 0.206,
+      "prime_first_wall_ms": 148.2,
+      "prime_warm_wall_ms": 0.153,
       "prime_lazy_deltas": {
         "fast": 1,
         "wd": 0,
@@ -150,8 +81,8 @@
         "lazy_fallback_compile_count": 0
       },
       "prime_triggered_fallback": false,
-      "oob_first_wall_ms": 57.98,
-      "oob_cached_wall_ms": 0.298,
+      "oob_first_wall_ms": 52.55,
+      "oob_cached_wall_ms": 0.384,
       "oob_lazy_deltas": {
         "fast": 0,
         "wd": 0,
@@ -168,7 +99,7 @@
         "lazy_checked_compiles": 1,
         "lazy_fallback_compile_count": 1
       },
-      "on_demand_fallback_compile_ms": 57.68,
+      "on_demand_fallback_compile_ms": 52.16,
       "oob_fault_caught": true,
       "oob_fault_names": [
         "GLOBAL_READ_OOB",
@@ -177,12 +108,12 @@
       "oob_context_alive": true
     },
     {
-      "kernel": "seeded_dropout",
+      "kernel": "fused_silu_mul",
       "sace_elim_ratio": 1.0,
-      "eager_cold_ms": 884.81,
-      "lazy_stage1_cold_ms": 724.97,
-      "lazy_vs_eager_cold_speedup_x": 1.22,
-      "nominal_warm_wall_ms": 0.195,
+      "eager_cold_ms": 498.41,
+      "lazy_stage1_cold_ms": 464.22,
+      "lazy_vs_eager_cold_speedup_x": 1.07,
+      "nominal_warm_wall_ms": 0.213,
       "nominal_lazy_deltas": {
         "fast": 1,
         "wd": 0,
@@ -200,8 +131,8 @@
         "lazy_fallback_compile_count": 0
       },
       "nominal_precond_missed": false,
-      "prime_first_wall_ms": 388.98,
-      "prime_warm_wall_ms": 0.177,
+      "prime_first_wall_ms": 168.47,
+      "prime_warm_wall_ms": 0.329,
       "prime_lazy_deltas": {
         "fast": 1,
         "wd": 0,
@@ -219,8 +150,8 @@
         "lazy_fallback_compile_count": 0
       },
       "prime_triggered_fallback": false,
-      "oob_first_wall_ms": 104.06,
-      "oob_cached_wall_ms": 0.331,
+      "oob_first_wall_ms": 60.2,
+      "oob_cached_wall_ms": 0.302,
       "oob_lazy_deltas": {
         "fast": 0,
         "wd": 0,
@@ -237,7 +168,76 @@
         "lazy_checked_compiles": 1,
         "lazy_fallback_compile_count": 1
       },
-      "on_demand_fallback_compile_ms": 103.73,
+      "on_demand_fallback_compile_ms": 59.9,
+      "oob_fault_caught": true,
+      "oob_fault_names": [
+        "GLOBAL_READ_OOB",
+        "GLOBAL_WRITE_OOB"
+      ],
+      "oob_context_alive": true
+    },
+    {
+      "kernel": "seeded_dropout",
+      "sace_elim_ratio": 1.0,
+      "eager_cold_ms": 684.41,
+      "lazy_stage1_cold_ms": 646.22,
+      "lazy_vs_eager_cold_speedup_x": 1.06,
+      "nominal_warm_wall_ms": 0.614,
+      "nominal_lazy_deltas": {
+        "fast": 1,
+        "wd": 0,
+        "checked": 0
+      },
+      "nominal_dispatch_stats": {
+        "dispatch_fast_count": 1,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 0,
+        "precondition_miss_count": 0,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 1,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 0,
+        "lazy_fallback_compile_count": 0
+      },
+      "nominal_precond_missed": false,
+      "prime_first_wall_ms": 360.73,
+      "prime_warm_wall_ms": 0.138,
+      "prime_lazy_deltas": {
+        "fast": 1,
+        "wd": 0,
+        "checked": 0
+      },
+      "prime_dispatch_stats": {
+        "dispatch_fast_count": 1,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 0,
+        "precondition_miss_count": 0,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 1,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 0,
+        "lazy_fallback_compile_count": 0
+      },
+      "prime_triggered_fallback": false,
+      "oob_first_wall_ms": 83.2,
+      "oob_cached_wall_ms": 0.264,
+      "oob_lazy_deltas": {
+        "fast": 0,
+        "wd": 0,
+        "checked": 1
+      },
+      "oob_dispatch_stats": {
+        "dispatch_fast_count": 0,
+        "dispatch_watchdog_count": 0,
+        "dispatch_checked_count": 1,
+        "precondition_miss_count": 1,
+        "total_dispatches": 1,
+        "lazy_fast_compiles": 0,
+        "lazy_wd_compiles": 0,
+        "lazy_checked_compiles": 1,
+        "lazy_fallback_compile_count": 1
+      },
+      "on_demand_fallback_compile_ms": 82.93,
       "oob_fault_caught": true,
       "oob_fault_names": [
         "GLOBAL_READ_OOB",
@@ -248,10 +248,10 @@
     {
       "kernel": "masked_add",
       "sace_elim_ratio": 1.0,
-      "eager_cold_ms": 644.96,
-      "lazy_stage1_cold_ms": 549.18,
-      "lazy_vs_eager_cold_speedup_x": 1.17,
-      "nominal_warm_wall_ms": 0.174,
+      "eager_cold_ms": 514.26,
+      "lazy_stage1_cold_ms": 436.67,
+      "lazy_vs_eager_cold_speedup_x": 1.18,
+      "nominal_warm_wall_ms": 0.213,
       "nominal_lazy_deltas": {
         "fast": 1,
         "wd": 0,
@@ -269,8 +269,8 @@
         "lazy_fallback_compile_count": 1
       },
       "nominal_precond_missed": true,
-      "prime_first_wall_ms": 207.61,
-      "prime_warm_wall_ms": 0.137,
+      "prime_first_wall_ms": 159.01,
+      "prime_warm_wall_ms": 0.138,
       "prime_lazy_deltas": {
         "fast": 1,
         "wd": 0,
@@ -289,7 +289,7 @@
       },
       "prime_triggered_fallback": false,
       "oob_first_wall_ms": 0.22,
-      "oob_cached_wall_ms": 0.179,
+      "oob_cached_wall_ms": 0.166,
       "oob_lazy_deltas": {
         "fast": 0,
         "wd": 0,
@@ -317,10 +317,10 @@
     {
       "kernel": "softmax_row",
       "sace_elim_ratio": 1.0,
-      "eager_cold_ms": 636.29,
-      "lazy_stage1_cold_ms": 613.44,
-      "lazy_vs_eager_cold_speedup_x": 1.04,
-      "nominal_warm_wall_ms": 0.211,
+      "eager_cold_ms": 431.76,
+      "lazy_stage1_cold_ms": 491.65,
+      "lazy_vs_eager_cold_speedup_x": 0.88,
+      "nominal_warm_wall_ms": 0.6,
       "nominal_lazy_deltas": {
         "fast": 1,
         "wd": 0,
@@ -338,8 +338,8 @@
         "lazy_fallback_compile_count": 0
       },
       "nominal_precond_missed": false,
-      "prime_first_wall_ms": 226.29,
-      "prime_warm_wall_ms": 0.11,
+      "prime_first_wall_ms": 184.84,
+      "prime_warm_wall_ms": 0.198,
       "prime_lazy_deltas": {
         "fast": 1,
         "wd": 0,
@@ -357,8 +357,8 @@
         "lazy_fallback_compile_count": 0
       },
       "prime_triggered_fallback": false,
-      "oob_first_wall_ms": 102.04,
-      "oob_cached_wall_ms": 0.308,
+      "oob_first_wall_ms": 72.91,
+      "oob_cached_wall_ms": 0.321,
       "oob_lazy_deltas": {
         "fast": 0,
         "wd": 0,
@@ -375,7 +375,7 @@
         "lazy_checked_compiles": 1,
         "lazy_fallback_compile_count": 1
       },
-      "on_demand_fallback_compile_ms": 101.73,
+      "on_demand_fallback_compile_ms": 72.59,
       "oob_fault_caught": true,
       "oob_fault_names": [
         "GLOBAL_READ_OOB",
@@ -386,10 +386,10 @@
     {
       "kernel": "rmsnorm_row",
       "sace_elim_ratio": 1.0,
-      "eager_cold_ms": 623.62,
-      "lazy_stage1_cold_ms": 524.06,
-      "lazy_vs_eager_cold_speedup_x": 1.19,
-      "nominal_warm_wall_ms": 0.204,
+      "eager_cold_ms": 516.52,
+      "lazy_stage1_cold_ms": 462.42,
+      "lazy_vs_eager_cold_speedup_x": 1.12,
+      "nominal_warm_wall_ms": 0.217,
       "nominal_lazy_deltas": {
         "fast": 1,
         "wd": 0,
@@ -407,8 +407,8 @@
         "lazy_fallback_compile_count": 0
       },
       "nominal_precond_missed": false,
-      "prime_first_wall_ms": 224.65,
-      "prime_warm_wall_ms": 0.194,
+      "prime_first_wall_ms": 185.27,
+      "prime_warm_wall_ms": 0.265,
       "prime_lazy_deltas": {
         "fast": 1,
         "wd": 0,
@@ -426,8 +426,8 @@
         "lazy_fallback_compile_count": 0
       },
       "prime_triggered_fallback": false,
-      "oob_first_wall_ms": 85.61,
-      "oob_cached_wall_ms": 0.326,
+      "oob_first_wall_ms": 66.68,
+      "oob_cached_wall_ms": 0.337,
       "oob_lazy_deltas": {
         "fast": 0,
         "wd": 0,
@@ -444,7 +444,7 @@
         "lazy_checked_compiles": 1,
         "lazy_fallback_compile_count": 1
       },
-      "on_demand_fallback_compile_ms": 85.29,
+      "on_demand_fallback_compile_ms": 66.34,
       "oob_fault_caught": true,
       "oob_fault_names": [
         "GLOBAL_READ_OOB",
@@ -455,10 +455,10 @@
     {
       "kernel": "gather_1d_indirect",
       "sace_elim_ratio": 0.3333,
-      "eager_cold_ms": 497.14,
-      "lazy_stage1_cold_ms": 453.91,
-      "lazy_vs_eager_cold_speedup_x": 1.1,
-      "nominal_warm_wall_ms": 0.221,
+      "eager_cold_ms": 488.17,
+      "lazy_stage1_cold_ms": 453.29,
+      "lazy_vs_eager_cold_speedup_x": 1.08,
+      "nominal_warm_wall_ms": 0.222,
       "nominal_lazy_deltas": {
         "fast": 1,
         "wd": 0,
@@ -476,8 +476,8 @@
         "lazy_fallback_compile_count": 0
       },
       "nominal_precond_missed": false,
-      "prime_first_wall_ms": 187.6,
-      "prime_warm_wall_ms": 0.174,
+      "prime_first_wall_ms": 163.77,
+      "prime_warm_wall_ms": 0.232,
       "prime_lazy_deltas": {
         "fast": 1,
         "wd": 0,
@@ -495,8 +495,8 @@
         "lazy_fallback_compile_count": 0
       },
       "prime_triggered_fallback": false,
-      "oob_first_wall_ms": 0.27,
-      "oob_cached_wall_ms": 0.223,
+      "oob_first_wall_ms": 0.36,
+      "oob_cached_wall_ms": 0.274,
       "oob_lazy_deltas": {
         "fast": 0,
         "wd": 0,
@@ -523,10 +523,10 @@
     {
       "kernel": "matmul_tiled",
       "sace_elim_ratio": 1.0,
-      "eager_cold_ms": 992.93,
-      "lazy_stage1_cold_ms": 757.23,
-      "lazy_vs_eager_cold_speedup_x": 1.31,
-      "nominal_warm_wall_ms": 0.252,
+      "eager_cold_ms": 779.14,
+      "lazy_stage1_cold_ms": 668.6,
+      "lazy_vs_eager_cold_speedup_x": 1.17,
+      "nominal_warm_wall_ms": 0.241,
       "nominal_lazy_deltas": {
         "fast": 1,
         "wd": 0,
@@ -544,8 +544,8 @@
         "lazy_fallback_compile_count": 0
       },
       "nominal_precond_missed": false,
-      "prime_first_wall_ms": 601.99,
-      "prime_warm_wall_ms": 0.184,
+      "prime_first_wall_ms": 583.04,
+      "prime_warm_wall_ms": 0.327,
       "prime_lazy_deltas": {
         "fast": 1,
         "wd": 0,
@@ -563,8 +563,8 @@
         "lazy_fallback_compile_count": 0
       },
       "prime_triggered_fallback": false,
-      "oob_first_wall_ms": 169.38,
-      "oob_cached_wall_ms": 0.614,
+      "oob_first_wall_ms": 195.96,
+      "oob_cached_wall_ms": 0.595,
       "oob_lazy_deltas": {
         "fast": 0,
         "wd": 0,
@@ -581,7 +581,7 @@
         "lazy_checked_compiles": 1,
         "lazy_fallback_compile_count": 1
       },
-      "on_demand_fallback_compile_ms": 168.76,
+      "on_demand_fallback_compile_ms": 195.36,
       "oob_fault_caught": true,
       "oob_fault_names": [
         "GLOBAL_READ_OOB",
