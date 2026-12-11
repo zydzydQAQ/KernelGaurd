@@ -50,17 +50,18 @@ require_exclusive_gpu() {
 }
 
 freeze_check() {
-    git rev-parse -q --verify "refs/tags/$FREEZE_TAG" >/dev/null || {
+    local git_cmd=(git -c "safe.directory=$ROOT")
+    "${git_cmd[@]}" rev-parse -q --verify "refs/tags/$FREEZE_TAG" >/dev/null || {
         echo "[freeze-check] tag $FREEZE_TAG missing: create it BEFORE touching held-out data:"
         echo "               git tag -a $FREEZE_TAG -m 'ADR-0005 O1 SACE rule freeze'"
         exit 2
     }
-    if ! git diff --quiet "$FREEZE_TAG" -- src include; then
+    if ! "${git_cmd[@]}" diff --quiet "$FREEZE_TAG" -- src include; then
         echo "[freeze-check] src/ or include/ differ from $FREEZE_TAG; held-out numbers would not be frozen-rule numbers."
         echo "               Label this run post-hoc (FREEZE_TAG=<new tag>) or check out the tag."
         exit 3
     fi
-    git rev-parse "$FREEZE_TAG" > "$OUT/FREEZE_COMMIT"
+    "${git_cmd[@]}" rev-parse "${FREEZE_TAG}^{commit}" > "$OUT/FREEZE_COMMIT"
     echo "[freeze-check] OK: frozen at $(cat "$OUT/FREEZE_COMMIT")"
 }
 
