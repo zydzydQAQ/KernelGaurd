@@ -2348,6 +2348,54 @@ void fuzz_round4_w1_and_high_risk_sace(std::mt19937_64& rng) {
         ++cases;
     }
 
+    // 10e) 200 adversarial .maxntid 2D/3D .shared and .global s32 overflow soundness cases
+    for (size_t i = 0; i < 200; ++i) {
+        const uint32_t max_t = 64u << (i % 4u); // 64, 128, 256, 512
+        std::ostringstream ptx;
+        ptx << ".version 8.0\n.target sm_80\n.address_size 64\n";
+        if ((i & 1u) == 0u) {
+            ptx << ".visible .entry w1_10e_sm_" << i << "(.param .u64 out) .maxntid " << max_t << ", 1, 1 {\n"
+                << "    .shared .align 4 .u32 sm[" << max_t << "];\n"
+                << "    .reg .u32 %r<7>; .reg .u64 %rd0;\n"
+                << "    ld.param.u64 %rd0, [out]; mov.u32 %r0, %tid.x; mov.u32 %r1, %tid.y;\n"
+                << "    mad.lo.u32 %r2, %r1, " << max_t << ", %r0; shl.b32 %r3, %r2, 2;\n"
+                << "    mov.u32 %r5, sm; add.u32 %r6, %r5, %r3;\n"
+                << "    st.shared.u32 [%r6], %r0; ld.shared.u32 %r4, [%r6];\n"
+                << "    st.global.u32 [%rd0], %r4; ret;\n}\n";
+            auto rr = rewrite_ptx(ptx.str(), cfg);
+            const auto* ep = rr.find_entry_plan("w1_10e_sm_" + std::to_string(i));
+            const uint32_t bx = 16u;
+            const uint32_t by = max_t / 16u; // bx * by == max_t, satisfies .maxntid total threads!
+            bool escaped = !rr.success;
+            if (!escaped && rr.stats.eliminated_static_shared > 0) {
+                if (!ep) {
+                    escaped = true;
+                } else {
+                    auto prep = ep->prepare_launch(snap, {base}, LaunchDims{1, 1, 1, bx, by, 1, 0}, pol);
+                    if (prep.preconditions_satisfied) escaped = true;
+                }
+            }
+            if (escaped) {
+                std::cerr << "[Fuzzer Part 10e FAIL] .maxntid 2D .shared OOB escaped SACE!\n";
+                std::abort();
+            }
+        } else {
+            ptx << ".visible .entry w1_10e_gl_" << i << "(.param .u64 out, .param .u32 N) .maxntid " << max_t << ", 1, 1 {\n"
+                << "    .reg .pred %p0; .reg .s32 %r<5>; .reg .u64 %rd<3>;\n"
+                << "    ld.param.u64 %rd0, [out]; ld.param.u32 %r0, [N];\n"
+                << "    mov.u32 %r1, %tid.y; mul.lo.s32 %r2, %r1, 1073741824; add.s32 %r3, %r2, %r2;\n"
+                << "    setp.ge.s32 %p0, %r3, %r0; @%p0 bra $EX;\n"
+                << "    mul.wide.s32 %rd1, %r3, 4; add.s64 %rd2, %rd0, %rd1;\n"
+                << "    st.global.u32 [%rd2], %r1;\n$EX:\n    ret;\n}\n";
+            auto rr = rewrite_ptx(ptx.str(), cfg);
+            if (!rr.success || rr.stats.eliminated_static_affine > 0) {
+                std::cerr << "[Fuzzer Part 10e FAIL] .maxntid 2D .global s32 overflow escaped SACE!\n";
+                std::abort();
+            }
+        }
+        ++cases;
+    }
+
     std::cout << "[Fuzzer Part 10: Round-4 W1 Soundness & High-Risk SACE Adversarial Slice] "
               << cases << " adversarial cases PASS (0 escapes)!\n";
 }
@@ -2366,6 +2414,6 @@ int main() {
     fuzz_grammar_driven_random_cfg(rng);
     fuzz_sace_counterexamples(rng);
     fuzz_round4_w1_and_high_risk_sace(rng);
-    std::cout << "[kg_ptx_fuzzer] ALL 38,402 DIFFERENTIAL FUZZ & COUNTEREXAMPLE CASES PASSED!\n";
+    std::cout << "[kg_ptx_fuzzer] ALL 38,602 DIFFERENTIAL FUZZ & COUNTEREXAMPLE CASES PASSED!\n";
     return 0;
 }

@@ -55,11 +55,13 @@ struct ModuleCallGraphInfo {
     std::unordered_set<std::string> instrumented_funcs;
     std::unordered_set<std::string> func_has_barrier;
     std::unordered_set<std::string> func_has_wbar;
+    std::unordered_set<std::string> func_has_its_wcoll;
     std::unordered_set<std::string> func_has_async_abort;
     std::unordered_set<std::string> func_needs_caller_locals;
     std::unordered_map<std::string, int> func_caller_local_slots;
     bool module_needs_shared_bar_state = false;
     bool module_needs_shared_wbar_state = false;
+    bool module_needs_shared_its_state = false;
 };
 
 struct EmitContext {
@@ -74,7 +76,6 @@ struct EmitContext {
     const std::vector<KgSharedRegion>& kg_shared_regions;
     const std::unordered_set<int>& hoisted_ptr_params;
     const std::unordered_map<int, ParamHoistPlan>& hoist_plans;
-    const std::unordered_set<int>& ondemand_direct_ptrs;
     const std::unordered_set<std::string>& fn_labels;
     int& site_counter;
 
@@ -89,9 +90,11 @@ struct EmitContext {
     std::string pbar_lanes{};
     std::string wbar_mask{};
     std::string wbar_done{};
+    std::string its_state{};
 
     bool has_soft_barriers = false;
     bool has_soft_wbar = false;
+    bool has_its_wcoll = false;
     bool use_mod_bar_state = false;
     uint32_t eff_uniform_bars_kept = 0;
     bool force_demote_all_bars = false;
@@ -137,6 +140,7 @@ struct EmitFunctionRequest {
     bool calls_instrumented_func = false;
     bool calls_bar_func = false;
     bool calls_wbar_func = false;
+    bool calls_its_wcoll_func = false;
     bool calls_async_abort_func = false;
 };
 
@@ -160,8 +164,10 @@ struct SoftBarInitSpec {
     std::string pbar_lanes{};
     std::string wbar_mask{};
     std::string wbar_done{};
+    std::string its_state{};
     bool init_cta_bar = false;
     bool init_wbar = false;
+    bool init_its_wcoll = false;
     bool init_shared_mem = false;
     int init_bar_id = -1;
 };
@@ -171,6 +177,7 @@ struct GridDrainInitSpec {
     std::string exit_lbl{};
     std::string bar_state{};
     std::string wbar_done{};
+    std::string its_state{};
     std::string uabort_sym{};
     int uabort_bar_id = -1;
     bool clamping_only_sfi = false;
@@ -180,6 +187,7 @@ struct GridDrainInitSpec {
     uint32_t body_uniform_bars = 0;
     bool body_has_soft_bars = false;
     bool body_has_soft_wbar = false;
+    bool body_has_its_wcoll = false;
 };
 
 // Admission Gate & Inter-Procedural `.func` Call-Graph Pass (src/ptx/admission_gate.cpp)

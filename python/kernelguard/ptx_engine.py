@@ -8,6 +8,13 @@ import tempfile
 import time
 from typing import Any, Dict, Optional, Sequence, Tuple
 
+# Sanity caps mirrored from include/kernelguard/limits.hpp (ADR-0005 P3)
+from kernelguard.limits import (
+    ADMISSION_MAX_REWRITTEN_BYTES,
+    ADMISSION_MAX_SOURCE_BYTES,
+    ADMISSION_MAX_VIRTUAL_REGS,
+)
+
 try:
     from kernelguard import _kernelguard_cpp as _cpp
 except ImportError:
@@ -107,9 +114,9 @@ class PtxRewriteOptions:
     emit_debug_comments: bool = False
     enable_dual_entry_dispatch: bool = True
     entry_emit_mode: str = "eager"  # "eager" | "fast_only" | "watchdog_only" | "checked_only"
-    max_source_bytes: int = 1_500_000
-    max_virtual_regs: int = 16_384
-    max_rewritten_bytes: int = 8_000_000
+    max_source_bytes: int = ADMISSION_MAX_SOURCE_BYTES
+    max_virtual_regs: int = ADMISSION_MAX_VIRTUAL_REGS
+    max_rewritten_bytes: int = ADMISSION_MAX_REWRITTEN_BYTES
 
     def to_cpp(self) -> Any:
         cpp = _require_cpp()
@@ -178,5 +185,11 @@ class PtxRewriterEngine:
             "uniform_barriers_kept": stats.uniform_barriers_kept,
             "soft_barriers_rewritten": stats.soft_barriers_rewritten,
             "instrumented_loop_backedges": stats.instrumented_loop_backedges,
+            "global_fail_non_param_base": getattr(stats, "global_fail_non_param_base", 0),
+            "global_fail_non_affine_index": getattr(stats, "global_fail_non_affine_index", 0),
+            "global_fail_missing_bound_guard": getattr(stats, "global_fail_missing_bound_guard", 0),
+            "global_fail_s32_overflow": getattr(stats, "global_fail_s32_overflow", 0),
+            "global_fail_alignment": getattr(stats, "global_fail_alignment", 0),
+            "global_fail_other": getattr(stats, "global_fail_other", 0),
             "elimination_ratio": round(stats.elimination_ratio(), 4),
         }

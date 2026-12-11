@@ -468,16 +468,15 @@ void evaluate_canonical_preconditions_split_host(
                     return true;
                 };
 
-                uint64_t nest_work = std::max<uint64_t>(1ULL, c.loop_const_work_mult);
-                if (nest_work > KG_MAX_GRID_LOOP_WORK) return false;
+                uint64_t param_trips = 1ULL;
                 if (c.param1_index >= 0) {
                     uint64_t t1 = 1ULL;
                     if (!eval_param_trips(c.param1_index, c.param1_type, c.max_loop_bound,
                                           c.loop_step1, c.loop_grid_stride_axis1, c.loop_bias1, c.loop_is_shift1, t1)) {
                         return false;
                     }
-                    if (t1 > KG_MAX_GRID_LOOP_WORK / nest_work) return false;
-                    nest_work *= t1;
+                    if (t1 > KG_MAX_GRID_LOOP_WORK / param_trips) return false;
+                    param_trips *= t1;
                 }
                 if (c.param2_index >= 0) {
                     uint64_t t2 = 1ULL;
@@ -485,8 +484,8 @@ void evaluate_canonical_preconditions_split_host(
                                           c.loop_step2, c.loop_grid_stride_axis2, c.loop_bias2, c.loop_is_shift2, t2)) {
                         return false;
                     }
-                    if (t2 > KG_MAX_GRID_LOOP_WORK / nest_work) return false;
-                    nest_work *= t2;
+                    if (t2 > KG_MAX_GRID_LOOP_WORK / param_trips) return false;
+                    param_trips *= t2;
                 }
                 if (c.param3_index >= 0) {
                     uint64_t t3 = 1ULL;
@@ -494,9 +493,13 @@ void evaluate_canonical_preconditions_split_host(
                                           c.loop_step3, c.loop_grid_stride_axis3, c.loop_bias3, c.loop_is_shift3, t3)) {
                         return false;
                     }
-                    if (t3 > KG_MAX_GRID_LOOP_WORK / nest_work) return false;
-                    nest_work *= t3;
+                    if (t3 > KG_MAX_GRID_LOOP_WORK / param_trips) return false;
+                    param_trips *= t3;
                 }
+                const uint64_t cmult = std::max<uint64_t>(1ULL, c.loop_const_work_mult);
+                if (cmult > KG_MAX_GRID_LOOP_WORK / param_trips) return false;
+                const uint64_t nest_work = param_trips * cmult;
+
                 uint64_t gx = dims.grid_x, gy = dims.grid_y, gz = dims.grid_z;
                 if (gx == 0 || gy == 0 || gz == 0) return false;
                 if (gx > KG_MAX_GRID_LOOP_WORK || gy > KG_MAX_GRID_LOOP_WORK / gx) return false;
@@ -504,6 +507,22 @@ void evaluate_canonical_preconditions_split_host(
                 if (gz > KG_MAX_GRID_LOOP_WORK / gxy) return false;
                 uint64_t total_ctas = gxy * gz;
                 if (nest_work > KG_MAX_GRID_LOOP_WORK / total_ctas) return false;
+
+                // Sound compute-DoS bound: couple weighted loop-body cycle cost directly to opt_ctx->cycle_budget!
+                constexpr uint64_t KG_MAX_GRID_LOOP_CYCLES = 4294967296ULL;
+                const uint64_t bcyc = std::max<uint64_t>(4ULL, c.loop_body_cycles);
+                if (bcyc > KG_MAX_GRID_LOOP_CYCLES / param_trips) return false;
+                const uint64_t per_cta_cycles = param_trips * bcyc;
+                if (opt_ctx != nullptr && opt_ctx->cycle_budget > 0ULL) {
+                    if (per_cta_cycles > opt_ctx->cycle_budget) return false;
+                    const uint64_t max_grid_cycles =
+                        (opt_ctx->cycle_budget > KG_MAX_GRID_LOOP_CYCLES / 64ULL)
+                            ? KG_MAX_GRID_LOOP_CYCLES
+                            : (opt_ctx->cycle_budget * 64ULL);
+                    if (per_cta_cycles > max_grid_cycles / total_ctas) return false;
+                } else {
+                    if (per_cta_cycles > KG_MAX_GRID_LOOP_CYCLES / total_ctas) return false;
+                }
                 return true;
             };
             if (!eval_one_loop()) out_loop_ok = false;
@@ -684,8 +703,10 @@ void evaluate_canonical_preconditions_split_host(
             if (dims.grid_x == 0 || dims.grid_y == 0 || dims.grid_z == 0 ||
                 dims.block_x == 0 || dims.block_y == 0 || dims.block_z == 0) return true;
             uint64_t stride = 0;
-            if (!extract_nonneg_u64_host(raw_param_bits, num_params, c.stride_param_index, c.stride_param_type, stride)) return false;
-            if (stride > KG_MAX_S32_INDEX_ELEMS) return false;
+            if (c.stride_param_index >= 0) {
+                if (!extract_nonneg_u64_host(raw_param_bits, num_params, c.stride_param_index, c.stride_param_type, stride)) return false;
+                if (stride > KG_MAX_S32_INDEX_ELEMS) return false;
+            }
             auto eval_gb_max = [&](const int64_t cc[3], const int64_t tc[3], int64_t c0, uint64_t& out_m) -> bool {
                 if (c0 < 0) return false;
                 uint64_t acc = static_cast<uint64_t>(c0);
@@ -877,12 +898,14 @@ void emit_canonical_preconditions_ptx(
 
         if (c.kind == CanonicalCheckKind::LoopFinite) {
             constexpr uint64_t KG_MAX_GRID_LOOP_WORK = 67108864ULL;
+            constexpr uint64_t KG_MAX_GRID_LOOP_CYCLES = 4294967296ULL;
             const uint64_t cmult = std::max<uint64_t>(1ULL, c.loop_const_work_mult);
-            if (cmult > KG_MAX_GRID_LOOP_WORK) {
+            const uint64_t bcyc = std::max<uint64_t>(4ULL, c.loop_body_cycles);
+            if (cmult > KG_MAX_GRID_LOOP_WORK || bcyc > KG_MAX_GRID_LOOP_CYCLES) {
                 out << "    bra " << slow_lbl << ";\n";
                 continue;
             }
-            out << "    mov.u64 %kg_tmp64, " << cmult << ";\n";
+            out << "    mov.u64 %kg_tmp64, 1;\n";
             auto emit_mul_param_trips = [&](int pidx, const std::string& pname, const std::string& ptype,
                                             uint64_t max_b, uint64_t step, int gs_axis,
                                             uint64_t bias, bool is_shift) {
@@ -946,7 +969,8 @@ void emit_canonical_preconditions_ptx(
                                  c.max_loop_bound2, c.loop_step2, c.loop_grid_stride_axis2, c.loop_bias2, c.loop_is_shift2);
             emit_mul_param_trips(c.param3_index, c.param3_name, c.param3_type,
                                  c.max_loop_bound3, c.loop_step3, c.loop_grid_stride_axis3, c.loop_bias3, c.loop_is_shift3);
-            // Exact host/device parity: enforce total_ctas * nest_work <= 67,108,864 (64M CTA-iters)
+            // Exact host/device parity: enforce total_ctas * (param_trips * cmult) <= 64M AND
+            // cycle-weighted per-CTA / total-grid budget coupled to ctx->cycle_budget!
             out << "    mov.u32 %kg_tmp32, %nctaid.x;\n";
             out << "    cvt.u64.u32 %kg_off, %kg_tmp32;\n";
             out << "    mov.u32 %kg_tmp32, %nctaid.y;\n";
@@ -955,8 +979,30 @@ void emit_canonical_preconditions_ptx(
             out << "    mov.u32 %kg_tmp32, %nctaid.z;\n";
             out << "    cvt.u64.u32 %kg_lim, %kg_tmp32;\n";
             emit_checked_mul_u64_ptx(out, "%kg_off", "%kg_lim", "%kg_rb", slow_lbl);
+            // %kg_off = total_ctas, %kg_tmp64 = param_trips
+            out << "    mov.u64 %kg_scan_b, %kg_tmp64;\n";
+            out << "    mov.u64 %kg_lim, " << cmult << ";\n";
+            emit_checked_mul_u64_ptx(out, "%kg_scan_b", "%kg_lim", "%kg_rb", slow_lbl);
+            emit_checked_mul_u64_ptx(out, "%kg_scan_b", "%kg_off", "%kg_rb", slow_lbl);
+            out << "    setp.gt.u64 %kg_p, %kg_scan_b, " << KG_MAX_GRID_LOOP_WORK << ";\n";
+            out << "    @%kg_p bra " << slow_lbl << ";\n";
+            // per_cta_cycles = param_trips * bcyc -> %kg_tmp64
+            out << "    mov.u64 %kg_lim, " << bcyc << ";\n";
+            emit_checked_mul_u64_ptx(out, "%kg_tmp64", "%kg_lim", "%kg_rb", slow_lbl);
+            out << "    setp.gt.u64 %kg_p, %kg_tmp64, " << KG_MAX_GRID_LOOP_CYCLES << ";\n";
+            out << "    @%kg_p bra " << slow_lbl << ";\n";
+            // Load ctx->cycle_budget into %kg_lim; if > 0 enforce per_cta_cycles <= cycle_budget
+            // and total_ctas * per_cta_cycles <= min(4B, cycle_budget * 64)
+            out << "    ld.global.nc.u64 %kg_lim, [%kg_ctx + " << ctx_off::CYCLE_BUDGET << "];\n";
+            out << "    setp.eq.u64 %kg_p, %kg_lim, 0;\n";
+            out << "    selp.u64 %kg_rb, " << KG_MAX_GRID_LOOP_CYCLES << ", %kg_lim, %kg_p;\n";
+            out << "    setp.gt.u64 %kg_p, %kg_tmp64, %kg_rb;\n";
+            out << "    @%kg_p bra " << slow_lbl << ";\n";
+            out << "    setp.gt.u64 %kg_p, %kg_rb, " << (KG_MAX_GRID_LOOP_CYCLES / 64ULL) << ";\n";
+            out << "    mul.lo.u64 %kg_scan_b, %kg_rb, 64;\n";
+            out << "    selp.u64 %kg_scan_b, " << KG_MAX_GRID_LOOP_CYCLES << ", %kg_scan_b, %kg_p;\n";
             emit_checked_mul_u64_ptx(out, "%kg_tmp64", "%kg_off", "%kg_rb", slow_lbl);
-            out << "    setp.gt.u64 %kg_p, %kg_tmp64, " << KG_MAX_GRID_LOOP_WORK << ";\n";
+            out << "    setp.gt.u64 %kg_p, %kg_tmp64, %kg_scan_b;\n";
             out << "    @%kg_p bra " << slow_lbl << ";\n";
             continue;
         }
@@ -1257,9 +1303,13 @@ void emit_canonical_preconditions_ptx(
                 }
             }
         } else if (c.span_kind == CanonicalSpanKind::GridBlock2D) {
-            emit_load_param_nonneg_u64_ptx(out, c.stride_param_name, c.stride_param_type, "%kg_scan_b", slow_lbl);
-            out << "    setp.gt.u64 %kg_p, %kg_scan_b, " << KG_MAX_S32_INDEX_ELEMS << ";\n";
-            out << "    @%kg_p bra " << slow_lbl << ";\n";
+            if (c.stride_param_index >= 0) {
+                emit_load_param_nonneg_u64_ptx(out, c.stride_param_name, c.stride_param_type, "%kg_scan_b", slow_lbl);
+                out << "    setp.gt.u64 %kg_p, %kg_scan_b, " << KG_MAX_S32_INDEX_ELEMS << ";\n";
+                out << "    @%kg_p bra " << slow_lbl << ";\n";
+            } else {
+                out << "    mov.u64 %kg_scan_b, 0;\n";
+            }
             auto emit_gb_max_ptx = [&](const int64_t cc[3], const int64_t tc[3], int64_t c0, const char* dst_r) {
                 const char* grs[3] = {"%nctaid.x", "%nctaid.y", "%nctaid.z"};
                 const char* brs[3] = {"%ntid.x", "%ntid.y", "%ntid.z"};

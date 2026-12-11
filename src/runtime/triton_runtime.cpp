@@ -696,7 +696,7 @@ TritonSessionDispatchState prepare_triton_session_dispatch(
     // async VMM reclamation knows about peer Triton streams.
     hook->record_observed_stream(req.stream_handle);
     if (hook->is_circuit_broken()) {
-        throw std::runtime_error("KernelGuard session circuit breaker tripped (timeout/deadlock)");
+        throw std::runtime_error("KernelGuard session circuit breaker tripped (timeout/deadlock/launch-flood)");
     }
 
     state.session_active = true;

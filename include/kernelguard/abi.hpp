@@ -6,10 +6,10 @@
 #include <string>
 #include <vector>
 
+#include "kernelguard/limits.hpp"
+
 namespace kernelguard {
 
-constexpr uint32_t KG_MAX_REGIONS = 4096;
-constexpr uint32_t KG_MAX_PARAMS  = 32;
 constexpr uint32_t KG_INVALID_REGION = 0xFFFFFFFFu;
 constexpr uint32_t KG_DEFAULT_STRIDE_MASK = 0x3FFu;
 
@@ -31,6 +31,7 @@ constexpr uint32_t KG_FAULT_REWARD_TAMPER     = 1u << 6;
 constexpr uint32_t KG_FAULT_DEVICE_ASSERT     = 1u << 7;
 constexpr uint32_t KG_FAULT_UNSAFE_PTX        = 1u << 8;
 constexpr uint32_t KG_FAULT_LOCAL_OOB         = 1u << 9;
+constexpr uint32_t KG_FAULT_HOST_LAUNCH_FLOOD = 1u << 10;
 
 // Region descriptor: exactly 32 bytes (index shift = 5), stored sorted by `base` ascending
 struct alignas(32) KGRegionDesc {
@@ -167,7 +168,7 @@ struct LaunchDims {
 };
 
 struct LaunchPolicy {
-    uint64_t cycle_budget = 200000000ULL;
+    uint64_t cycle_budget = KG_DEFAULT_CYCLE_BUDGET;
     uint32_t check_stride_mask = KG_DEFAULT_STRIDE_MASK;
     uint64_t wall_timeout_ns = 0ULL; // 0 => derived dynamically from cycle_budget
 };
@@ -198,7 +199,8 @@ struct FaultReport {
                                 KG_FAULT_SHARED_OOB | KG_FAULT_LOCAL_OOB)) != 0;
     }
     bool has_hang_or_deadlock() const {
-        return (fault_bitmap & (KG_FAULT_TIMEOUT | KG_FAULT_BARRIER_DIVERGENT)) != 0;
+        return (fault_bitmap & (KG_FAULT_TIMEOUT | KG_FAULT_BARRIER_DIVERGENT |
+                                KG_FAULT_HOST_LAUNCH_FLOOD)) != 0;
     }
     bool has_reward_tamper() const {
         return (fault_bitmap & KG_FAULT_REWARD_TAMPER) != 0;

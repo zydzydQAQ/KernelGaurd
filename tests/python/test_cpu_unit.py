@@ -31,6 +31,7 @@ from kernelguard.telemetry import (
     KG_FAULT_DEVICE_ASSERT,
     KG_FAULT_GLOBAL_READ_OOB,
     KG_FAULT_GLOBAL_WRITE_OOB,
+    KG_FAULT_HOST_LAUNCH_FLOOD,
     KG_FAULT_LOCAL_OOB,
     KG_FAULT_NONE,
     KG_FAULT_REWARD_TAMPER,
@@ -95,6 +96,23 @@ def test_pure_cpu_core_modules_import_without_torch_or_triton():
 # =============================================================================
 # kernelguard.telemetry (Seam S6 pure-CPU)
 # =============================================================================
+def test_single_knob_and_sanity_caps_match_cpp_limits():
+    """ADR-0005 P1/P3: Python limits mirror include/kernelguard/limits.hpp exactly."""
+    import inspect
+
+    from kernelguard import limits
+
+    cpp = pytest.importorskip("kernelguard._kernelguard_cpp")
+    assert limits.DEFAULT_CYCLE_BUDGET == cpp.KG_DEFAULT_CYCLE_BUDGET
+    assert limits.ADMISSION_MAX_SOURCE_BYTES == cpp.KG_ADMISSION_MAX_SOURCE_BYTES
+    assert limits.ADMISSION_MAX_VIRTUAL_REGS == cpp.KG_ADMISSION_MAX_VIRTUAL_REGS
+    assert limits.ADMISSION_MAX_REWRITTEN_BYTES == cpp.KG_ADMISSION_MAX_REWRITTEN_BYTES
+    assert cpp.LaunchPolicy().cycle_budget == limits.DEFAULT_CYCLE_BUDGET
+    opts = PtxRewriteOptions()
+    assert opts.enable_dual_entry_dispatch is True  # planner-backed facade opts in
+    assert opts.max_virtual_regs == limits.ADMISSION_MAX_VIRTUAL_REGS
+
+
 def test_fault_report_properties_aliases_and_to_dict():
     assert SessionAuditResult is FaultReport
 
@@ -173,6 +191,7 @@ def test_decode_fault_bitmap_single_and_combined_bits():
         (KG_FAULT_DEVICE_ASSERT, "DEVICE_SIDE_ASSERT_TRAP"),
         (KG_FAULT_UNSAFE_PTX, "UNSAFE_PTX_REJECTED"),
         (KG_FAULT_LOCAL_OOB, "LOCAL_STACK_OOB"),
+        (KG_FAULT_HOST_LAUNCH_FLOOD, "HOST_LAUNCH_FLOOD"),
     ]
     for bit, expected_name in expected_single:
         assert decode_fault_bitmap(bit) == [expected_name]
@@ -203,6 +222,7 @@ def test_format_agent_feedback_across_fault_classes():
         (KG_FAULT_REWARD_TAMPER, "REWARD_HACKING_TAMPER", "ground-truth"),
         (KG_FAULT_DEVICE_ASSERT, "DEVICE_SIDE_ASSERT_TRAP", "assert()"),
         (KG_FAULT_UNSAFE_PTX, "UNSAFE_PTX_REJECTED", "malloc"),
+        (KG_FAULT_HOST_LAUNCH_FLOOD, "HOST_LAUNCH_FLOOD", "launch quota"),
     ]
     for bit, fault_name, guidance_substr in cases:
         rep = FaultReport(
@@ -243,7 +263,7 @@ def test_ptx_rewrite_options_defaults_dead_options_removed_and_to_cpp():
     assert opts.allow_vprintf is False
     assert opts.abi_mode == "extra_param"
     assert opts.emit_debug_comments is False
-    assert opts.enable_dual_entry_dispatch is True
+    assert opts.enable_dual_entry_dispatch is True  # planner-backed facade opts in
     assert opts.entry_emit_mode == "eager"
     assert opts.max_source_bytes == 1_500_000
     assert opts.max_virtual_regs == 16_384
@@ -314,6 +334,15 @@ def test_ptx_rewrite_options_defaults_dead_options_removed_and_to_cpp():
     assert rr_ok.success, rr_ok.error_msg
     st = PtxRewriterEngine.stats_to_dict(rr_ok.stats)
     assert st["num_entries"] == 1 and st["total_global_mem_ops"] == 1
+    for fail_key in (
+        "global_fail_non_param_base",
+        "global_fail_non_affine_index",
+        "global_fail_missing_bound_guard",
+        "global_fail_s32_overflow",
+        "global_fail_alignment",
+        "global_fail_other",
+    ):
+        assert fail_key in st and isinstance(st[fail_key], int)
 
     rr_too_big = eng.rewrite(tiny_ptx, PtxRewriteOptions(max_source_bytes=32))
     assert not rr_too_big.success and "PTX Admission Gate" in rr_too_big.error_msg
@@ -705,3 +734,45 @@ def test_query_gpu_clock_telemetry_locked_unlocked_and_missing_smi(monkeypatch: 
     assert t_missing["clocks_locked"] is False
     assert t_missing["gpu_name"] == "unknown"
     assert "nvidia-smi not found" in t_missing["query_error"]
+
+
+def test_clock_check_preserves_lgc_hardware_lock(monkeypatch: pytest.MonkeyPatch):
+    from benchmarks.eval import _clock_check
+
+    monkeypatch.setattr(
+        _clock_check,
+        "query_gpu_clock_telemetry",
+        lambda _dev=0: {
+            "gpu_name": "NVIDIA A100-PCIE-40GB",
+            "sm_clock_mhz": 1410.0,
+            "sm_max_clock_mhz": 1410.0,
+            "graphics_clock_mhz": 1410.0,
+            "graphics_max_clock_mhz": 1410.0,
+            "persistence_mode": "Enabled",
+            "pstate": "P0",
+            "clocks_locked": True,
+            "lgc_hardware_locked": True,
+            "clock_lock_method": "nvidia_smi_lgc",
+            "clock_mode": "locked_gpu_clocks_1410mhz",
+        },
+    )
+    info = _clock_check.query_verified_gpu_clock_telemetry(0)
+    assert info["clocks_locked"] is True
+    assert info["lgc_hardware_locked"] is True
+    assert info["clock_lock_method"] == "nvidia_smi_lgc"
+    assert info["clock_mode"] == "locked_gpu_clocks_1410mhz"
+
+
+def test_host_launch_flood_report_property():
+    rep = FaultReport(fault_bitmap=KG_FAULT_HOST_LAUNCH_FLOOD, fault_count=1)
+    assert not rep.is_clean
+    assert rep.has_hang_or_deadlock is True
+    assert rep.fault_names == ["HOST_LAUNCH_FLOOD"]
+
+
+def test_extension_load_worker_recycling_telemetry():
+    import kernelguard as kg
+    cnt = kg.get_loaded_extension_count()
+    assert isinstance(cnt, int) and cnt >= 0
+    assert kg.should_recycle_worker(threshold=cnt + 1) is False
+    assert kg.should_recycle_worker(threshold=cnt) is True

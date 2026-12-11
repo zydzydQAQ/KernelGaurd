@@ -94,10 +94,10 @@ private:
     void allocate_ctx_chunk_unlocked();
     void release_graph_region_slot_ref_unlocked(size_t ridx);
 
-    static constexpr size_t CTX_CHUNK_SLOTS = 512;
-    static constexpr size_t MAX_CTX_CHUNKS = 32; // up to 16,384 concurrent in-flight slots
-    static constexpr size_t NUM_NORMAL_REGION_SLOTS = 32;
-    static constexpr size_t NUM_GRAPH_REGION_SLOTS = 32;
+    static constexpr size_t CTX_CHUNK_SLOTS = KG_CTX_CHUNK_SLOTS;
+    static constexpr size_t MAX_CTX_CHUNKS = KG_MAX_CTX_CHUNKS;
+    static constexpr size_t NUM_NORMAL_REGION_SLOTS = KG_NUM_NORMAL_REGION_SLOTS;
+    static constexpr size_t NUM_GRAPH_REGION_SLOTS = KG_NUM_GRAPH_REGION_SLOTS;
     static constexpr size_t NUM_REGION_SLOTS = NUM_NORMAL_REGION_SLOTS + NUM_GRAPH_REGION_SLOTS;
 
     std::shared_ptr<CudaDriverPort> driver_;

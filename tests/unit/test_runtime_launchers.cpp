@@ -352,7 +352,61 @@ void test_csprng_session_token_hardening_and_circuit_breaker() {
     rt.begin_session(20000000ULL, false, true);
     KG_ASSERT(!rt.is_session_circuit_broken() && rt.check_session_launch_budget(),
               "new session must reset circuit breaker");
+    KG_ASSERT(rt.session_wall_limit_ns() == 8000000000ULL,
+              "20M cycle_budget must clamp wall limit to 8s floor");
     rt.end_session();
+
+    // 4. Dynamic wall-time scaling with cycle_budget + Split Trusted vs Untrusted Quotas + HOST_LAUNCH_FLOOD
+    rt.begin_session(15000000000ULL, false, true);
+    KG_ASSERT(rt.session_wall_limit_ns() == 30000000000ULL,
+              "15B cycle_budget must scale session wall limit to 30s");
+    rt.end_session();
+
+    rt.begin_session(100000000000ULL, false, true);
+    KG_ASSERT(rt.session_wall_limit_ns() == 120000000000ULL,
+              "100B cycle_budget must clamp session wall limit to 120s ceiling");
+    rt.end_session();
+
+    rt.set_session_launch_quotas(/*max_untrusted=*/8ULL, /*max_trusted=*/24ULL);
+    rt.begin_session(20000000ULL, false, true);
+    for (int i = 0; i < 16; ++i) {
+        KG_ASSERT(rt.check_session_launch_budget(/*is_trusted=*/true),
+                  "trusted launches within trusted quota must pass even above untrusted quota");
+    }
+    for (int i = 0; i < 8; ++i) {
+        KG_ASSERT(rt.check_session_launch_budget(/*is_trusted=*/false),
+                  "untrusted launches within untrusted quota must pass");
+    }
+    KG_ASSERT(!rt.check_session_launch_budget(/*is_trusted=*/false),
+              "9th untrusted launch exceeding quota=8 must fail");
+    KG_ASSERT(rt.is_session_circuit_broken(),
+              "HOST_LAUNCH_FLOOD must trip session circuit breaker");
+    FaultReport flood_rep = rt.end_session();
+    KG_ASSERT((flood_rep.fault_bitmap & KG_FAULT_HOST_LAUNCH_FLOOD) != 0 &&
+                  (flood_rep.fault_bitmap & KG_FAULT_TIMEOUT) == 0 &&
+                  flood_rep.has_hang_or_deadlock(),
+              "launch quota breach must report distinct KG_FAULT_HOST_LAUNCH_FLOOD");
+    rt.set_session_launch_quotas(16384ULL, 131072ULL);
+
+    // 5. Tier-2 VA Block Pool toggle evicts cached VA slots while retaining physical handle caching
+    {
+        auto fake_va = std::make_shared<FakeCudaDriverAdapter>(2ULL * 1024ULL * 1024ULL);
+        VmmArena va_arena(0, true, fake_va);
+        va_arena.init();
+        auto a1 = va_arena.allocate(4ULL * 1024ULL * 1024ULL, KG_PERM_RW, "t2_blk");
+        va_arena.free_allocation(a1.id);
+        KG_ASSERT(va_arena.stats().cached_va_slots == 1,
+                  "Tier-2 VA block pool ON must retain freed 4 MiB VA slot");
+        va_arena.set_tier2_va_pool_enabled(false);
+        KG_ASSERT(!va_arena.tier2_va_pool_enabled() && va_arena.stats().cached_va_slots == 0 &&
+                      va_arena.stats().cached_handles >= 2,
+                  "Disabling Tier-2 VA pool must evict VA slots while returning handles to handle cache");
+        auto a2 = va_arena.allocate(4ULL * 1024ULL * 1024ULL, KG_PERM_RW, "t2_blk2");
+        va_arena.free_allocation(a2.id);
+        KG_ASSERT(va_arena.stats().cached_va_slots == 0,
+                  "Freed Tier-2 block must not enter VA pool while disabled");
+        va_arena.free_all_allocations();
+    }
 }
 
 void test_host_dma_tma_async_vmm_canaries_and_driver_trust() {

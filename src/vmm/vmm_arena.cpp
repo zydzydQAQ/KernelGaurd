@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <thread>
@@ -27,7 +28,12 @@ VmmArena::VmmArena(int device_ordinal,
     : driver_(driver ? std::move(driver) : create_default_cuda_driver_port(false)),
       ctx_pool_(driver_),
       device_ordinal_(device_ordinal),
-      enable_handle_caching_(enable_handle_caching) {}
+      enable_handle_caching_(enable_handle_caching) {
+    const char* dis_va = std::getenv("KG_DISABLE_TIER2_VA_POOL");
+    if (dis_va && std::strcmp(dis_va, "1") == 0) {
+        enable_tier2_va_pool_ = false;
+    }
+}
 
 VmmArena::~VmmArena() {
     try {
@@ -103,6 +109,14 @@ void VmmArena::set_handle_caching(bool enabled) {
         evict_all_tier2_blocks_unlocked(/*release_to_driver=*/false);
     }
     enable_handle_caching_ = enabled;
+}
+
+void VmmArena::set_tier2_va_pool_enabled(bool enabled) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!enabled) {
+        evict_all_tier2_blocks_unlocked(/*release_to_driver=*/false);
+    }
+    enable_tier2_va_pool_ = enabled;
 }
 
 uint64_t VmmArena::acquire_granule_handle() {
@@ -298,7 +312,7 @@ VmmAllocation VmmArena::allocate(size_t requested_bytes,
     const size_t num_granules = mapped_bytes / granularity_;
 
     // Fast path: reuse an exact-sized warm mapped Tier-2 VA block (guard pages stay unmapped!)
-    if (enable_handle_caching_ && !is_ref_ground_truth && !cached_tier2_blocks_.empty()) {
+    if (enable_handle_caching_ && enable_tier2_va_pool_ && !is_ref_ground_truth && !cached_tier2_blocks_.empty()) {
         for (size_t i = cached_tier2_blocks_.size(); i > 0; --i) {
             auto& cand = cached_tier2_blocks_[i - 1];
             if (cand.mapped_bytes == mapped_bytes && cand.guard_bytes == guard_bytes) {
@@ -744,7 +758,7 @@ void VmmArena::free_allocation(uint64_t alloc_id) {
             if (prev > 0) dedicated_ref_count_.store(prev - 1, std::memory_order_release);
         }
         const bool can_va_cache =
-            enable_handle_caching_ && !ia.pub.is_ref_ground_truth && ia.mapped &&
+            enable_handle_caching_ && enable_tier2_va_pool_ && !ia.pub.is_ref_ground_truth && ia.mapped &&
             ia.pub.mapped_bytes > 0 && ia.pub.mapped_bytes <= MAX_CACHED_TIER2_BYTES;
         if (can_va_cache) {
             // Keep VA + unmapped guard pages + physical mapping warm in the Tier-2 VA block pool

@@ -2060,6 +2060,218 @@ void test_ptx_image_detection_and_fatbin_extraction() {
     }
 }
 
+void test_atc27_soundness_loop_dce_and_global_fail_stats() {
+    RewriteConfig cfg;
+    cfg.abi_mode = CtxAbiMode::ExtraParam;
+    cfg.enable_dual_entry_dispatch = true;
+    cfg.entry_emit_mode = EntryEmitMode::EagerMultiVersion;
+
+    // 1. .maxntid 256, 1, 1 MUST NOT statically bound %tid.y == 0 on .shared or s32 overflow on .global
+    {
+        const std::string p_maxntid_smem = R"(
+.version 8.0
+.target sm_80
+.address_size 64
+.visible .entry maxntid_smem_k(.param .u64 out) .maxntid 256, 1, 1 {
+    .shared .align 4 .u32 sbuf[256];
+    .reg .u32 %r<8>;
+    .reg .u64 %rd<3>;
+    ld.param.u64 %rd0, [out];
+    mov.u32 %r0, %tid.x;
+    mov.u32 %r1, %tid.y;
+    shl.b32 %r2, %r1, 8;
+    add.u32 %r3, %r0, %r2;
+    shl.b32 %r4, %r3, 2;
+    mov.u32 %r6, sbuf;
+    add.u32 %r7, %r6, %r4;
+    st.shared.u32 [%r7], %r0;
+    ld.shared.u32 %r5, [%r7];
+    st.global.u32 [%rd0], %r5;
+    ret;
+}
+)";
+        auto rr = rewrite_ptx(p_maxntid_smem, cfg);
+        KG_ASSERT(rr.success, "maxntid_smem_k rewrite failed: " + rr.error_msg);
+        const auto* ep = rr.find_entry_plan("maxntid_smem_k");
+        KG_ASSERT(ep != nullptr, "missing entry plan for maxntid_smem_k");
+        const uint64_t b0 = 0x100000000ULL;
+        RegionSnapshot snap0{{{b0, 64, KG_PERM_RW, 1, false, "out"}}};
+        LaunchPolicy pol0{50000000ULL, KG_DEFAULT_STRIDE_MASK};
+        auto prep_2d = ep->prepare_launch(snap0, {b0}, LaunchDims{1, 1, 1, 16, 16, 1, 0}, pol0);
+        KG_ASSERT(rr.stats.eliminated_static_shared == 0 ||
+                      (!prep_2d.preconditions_satisfied && prep_2d.used_checked_clone),
+                  ".maxntid 256,1,1 must reject 2D (16x16) .shared launch onto checked clone");
+        auto prep_1d = ep->prepare_launch(snap0, {b0}, LaunchDims{1, 1, 1, 256, 1, 1, 0}, pol0);
+        KG_ASSERT(prep_1d.preconditions_satisfied && !prep_1d.used_checked_clone,
+                  ".maxntid 256,1,1 1D (256x1) .shared launch should still satisfy SharedBound precondition");
+    }
+    {
+        const std::string p_maxntid_s32 = R"(
+.version 8.0
+.target sm_80
+.address_size 64
+.visible .entry maxntid_s32_k(.param .u64 out, .param .u32 N) .maxntid 256, 1, 1 {
+    .reg .pred %p0;
+    .reg .s32 %r<6>;
+    .reg .u64 %rd<3>;
+    ld.param.u64 %rd0, [out];
+    ld.param.u32 %r0, [N];
+    mov.u32 %r1, %tid.y;
+    mul.lo.s32 %r2, %r1, 1073741824;
+    add.s32 %r3, %r2, %r2;
+    setp.ge.s32 %p0, %r3, %r0;
+    @%p0 bra $DONE;
+    mul.wide.s32 %rd1, %r3, 4;
+    add.s64 %rd2, %rd0, %rd1;
+    st.global.u32 [%rd2], %r1;
+$DONE:
+    ret;
+}
+)";
+        auto rr = rewrite_ptx(p_maxntid_s32, cfg);
+        KG_ASSERT(rr.success, "maxntid_s32_k rewrite failed: " + rr.error_msg);
+        KG_ASSERT(rr.stats.eliminated_static_affine == 0,
+                  ".maxntid 256,1,1 must NOT statically prove signed 32-bit wrap-free index from tid.y");
+    }
+
+    // 2. LoopFinite cycle-weighted body cost coupled to LaunchPolicy::cycle_budget
+    {
+        const std::string p_heavy = R"(
+.version 8.0
+.target sm_80
+.address_size 64
+.visible .entry heavy_div_loop(.param .u64 out, .param .s32 N) {
+    .reg .pred %p<2>;
+    .reg .s32 %r<3>;
+    .reg .f64 %fd<3>;
+    .reg .u64 %rd0;
+    ld.param.u64 %rd0, [out];
+    ld.param.s32 %r0, [N];
+    mov.s32 %r1, 0;
+    mov.f64 %fd0, 0d3ff0000000000000;
+    mov.f64 %fd1, 0d3ff0000000000001;
+    setp.ge.s32 %p0, %r1, %r0;
+    @%p0 bra $DONE;
+$LP:
+    div.rn.f64 %fd0, %fd0, %fd1;
+    div.rn.f64 %fd0, %fd0, %fd1;
+    div.rn.f64 %fd0, %fd0, %fd1;
+    div.rn.f64 %fd0, %fd0, %fd1;
+    add.s32 %r1, %r1, 1;
+    setp.lt.s32 %p1, %r1, %r0;
+    @%p1 bra $LP;
+$DONE:
+    st.global.f64 [%rd0], %fd0;
+    ret;
+}
+)";
+        auto rr = rewrite_ptx(p_heavy, cfg);
+        KG_ASSERT(rr.success, "heavy_div_loop rewrite failed: " + rr.error_msg);
+        const auto* ep = rr.find_entry_plan("heavy_div_loop");
+        KG_ASSERT(ep != nullptr && ep->has_watchdog_clone(),
+                  "heavy_div_loop must expose watchdog clone for cycle-budget Miss");
+        const uint64_t b = 0x100000000ULL;
+        RegionSnapshot snap{{{b, 256, KG_PERM_RW, 1, false, "out"}}};
+        LaunchDims dims{1, 1, 1, 32, 1, 1, 0};
+        // Small cycle_budget (2M) with N=50000 (body_cycles >= 256 -> 12.8M cycles > 2M) must miss LoopFinite!
+        auto prep_tight = ep->prepare_launch(snap, {b, 50000ULL}, dims, LaunchPolicy{2000000ULL, KG_DEFAULT_STRIDE_MASK});
+        KG_ASSERT(!prep_tight.preconditions_satisfied && prep_tight.used_watchdog_clone,
+                  "heavy div.f64 loop exceeding cycle_budget must route to Watchdog clone");
+        // Generous cycle_budget (200M) with N=50000 satisfies LoopFinite (12.8M <= 200M)
+        auto prep_wide = ep->prepare_launch(snap, {b, 50000ULL}, dims, LaunchPolicy{200000000ULL, KG_DEFAULT_STRIDE_MASK});
+        KG_ASSERT(!prep_wide.used_watchdog_clone,
+                  "heavy div.f64 loop within generous cycle_budget should not fail LoopFinite");
+    }
+
+    // 3. Side-effect-free dead loop (80_Gemm_Max_Subtract_GELU pattern) preserves ptxas DCE (0 watchdogs)
+    {
+        const std::string p_dead = R"(
+.version 8.0
+.target sm_80
+.address_size 64
+.visible .entry dead_loop_k(.param .u64 out, .param .s32 M, .param .s32 N) {
+    .reg .pred %p<5>;
+    .reg .s32 %r<6>;
+    .reg .f32 %f<3>;
+    .reg .u64 %rd0;
+    ld.param.u64 %rd0, [out];
+    ld.param.s32 %r0, [M];
+    ld.param.s32 %r1, [N];
+    setp.lt.s32 %p0, %r0, 1;
+    setp.lt.s32 %p1, %r1, 1;
+    or.pred %p2, %p0, %p1;
+    @%p2 bra $EXIT;
+    mov.s32 %r2, 0;
+    mov.f32 %f0, 0f00000000;
+$LP:
+    add.f32 %f0, %f0, 0f3f800000;
+    add.s32 %r2, %r2, 1;
+    setp.lt.s32 %p3, %r2, %r0;
+    @%p3 bra $LP;
+    st.global.u32 [%rd0], 7;
+$EXIT:
+    ret;
+}
+)";
+        auto rr = rewrite_ptx(p_dead, cfg);
+        KG_ASSERT(rr.success, "dead_loop_k rewrite failed: " + rr.error_msg);
+        KG_ASSERT(rr.stats.instrumented_loop_backedges == 0,
+                  "provably-terminating side-effect-free dead loop must keep 0 watchdogs for ptxas DCE");
+    }
+
+    // 4. Disaggregated .global SACE failure attribution counters sum faithfully for non-eliminated ops
+    {
+        const std::string p_fail = R"(
+.version 8.0
+.target sm_80
+.address_size 64
+.visible .entry fail_attr_k(.param .u64 p, .param .u32 N) {
+    .reg .u32 %r<6>;
+    .reg .u64 %rd<9>;
+    ld.param.u64 %rd0, [p];
+    ld.param.u32 %r0, [N];
+    mov.u32 %r1, %tid.x;
+    ld.global.u64 %rd1, [%rd0];
+    ld.global.s32 %r2, [%rd0];
+    ld.global.u32 %r4, [%rd1];
+    mul.wide.s32 %rd3, %r2, 4;
+    add.s64 %rd4, %rd0, %rd3;
+    st.global.u32 [%rd4], %r0;
+    sub.u64 %rd7, %rd0, %rd1;
+    st.global.u32 [%rd7], %r1;
+    shr.u32 %r3, %r2, 1;
+    mul.wide.u32 %rd5, %r3, 4;
+    add.u64 %rd6, %rd0, %rd5;
+    st.global.u32 [%rd6], %r0;
+    st.global.u32 [%rd0 + 1], %r0;
+    ret;
+}
+)";
+        auto rr = rewrite_ptx(p_fail, cfg);
+        KG_ASSERT(rr.success, "fail_attr_k rewrite failed: " + rr.error_msg);
+        const uint32_t fail_sum = rr.stats.global_fail_non_param_base +
+                                  rr.stats.global_fail_non_affine_index +
+                                  rr.stats.global_fail_missing_bound_guard +
+                                  rr.stats.global_fail_s32_overflow +
+                                  rr.stats.global_fail_alignment +
+                                  rr.stats.global_fail_other;
+        KG_ASSERT(rr.stats.total_global_mem_ops == 7 &&
+                      rr.stats.eliminated_static_affine + rr.stats.eliminated_coalesced + fail_sum == 7,
+                  "global_fail_* attribution must conserve all non-eliminated global ops");
+        KG_ASSERT(rr.stats.global_fail_non_param_base >= 1 &&
+                      rr.stats.global_fail_non_affine_index >= 1 &&
+                      rr.stats.global_fail_s32_overflow >= 1 &&
+                      rr.stats.global_fail_missing_bound_guard >= 1 &&
+                      rr.stats.global_fail_alignment >= 1,
+                  "fail_attr mismatch: npb=" + std::to_string(rr.stats.global_fail_non_param_base) +
+                      " nai=" + std::to_string(rr.stats.global_fail_non_affine_index) +
+                      " mbg=" + std::to_string(rr.stats.global_fail_missing_bound_guard) +
+                      " s32=" + std::to_string(rr.stats.global_fail_s32_overflow) +
+                      " aln=" + std::to_string(rr.stats.global_fail_alignment) +
+                      " oth=" + std::to_string(rr.stats.global_fail_other));
+    }
+}
+
 } // namespace
 
 int main() {
@@ -2072,5 +2284,6 @@ int main() {
         {"loops_watchdogs_barriers_and_func_interproc", test_loops_watchdogs_barriers_and_func_interproc},
         {"three_tier_dispatch_single_watchdog_and_lazy_emit_modes", test_three_tier_dispatch_single_watchdog_and_lazy_emit_modes},
         {"ptx_image_detection_and_fatbin_extraction", test_ptx_image_detection_and_fatbin_extraction},
+        {"atc27_soundness_loop_dce_and_global_fail_stats", test_atc27_soundness_loop_dce_and_global_fail_stats},
     });
 }

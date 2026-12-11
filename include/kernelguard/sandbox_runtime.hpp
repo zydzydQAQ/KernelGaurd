@@ -122,7 +122,11 @@ public:
     bool validate_host_mem_write(uint64_t dst_ptr, size_t bytes);
     bool validate_host_mem_read(uint64_t src_ptr, size_t bytes);
     bool validate_tensor_map_region(uint64_t global_addr, size_t span_bytes, bool is_write = false);
-    bool check_session_launch_budget(uint64_t max_launches = 16384);
+    bool check_session_launch_budget(bool is_trusted = false, uint64_t max_launches = 0);
+    void set_session_launch_quotas(uint64_t max_untrusted, uint64_t max_trusted);
+    uint64_t max_untrusted_launches() const { return max_untrusted_launches_.load(std::memory_order_relaxed); }
+    uint64_t max_trusted_launches() const { return max_trusted_launches_.load(std::memory_order_relaxed); }
+    uint64_t session_wall_limit_ns() const { return session_wall_limit_ns_.load(std::memory_order_relaxed); }
     bool is_session_circuit_broken() const {
         return session_circuit_broken_.load(std::memory_order_acquire) != 0;
     }
@@ -352,7 +356,10 @@ private:
     std::atomic<int> session_active_{0};
     std::atomic<int> session_write_only_{0};
     std::atomic<uint64_t> session_cycle_budget_{15000000ULL};
-    std::atomic<uint64_t> session_total_launches_{0};
+    std::atomic<uint64_t> session_untrusted_launches_{0};
+    std::atomic<uint64_t> session_trusted_launches_{0};
+    std::atomic<uint64_t> max_untrusted_launches_{16384ULL};
+    std::atomic<uint64_t> max_trusted_launches_{131072ULL};
     std::atomic<int> session_circuit_broken_{0};
     std::atomic<uint64_t> session_start_ns_{0};
     std::atomic<uint64_t> session_wall_limit_ns_{0};

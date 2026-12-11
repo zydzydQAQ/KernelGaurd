@@ -163,31 +163,9 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
     out << "\n{\n";
 
     const bool has_inline_slow = req.inline_slow_fallback && !canon_preconds.checks.empty();
-    std::unordered_set<int> raw_prologue_set =
+    // ADR-0005 O5: kernel-tuned on-demand direct-bounds thresholds removed; every prologue pointer is hoisted.
+    const std::unordered_set<int> prologue_hoist_set =
         (req.force_checked_mode || cfg.clamping_only_sfi) ? ana.used_ptr_params : ana.fast_path_ptr_params;
-
-    // Adaptive Spill-Free On-Demand Direct Bounds for truly high-register-pressure MMA/Attention kernels:
-    // avoids pinning 20-42 persistent 32-bit hoisted regs across 255-reg MMA loops (fixes context_attn_nopad spills!)
-    // without regressing 80-reg 2-3 pointer Triton GEMM/Attention kernels that fit comfortably in registers!
-    const bool use_ondemand_direct =
-        cfg.analysis.enable_uniform_hoisting && !cfg.clamping_only_sfi && fn.is_entry &&
-        ((raw_prologue_set.size() >= 5 && fn.virtual_reg_count >= 500) ||
-         (raw_prologue_set.size() >= 4 && fn.virtual_reg_count >= 1200) ||
-         (req.force_checked_mode && raw_prologue_set.size() >= 5 && fn.virtual_reg_count >= 300));
-
-    std::unordered_set<int> ondemand_direct_ptrs;
-    std::unordered_set<int> prologue_hoist_set;
-    if (use_ondemand_direct) {
-        for (int p : raw_prologue_set) {
-            if (p >= 0 && p < static_cast<int>(KG_MAX_PARAMS)) {
-                ondemand_direct_ptrs.insert(p);
-            } else {
-                prologue_hoist_set.insert(p);
-            }
-        }
-    } else {
-        prologue_hoist_set = raw_prologue_set;
-    }
 
     auto hoist_plans = compute_param_hoist_plans(
         fn, ana, cfg,
@@ -201,10 +179,6 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
     std::vector<int> slow_only_ptrs;
     if (has_inline_slow) {
         for (int p : ana.used_ptr_params) {
-            if (use_ondemand_direct && p >= 0 && p < static_cast<int>(KG_MAX_PARAMS)) {
-                ondemand_direct_ptrs.insert(p);
-                continue;
-            }
             all_decl_ptrs.insert(p);
             if (!prologue_hoist_set.count(p)) {
                 slow_only_ptrs.push_back(p);
@@ -262,6 +236,23 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
                                             (ana.has_guarded_warp_collective ||
                                              ana.has_guarded_warp_collective_checked);
 
+    const int mod_target_sm = parse_sm_version(mod.target_arch);
+    const bool its_smem_ok =
+        (mod_target_sm == 0 || mod_target_sm >= 70) &&
+        (req.fn_static_smem_bytes + 528u <= 49152u);
+    const bool func_uses_mod_its =
+        !fn.is_entry && cg.module_needs_shared_its_state &&
+        (ana.has_guarded_warp_collective || ana.has_guarded_warp_collective_checked || req.calls_its_wcoll_func);
+    const bool entry_uses_mod_its =
+        fn.is_entry && cg.module_needs_shared_its_state && req.calls_its_wcoll_func;
+    const bool use_mod_its_state = func_uses_mod_its || entry_uses_mod_its;
+    const bool has_its_wcoll = !cfg.clamping_only_sfi && cfg.inject_barrier_guards && its_smem_ok &&
+                               ((need_warp_coll_guard && fn.is_entry) || use_mod_its_state);
+    const bool slow_has_its_wcoll = has_inline_slow && !cfg.clamping_only_sfi && cfg.inject_barrier_guards &&
+                                    its_smem_ok &&
+                                    ((slow_needs_warp_coll_guard && fn.is_entry) || use_mod_its_state);
+    const bool declare_its_state = has_its_wcoll || slow_has_its_wcoll;
+
     const bool checked_has_async_warp =
         (has_loops && !ana.all_loops_cta_uniform_wd) ||
         ana.has_guarded_warp_barrier || ana.has_guarded_warp_collective || ana.has_assert_or_trap ||
@@ -287,7 +278,7 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
     const uint32_t slow_eff_uniform_bars = (force_demote_all_bars || slow_demote_bars) ? 0u : eff_uniform_bars_kept;
     const bool declare_soft_bar_state = has_soft_barriers || slow_demote_bars;
 
-    const bool need_watchdog = !cfg.clamping_only_sfi && (has_loops || has_soft_barriers || has_soft_wbar);
+    const bool need_watchdog = !cfg.clamping_only_sfi && (has_loops || has_soft_barriers || has_soft_wbar || has_its_wcoll);
     const bool need_wall_timeout = !cfg.clamping_only_sfi &&
         (need_watchdog || (has_loop_precond && (req.force_checked_mode || req.force_watchdog_only)));
     const bool has_any_dynamic_mem = req.force_checked_mode || (ana.dynamic_fast_checks > 0) || (ana.dynamic_scan_checks > 0);
@@ -295,20 +286,21 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
     const bool need_entry_abort_drain =
         !cfg.clamping_only_sfi &&
         (need_watchdog || need_wall_timeout || has_soft_barriers || ana.has_assert_or_trap ||
-         need_warp_bar_guard || need_warp_coll_guard || req.calls_instrumented_func);
+         need_warp_bar_guard || need_warp_coll_guard || has_its_wcoll || req.calls_instrumented_func);
     const bool slow_needs_wd_init =
         has_inline_slow &&
         ((!need_watchdog && cfg.inject_soft_preemption && !cfg.clamping_only_sfi && !ana.loops.empty()) ||
          (!has_soft_barriers && slow_demote_bars) ||
-         (!has_soft_wbar && slow_has_soft_wbar));
+         (!has_soft_wbar && slow_has_soft_wbar) ||
+         (!has_its_wcoll && slow_has_its_wcoll));
     const bool need_uabort_state =
         !cfg.clamping_only_sfi &&
         ((need_entry_abort_drain && eff_uniform_bars_kept > 0) ||
          (slow_needs_wd_init && slow_eff_uniform_bars > 0));
     const bool need_ctx = is_inst_func || req.calls_instrumented_func || is_inst_func_extra ||
                           (!cfg.clamping_only_sfi && ana.has_assert_or_trap) ||
-                          need_warp_bar_guard || need_warp_coll_guard ||
-                          slow_has_soft_wbar || slow_needs_warp_coll_guard ||
+                          need_warp_bar_guard || need_warp_coll_guard || has_its_wcoll ||
+                          slow_has_soft_wbar || slow_needs_warp_coll_guard || slow_has_its_wcoll ||
                           has_any_dynamic_mem || need_wall_timeout || has_inline_slow;
     if (out_used_ctx != nullptr) {
         *out_used_ctx = need_ctx;
@@ -317,9 +309,10 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
     std::unordered_set<int> reserved_bars;
     const int uabort_bar_id = need_uabort_state ? pick_free_barrier_id(fn, reserved_bars) : -1;
     const int soft_bar_init_id =
-        ((has_soft_barriers || has_soft_wbar) && fn.is_entry) ? pick_free_barrier_id(fn, reserved_bars) : -1;
+        ((has_soft_barriers || has_soft_wbar || has_its_wcoll) && fn.is_entry) ? pick_free_barrier_id(fn, reserved_bars) : -1;
     const int slow_bar_init_id =
-        (((!has_soft_barriers && slow_demote_bars) || (!has_soft_wbar && slow_has_soft_wbar)) && fn.is_entry)
+        (((!has_soft_barriers && slow_demote_bars) || (!has_soft_wbar && slow_has_soft_wbar) ||
+          (!has_its_wcoll && slow_has_its_wcoll)) && fn.is_entry)
             ? pick_free_barrier_id(fn, reserved_bars)
             : -1;
     const int main_wd_bar_id =
@@ -353,6 +346,9 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
     const std::string wbar_done = use_mod_wbar_state
         ? std::string("__kg_mod_wbar_done")
         : ("__kg_wbar_done_" + fid_str + sym_sfx);
+    const std::string its_state = use_mod_its_state
+        ? std::string("__kg_mod_its_state")
+        : ("__kg_its_state_" + fid_str + sym_sfx);
     const std::string uabort_sym = "__kg_uabort_" + fid_str + sym_sfx;
     const std::string safe_exit = "$KG_F" + fid_str +
                                   (req.force_checked_mode ? "_S_EXIT" : (req.force_watchdog_only ? "_W_EXIT" : "_SAFE_EXIT"));
@@ -381,6 +377,9 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
         kg_shared_regions.push_back({"__kg_mod_wbar_mask", 4096u});
         kg_shared_regions.push_back({"__kg_mod_wbar_done", 144u});
     }
+    if (cg.module_needs_shared_its_state) {
+        kg_shared_regions.push_back({"__kg_mod_its_state", 528u});
+    }
     if (need_ctx && declare_soft_bar_state && !use_mod_bar_state) {
         kg_shared_regions.push_back({bar_state, 16u});
         kg_shared_regions.push_back({bar_lanes, 256u});
@@ -388,6 +387,9 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
     if (need_ctx && declare_soft_wbar_state && !use_mod_wbar_state) {
         kg_shared_regions.push_back({wbar_mask, 4096u});
         kg_shared_regions.push_back({wbar_done, 144u});
+    }
+    if (need_ctx && declare_its_state && !use_mod_its_state) {
+        kg_shared_regions.push_back({its_state, 528u});
     }
     if (need_ctx && declare_soft_bar_state && !partial_bar_ids.empty()) {
         const uint32_t npb = static_cast<uint32_t>(partial_bar_ids.size());
@@ -417,7 +419,7 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
         out << "    .reg .u32 %kg_tmp32, %kg_i, %kg_nreg, %kg_blo, %kg_bhi, %kg_bmid, %kg_loop_cnt, %kg_stride_mask;\n";
         out << "    .reg .u32 %kg_cta_size, %kg_bar_target, %kg_fbit, %kg_sbase, %kg_soff, %kg_slim, %kg_bbf_site;\n";
         out << "    .reg .pred %kg_p, %kg_p2, %kg_p_sp, %kg_ok, %kg_eff, %kg_orig, %kg_sh_ok, %kg_bbf;\n";
-        if (declare_soft_bar_state || declare_soft_wbar_state) {
+        if (declare_soft_bar_state || declare_soft_wbar_state || declare_its_state) {
             out << "    .reg .u32 %kg_warp_idx, %kg_lane_bit, %kg_wmask, %kg_total_threads;\n";
         }
         if (ana.has_warp_collective_mem || declare_soft_wbar_state || need_warp_coll_guard || slow_needs_warp_coll_guard) {
@@ -464,6 +466,9 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
             out << "    .shared .align 8 .u32 " << wbar_mask << "[1024];\n";
             out << "    .shared .align 8 .u32 " << wbar_done << "[36];\n";
         }
+        if (declare_its_state && !use_mod_its_state) {
+            out << "    .shared .align 8 .u32 " << its_state << "[132];\n";
+        }
         if (need_uabort_state) {
             out << "    .shared .align 4 .u32 " << uabort_sym << ";\n";
         }
@@ -498,7 +503,7 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
 
     const bool prologue_atomic_free_fault = (fn.virtual_reg_count >= 256ULL);
 
-    auto make_soft_bar_spec = [&](const std::string& tag, bool init_cta, bool init_wb, int init_bar_id) {
+    auto make_soft_bar_spec = [&](const std::string& tag, bool init_cta, bool init_wb, bool init_its, int init_bar_id) {
         SoftBarInitSpec spec{partial_bar_ids};
         spec.tag = tag;
         spec.bar_state = bar_state;
@@ -507,8 +512,10 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
         spec.pbar_lanes = pbar_lanes;
         spec.wbar_mask = wbar_mask;
         spec.wbar_done = wbar_done;
+        spec.its_state = its_state;
         spec.init_cta_bar = init_cta;
         spec.init_wbar = init_wb;
+        spec.init_its_wcoll = init_its;
         spec.init_shared_mem = fn.is_entry;
         spec.init_bar_id = init_bar_id;
         return spec;
@@ -516,12 +523,14 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
 
     auto make_grid_drain_spec = [&](const std::string& tag, const std::string& exit_lbl,
                                     bool init_wd, bool init_wall_to,
-                                    uint32_t body_uniform_bars, bool body_has_soft_bars, bool body_has_soft_wbar) {
+                                    uint32_t body_uniform_bars, bool body_has_soft_bars,
+                                    bool body_has_soft_wbar, bool body_has_its_wcoll) {
         GridDrainInitSpec spec{};
         spec.tag = tag;
         spec.exit_lbl = exit_lbl;
         spec.bar_state = bar_state;
         spec.wbar_done = wbar_done;
+        spec.its_state = its_state;
         spec.uabort_sym = uabort_sym;
         spec.uabort_bar_id = uabort_bar_id;
         spec.clamping_only_sfi = cfg.clamping_only_sfi;
@@ -531,6 +540,7 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
         spec.body_uniform_bars = body_uniform_bars;
         spec.body_has_soft_bars = body_has_soft_bars;
         spec.body_has_soft_wbar = body_has_soft_wbar;
+        spec.body_has_its_wcoll = body_has_its_wcoll;
         return spec;
     };
 
@@ -538,9 +548,10 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
     // BEFORE emit_grid_drain_and_watchdog_init so NO thread can early-exit before soft_bar_init_id,
     // and abort flags are safely zeroed before any early-exit sets them!
     const std::string tag_sfx = req.force_checked_mode ? "_S" : (req.force_watchdog_only ? "_W" : "_F");
-    if (has_soft_barriers || has_soft_wbar) {
+    if (has_soft_barriers || has_soft_wbar || has_its_wcoll) {
         emit_soft_bar_init(
-            out, make_soft_bar_spec("$KG_F" + fid_str + tag_sfx, has_soft_barriers, has_soft_wbar, soft_bar_init_id));
+            out, make_soft_bar_spec("$KG_F" + fid_str + tag_sfx,
+                                    has_soft_barriers, has_soft_wbar, has_its_wcoll, soft_bar_init_id));
     }
 
     std::ostringstream body_s, slow_s, cold_s;
@@ -550,7 +561,7 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
             out, make_grid_drain_spec(
                      "$KG_F" + fid_str + (req.force_checked_mode ? "_SP" : (req.force_watchdog_only ? "_WP" : "_FP")),
                      safe_exit, need_watchdog, need_wall_timeout,
-                     eff_uniform_bars_kept, has_soft_barriers, has_soft_wbar));
+                     eff_uniform_bars_kept, has_soft_barriers, has_soft_wbar, has_its_wcoll));
     }
 
     {
@@ -577,7 +588,7 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
         EmitContext ctx{
             body_s, cold_s, mod, fn, ana, cfg, cg,
             partial_bar_id_to_slot, kg_shared_regions,
-            prologue_hoist_set, hoist_plans, ondemand_direct_ptrs, fn_labels,
+            prologue_hoist_set, hoist_plans, fn_labels,
             site_counter};
         ctx.fid = req.fid;
         ctx.bar_state = bar_state;
@@ -586,8 +597,10 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
         ctx.pbar_lanes = pbar_lanes;
         ctx.wbar_mask = wbar_mask;
         ctx.wbar_done = wbar_done;
+        ctx.its_state = its_state;
         ctx.has_soft_barriers = has_soft_barriers;
         ctx.has_soft_wbar = has_soft_wbar;
+        ctx.has_its_wcoll = has_its_wcoll;
         ctx.use_mod_bar_state = use_mod_bar_state;
         ctx.eff_uniform_bars_kept = eff_uniform_bars_kept;
         ctx.force_demote_all_bars = force_demote_all_bars;
@@ -612,16 +625,18 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
         out << "$KG_F" << req.fid << "_SLOW_BODY:\n";
         const bool need_slow_cta_init = (!has_soft_barriers && slow_demote_bars);
         const bool need_slow_wbar_init = (!has_soft_wbar && slow_has_soft_wbar);
-        if (need_slow_cta_init || need_slow_wbar_init) {
+        const bool need_slow_its_init = (!has_its_wcoll && slow_has_its_wcoll);
+        if (need_slow_cta_init || need_slow_wbar_init || need_slow_its_init) {
             emit_soft_bar_init(
-                out, make_soft_bar_spec("$KG_F" + fid_str + "_SLB", need_slow_cta_init, need_slow_wbar_init, slow_bar_init_id));
+                out, make_soft_bar_spec("$KG_F" + fid_str + "_SLB",
+                                        need_slow_cta_init, need_slow_wbar_init, need_slow_its_init, slow_bar_init_id));
         }
         if (slow_needs_wd_init) {
             emit_grid_drain_and_watchdog_init(
                 out, make_grid_drain_spec(
                          "$KG_F" + fid_str + "_SLWP", slow_exit,
                          /*init_wd=*/true, /*init_wall_to=*/true,
-                         slow_eff_uniform_bars, slow_has_soft_barriers, slow_has_soft_wbar));
+                         slow_eff_uniform_bars, slow_has_soft_barriers, slow_has_soft_wbar, slow_has_its_wcoll));
         }
         {
             PtrHoistEmitSpec sl_hspec{fn, slow_only_ptrs, hoist_plans};
@@ -634,7 +649,7 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
             EmitContext sctx{
                 slow_s, cold_s, mod, fn, ana, cfg, cg,
                 partial_bar_id_to_slot, kg_shared_regions,
-                all_decl_ptrs, hoist_plans, ondemand_direct_ptrs, fn_labels,
+                all_decl_ptrs, hoist_plans, fn_labels,
                 site_counter};
             sctx.fid = req.fid;
             sctx.bar_state = bar_state;
@@ -643,8 +658,10 @@ std::string emit_one_function(const EmitFunctionRequest& req, bool* out_used_ctx
             sctx.pbar_lanes = pbar_lanes;
             sctx.wbar_mask = wbar_mask;
             sctx.wbar_done = wbar_done;
+            sctx.its_state = its_state;
             sctx.has_soft_barriers = slow_has_soft_barriers;
             sctx.has_soft_wbar = slow_has_soft_wbar;
+            sctx.has_its_wcoll = slow_has_its_wcoll;
             sctx.use_mod_bar_state = use_mod_bar_state;
             sctx.eff_uniform_bars_kept = slow_eff_uniform_bars;
             sctx.force_demote_all_bars = force_demote_all_bars || slow_demote_bars;
@@ -736,6 +753,12 @@ RewriteResult rewrite_ptx(const std::string& ptx_source, const RewriteConfig& cf
             res.stats.uniform_barriers_kept += ana.uniform_barriers_kept;
             res.stats.soft_barriers_rewritten += ana.soft_barriers_rewritten;
             res.stats.instrumented_loop_backedges += ana.instrumented_loop_backedges;
+            res.stats.global_fail_non_param_base += ana.global_fail_non_param_base;
+            res.stats.global_fail_non_affine_index += ana.global_fail_non_affine_index;
+            res.stats.global_fail_missing_bound_guard += ana.global_fail_missing_bound_guard;
+            res.stats.global_fail_s32_overflow += ana.global_fail_s32_overflow;
+            res.stats.global_fail_alignment += ana.global_fail_alignment;
+            res.stats.global_fail_other += ana.global_fail_other;
         }
     }
 
@@ -745,6 +768,7 @@ RewriteResult rewrite_ptx(const std::string& ptx_source, const RewriteConfig& cf
     bool injected_const_sym = false;
     bool injected_mod_bar_sym = false;
     bool injected_mod_wbar_sym = false;
+    bool injected_mod_its_sym = false;
     const bool need_global_ctx_sym = (cfg.abi_mode == CtxAbiMode::ConstSymbol);
     int cur_line = 0;
     const int nlines = static_cast<int>(mod.lines.size());
@@ -764,12 +788,17 @@ RewriteResult rewrite_ptx(const std::string& ptx_source, const RewriteConfig& cf
             out << ".shared .align 8 .u32 __kg_mod_wbar_done[36];\n";
             injected_mod_wbar_sym = true;
         }
+        if (!injected_mod_its_sym && cg.module_needs_shared_its_state) {
+            out << ".shared .align 8 .u32 __kg_mod_its_state[132];\n";
+            injected_mod_its_sym = true;
+        }
     };
 
     auto maybe_inject_const_global = [&](const std::string& line) {
         if ((!injected_const_sym && need_global_ctx_sym) ||
             (!injected_mod_bar_sym && cg.module_needs_shared_bar_state) ||
-            (!injected_mod_wbar_sym && cg.module_needs_shared_wbar_state)) {
+            (!injected_mod_wbar_sym && cg.module_needs_shared_wbar_state) ||
+            (!injected_mod_its_sym && cg.module_needs_shared_its_state)) {
             std::string cl = trim_ws(line);
             if (cl.rfind(".address_size", 0) == 0) {
                 inject_module_decls();
@@ -791,6 +820,7 @@ RewriteResult rewrite_ptx(const std::string& ptx_source, const RewriteConfig& cf
                 if (cg.instrumented_funcs.count(st.call_target)) base_req.calls_instrumented_func = true;
                 if (cg.func_has_barrier.count(st.call_target)) base_req.calls_bar_func = true;
                 if (cg.func_has_wbar.count(st.call_target)) base_req.calls_wbar_func = true;
+                if (cg.func_has_its_wcoll.count(st.call_target)) base_req.calls_its_wcoll_func = true;
                 if (cg.func_has_async_abort.count(st.call_target)) base_req.calls_async_abort_func = true;
             }
         }

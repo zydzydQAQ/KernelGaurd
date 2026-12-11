@@ -200,7 +200,7 @@ void parse_cvt_types(const PtxStmt& st, std::string& dtype, std::string& stype) 
 
 void init_special_exprs(const PtxFunction& fn,
                         std::unordered_map<std::string, SymbolicExpr>& exprs) {
-    auto add_tid = [&](const std::string& name, int axis, uint32_t max_bound) {
+    auto add_tid = [&](const std::string& name, int axis, uint32_t req_bound, uint32_t max_total_bound) {
         SymbolicExpr e;
         e.is_known_nonneg = true;
         e.is_cta_uniform = false;
@@ -214,19 +214,37 @@ void init_special_exprs(const PtxFunction& fn,
         if (axis == 0) { e.tid_x_coeff = 1; e.s32_ub.ub_bx = 1; }
         else if (axis == 1) { e.tid_y_coeff = 1; e.s32_ub.ub_by = 1; }
         else { e.tid_z_coeff = 1; e.s32_ub.ub_bz = 1; }
-        if (max_bound > 0) {
+        if (req_bound > 0) {
+            // Soundness: .reqntid nx, ny, nz enforces exact per-axis blockDim.{x,y,z} == reqntid.{x,y,z}.
             e.has_const_range = true;
             e.min_val = 0;
-            e.max_val = static_cast<int64_t>(max_bound) - 1;
-            e.s32_ub = s32_ub_const(static_cast<uint64_t>(max_bound - 1));
+            e.max_val = static_cast<int64_t>(req_bound) - 1;
+            e.s32_ub = s32_ub_const(static_cast<uint64_t>(req_bound - 1));
+            e.known_zero_bits = ~static_cast<uint32_t>(next_bitmask(e.max_val));
+        } else if (max_total_bound > 0) {
+            // Soundness (PTX ISA): .maxntid nx, ny, nz ONLY bounds total CTA threads
+            // (blockDim.x * blockDim.y * blockDim.z <= nx * ny * nz), NOT individual axes!
+            // Thus each axis soundly satisfies 0 <= tid.{x,y,z} < max_total_bound, while s32_ub
+            // stays symbolic (ub_bx/ub_by/ub_bz) so runtime blockDim.{x,y,z} is verified on host.
+            e.has_const_range = true;
+            e.min_val = 0;
+            e.max_val = static_cast<int64_t>(max_total_bound) - 1;
             e.known_zero_bits = ~static_cast<uint32_t>(next_bitmask(e.max_val));
         }
         exprs[name] = e;
     };
-    // Both .reqntid and .maxntid soundly bound %tid.{x,y,z} in [0, bound-1] (CUDA driver enforces blockDim <= maxntid)
-    add_tid("%tid.x", 0, fn.reqntid[0] > 0 ? fn.reqntid[0] : fn.maxntid[0]);
-    add_tid("%tid.y", 1, fn.reqntid[1] > 0 ? fn.reqntid[1] : fn.maxntid[1]);
-    add_tid("%tid.z", 2, fn.reqntid[2] > 0 ? fn.reqntid[2] : fn.maxntid[2]);
+    uint32_t maxntid_total = 0;
+    if (fn.maxntid[0] > 0) {
+        const uint64_t m0 = static_cast<uint64_t>(fn.maxntid[0]);
+        const uint64_t m1 = static_cast<uint64_t>(std::max<uint32_t>(1u, fn.maxntid[1]));
+        const uint64_t m2 = static_cast<uint64_t>(std::max<uint32_t>(1u, fn.maxntid[2]));
+        if (m0 <= 2147483647ULL / m1 && (m0 * m1) <= 2147483647ULL / m2) {
+            maxntid_total = static_cast<uint32_t>(m0 * m1 * m2);
+        }
+    }
+    add_tid("%tid.x", 0, fn.reqntid[0], maxntid_total);
+    add_tid("%tid.y", 1, fn.reqntid[1], maxntid_total);
+    add_tid("%tid.z", 2, fn.reqntid[2], maxntid_total);
 
     {
         SymbolicExpr e;
@@ -294,6 +312,13 @@ void init_special_exprs(const PtxFunction& fn,
         exprs["%ntid.y"].has_const_range = true;
         exprs["%ntid.y"].min_val = exprs["%ntid.y"].max_val = fn.reqntid[1];
         exprs["%ntid.y"].s32_ub = s32_ub_const(fn.reqntid[1]);
+    }
+    if (fn.reqntid[2] > 0) {
+        exprs["%ntid.z"].is_const = true;
+        exprs["%ntid.z"].const_val = fn.reqntid[2];
+        exprs["%ntid.z"].has_const_range = true;
+        exprs["%ntid.z"].min_val = exprs["%ntid.z"].max_val = fn.reqntid[2];
+        exprs["%ntid.z"].s32_ub = s32_ub_const(fn.reqntid[2]);
     }
 
     {
@@ -420,6 +445,16 @@ bool safe_signed_delta(int64_t val, int64_t sgn, int64_t& res) {
     if (val == INT64_MIN) return false;
     res = -val;
     return true;
+}
+
+void copy_gb1d(SymbolicExpr& dst_e, const SymbolicExpr& src_e) {
+    if (!src_e.is_gb_affine) return;
+    dst_e.is_gb_affine = true;
+    for (int ax = 0; ax < 3; ++ax) {
+        dst_e.gb_ctaid_coeff[ax] = src_e.gb_ctaid_coeff[ax];
+        dst_e.gb_tid_coeff[ax] = src_e.gb_tid_coeff[ax];
+    }
+    dst_e.gb_const = src_e.gb_const;
 }
 
 void copy_gb2d(SymbolicExpr& dst_e, const SymbolicExpr& src_e) {
@@ -1224,7 +1259,13 @@ void eval_cvt_zext(const SymbolicEvalContext& ctx, const std::string& tsrc, int 
             se.index_scale = 1;
             if (dbits == 64 && sbits == 32) se.uses_32bit_byte_offset = false;
         }
-        se.is_known_nonneg = true;
+        // Soundness: if relational 32-bit facts survive solely on a conditional non-constant s32_ub,
+        // do NOT mask NoS32Overflow emission by prematurely setting is_known_nonneg = true!
+        const bool conditional_s32 =
+            (sbits == 32 && !se.is_known_nonneg && se.s32_ub.valid && !se.s32_ub.is_pure_const());
+        if (!conditional_s32) {
+            se.is_known_nonneg = true;
+        }
         if (se.is_const) {
             se.const_val = static_cast<int64_t>(static_cast<uint64_t>(se.const_val) & src_max_u);
             se.has_const_range = true;
@@ -1814,6 +1855,10 @@ void eval_shr(SymbolicEvalContext& ctx, const PtxStmt& st) {
             out.min_val = lhs.min_val >> rhs.const_val;
             out.max_val = lhs.max_val >> rhs.const_val;
             if (out.max_val <= 0x7FFFFFFFLL) out.s32_ub = s32_ub_const(static_cast<uint64_t>(out.max_val));
+            if (out.max_val <= 1048576) {
+                out.is_gb_affine = true;
+                out.gb_const = out.max_val;
+            }
             out.is_tid_affine = can_propagate_tid_affine(0, 0, 0, out.min_val, out.max_val, is32);
             if (out.is_tid_affine) {
                 out.tid_min_extra = out.min_val;
@@ -1846,6 +1891,10 @@ void eval_bfe(SymbolicEvalContext& ctx, const PtxStmt& st) {
         out.is_tid_affine = true;
         out.tid_min_extra = 0;
         out.tid_max_extra = out.max_val;
+        if (out.max_val <= 1048576) {
+            out.is_gb_affine = true;
+            out.gb_const = out.max_val;
+        }
         if (len.const_val == 0) out.known_align_mult = 4096u;
         out.known_zero_bits = (len.const_val == 0)
             ? 0xFFFFFFFFu
@@ -2284,6 +2333,7 @@ void eval_add_sub_ptr_lhs(
             out.row_const_shift = a.row_const_shift;
             out.subtile_max_bytes = a.subtile_max_bytes;
             out.rope_denom_param_index = a.rope_denom_param_index;
+            copy_gb1d(out, a);
             copy_gb2d(out, a);
             copy_ub_meta(out, a);
             copy_sub_tid_unscaled(out, a);
@@ -2352,6 +2402,7 @@ void eval_add_sub_ptr_lhs(
                 out.stride_param_index = b.stride_param_index;
                 out.row_const_shift = b.row_const_shift;
             }
+            copy_gb1d(out, b);
             copy_gb2d(out, b);
             copy_ub_meta(out, b);
             copy_sub_tid_unscaled(out, b);
@@ -2424,6 +2475,7 @@ void eval_add_sub_ptr_rhs(
             out.row_const_shift = b.row_const_shift;
             out.subtile_max_bytes = b.subtile_max_bytes;
             out.rope_denom_param_index = b.rope_denom_param_index;
+            copy_gb1d(out, b);
             copy_gb2d(out, b);
             copy_ub_meta(out, b);
             copy_sub_tid_unscaled(out, b);
@@ -2485,6 +2537,7 @@ void eval_add_sub_ptr_rhs(
                 out.stride_param_index = a.stride_param_index;
                 out.row_const_shift = a.row_const_shift;
             }
+            copy_gb1d(out, a);
             copy_gb2d(out, a);
             copy_ub_meta(out, a);
             copy_sub_tid_unscaled(out, a);
@@ -2771,7 +2824,9 @@ void eval_add_sub_gb_and_range(
         }
     } else if (a.is_gb_affine && b.is_const) {
         int64_t delta = 0, nc = 0;
-        if (safe_signed_delta(b.const_val, sign, delta) &&
+        // Soundness: gb_const is a non-negative upper bound (may over-approximate bitwise ops);
+        // only non-negative constant additions preserve the 0 <= val <= ub invariant!
+        if (safe_signed_delta(b.const_val, sign, delta) && delta >= 0 &&
             safe_add_i64(a.gb_const, delta, nc) && nc >= 0 && nc <= 1048576) {
             out.is_gb_affine = true;
             for (int ax = 0; ax < 3; ++ax) {
@@ -2820,7 +2875,7 @@ void eval_add_sub_gb_and_range(
             }
         } else if (o.is_const) {
             int64_t delta = 0, nc = 0;
-            if (safe_signed_delta(o.const_val, sgn, delta) &&
+            if (safe_signed_delta(o.const_val, sgn, delta) && delta >= 0 &&
                 safe_add_i64(g2.gb2_col_const, delta, nc) && nc >= 0 && nc <= 1048576) {
                 copy_gb2d(out, g2);
                 out.gb2_col_const = nc;
@@ -3019,6 +3074,21 @@ void apply_mad_ptr_scaled_term(
         out.stride_param_index = term.stride_param_index;
         out.row_const_shift = term.row_const_shift;
     }
+    if (term.is_gb_affine && k > 0 && k <= 1048576) {
+        bool ok_gb = (term.gb_const >= 0 && term.gb_const <= 1048576 / k);
+        for (int ax = 0; ax < 3 && ok_gb; ++ax) {
+            if (term.gb_ctaid_coeff[ax] < 0 || term.gb_tid_coeff[ax] < 0 ||
+                term.gb_ctaid_coeff[ax] > 1048576 / k || term.gb_tid_coeff[ax] > 1048576 / k) ok_gb = false;
+        }
+        if (ok_gb) {
+            out.is_gb_affine = true;
+            for (int ax = 0; ax < 3; ++ax) {
+                out.gb_ctaid_coeff[ax] = term.gb_ctaid_coeff[ax] * k;
+                out.gb_tid_coeff[ax] = term.gb_tid_coeff[ax] * k;
+            }
+            out.gb_const = term.gb_const * k;
+        }
+    }
     copy_gb2d(out, term);
     copy_ub_meta(out, term);
     if (term.s32_ub.valid) out.s32_ub = term.s32_ub;
@@ -3191,6 +3261,86 @@ void eval_bitwise(SymbolicEvalContext& ctx, const PtxStmt& st) {
             out.s32_ub = s32_ub_add(a.s32_ub, b.s32_ub);
             if (out.s32_ub.is_pure_const()) out.is_known_nonneg = true;
         }
+        // Sound Triton tile-index rule: since 0 <= (a | b) <= a + b for non-negative integers,
+        // propagate Grid-Block affine upper bounds across `or.b32 (ctaid << K), (tid & M)`!
+        const bool a_gb_nn = a_nonneg || a.s32_ub.valid;
+        const bool b_gb_nn = b_nonneg || b.s32_ub.valid;
+        if (a_gb_nn && b_gb_nn) {
+            auto gb_add_into = [](const SymbolicExpr& x, const SymbolicExpr& y, SymbolicExpr& dst_e) {
+                bool ok = (x.gb_const >= 0 && y.gb_const >= 0 && x.gb_const <= 1048576 - y.gb_const);
+                for (int ax = 0; ax < 3 && ok; ++ax) {
+                    if (x.gb_ctaid_coeff[ax] < 0 || y.gb_ctaid_coeff[ax] < 0 ||
+                        x.gb_tid_coeff[ax] < 0 || y.gb_tid_coeff[ax] < 0 ||
+                        x.gb_ctaid_coeff[ax] > 1048576 - y.gb_ctaid_coeff[ax] ||
+                        x.gb_tid_coeff[ax] > 1048576 - y.gb_tid_coeff[ax]) ok = false;
+                }
+                if (ok) {
+                    dst_e.is_gb_affine = true;
+                    for (int ax = 0; ax < 3; ++ax) {
+                        dst_e.gb_ctaid_coeff[ax] = x.gb_ctaid_coeff[ax] + y.gb_ctaid_coeff[ax];
+                        dst_e.gb_tid_coeff[ax] = x.gb_tid_coeff[ax] + y.gb_tid_coeff[ax];
+                    }
+                    dst_e.gb_const = x.gb_const + y.gb_const;
+                }
+            };
+            if (a.is_gb_affine && b.is_gb_affine) {
+                gb_add_into(a, b, out);
+            } else if (a.is_gb_affine && b.has_const_range && b.min_val >= 0 && b.max_val <= 1048576) {
+                SymbolicExpr bc;
+                bc.is_gb_affine = true;
+                bc.gb_const = b.max_val;
+                gb_add_into(a, bc, out);
+            } else if (b.is_gb_affine && a.has_const_range && a.min_val >= 0 && a.max_val <= 1048576) {
+                SymbolicExpr ac;
+                ac.is_gb_affine = true;
+                ac.gb_const = a.max_val;
+                gb_add_into(b, ac, out);
+            }
+            auto gb2d_or_col = [](const SymbolicExpr& g2, const SymbolicExpr& o, SymbolicExpr& dst_e) {
+                if (!g2.has_gb_2d) return;
+                if (o.is_gb_affine) {
+                    bool ok = (g2.gb2_col_const >= 0 && o.gb_const >= 0 && g2.gb2_col_const <= 1048576 - o.gb_const);
+                    for (int ax = 0; ax < 3 && ok; ++ax) {
+                        if (g2.gb2_col_ctaid[ax] < 0 || o.gb_ctaid_coeff[ax] < 0 ||
+                            g2.gb2_col_tid[ax] < 0 || o.gb_tid_coeff[ax] < 0 ||
+                            g2.gb2_col_ctaid[ax] > 1048576 - o.gb_ctaid_coeff[ax] ||
+                            g2.gb2_col_tid[ax] > 1048576 - o.gb_tid_coeff[ax]) ok = false;
+                    }
+                    if (ok) {
+                        copy_gb2d(dst_e, g2);
+                        for (int ax = 0; ax < 3; ++ax) {
+                            dst_e.gb2_col_ctaid[ax] += o.gb_ctaid_coeff[ax];
+                            dst_e.gb2_col_tid[ax] += o.gb_tid_coeff[ax];
+                        }
+                        dst_e.gb2_col_const += o.gb_const;
+                    }
+                } else if (o.has_const_range && o.min_val >= 0 && o.max_val <= 1048576 &&
+                           g2.gb2_col_const >= 0 && g2.gb2_col_const <= 1048576 - o.max_val) {
+                    copy_gb2d(dst_e, g2);
+                    dst_e.gb2_col_const += o.max_val;
+                }
+            };
+            if (a.has_gb_2d && !b.has_gb_2d) gb2d_or_col(a, b, out);
+            else if (b.has_gb_2d && !a.has_gb_2d) gb2d_or_col(b, a, out);
+        }
+        // Sound bitwise-disjoint reg-reg OR == exact integer addition (`(a & b) == 0`)
+        auto is_disjoint_pair = [&](const SymbolicExpr& x, const SymbolicExpr& y) -> bool {
+            if (is32 && ((x.known_zero_bits | y.known_zero_bits) == 0xFFFFFFFFu)) return true;
+            uint32_t ax = x.known_align_mult;
+            if (ax > 1u && (ax & (ax - 1u)) == 0u && y.has_const_range && y.min_val >= 0 &&
+                static_cast<uint64_t>(y.max_val) < static_cast<uint64_t>(ax)) {
+                return true;
+            }
+            uint32_t ay = y.known_align_mult;
+            if (ay > 1u && (ay & (ay - 1u)) == 0u && x.has_const_range && x.min_val >= 0 &&
+                static_cast<uint64_t>(x.max_val) < static_cast<uint64_t>(ay)) {
+                return true;
+            }
+            return false;
+        };
+        if (is_disjoint_pair(a, b)) {
+            propagate_tid_add(a, b, 1, is32, out);
+        }
         out.known_align_mult = std::min(a.known_align_mult, b.known_align_mult);
         if (b.is_const) out.known_align_mult = std::min(a.known_align_mult, low_pow2_factor(b.const_val));
         else if (a.is_const) out.known_align_mult = std::min(b.known_align_mult, low_pow2_factor(a.const_val));
@@ -3261,6 +3411,10 @@ void eval_bitwise(SymbolicEvalContext& ctx, const PtxStmt& st) {
         out.is_tid_affine = true;
         out.tid_min_extra = out.min_val;
         out.tid_max_extra = out.max_val;
+        if (!out.is_gb_affine && out.max_val <= 1048576) {
+            out.is_gb_affine = true;
+            out.gb_const = out.max_val;
+        }
     }
     refine_known_zero_bits_from_range(out);
     assign_or_merge_def(ctx, dst, out, false);

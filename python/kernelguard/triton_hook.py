@@ -16,6 +16,7 @@ import weakref
 import torch
 
 from kernelguard import _kernelguard_cpp as _cpp
+from kernelguard.limits import DEFAULT_CYCLE_BUDGET
 from kernelguard.ptx_engine import PtxRewriteOptions, PtxRewriterEngine
 from kernelguard.telemetry import FaultReport, KG_DEFAULT_STRIDE_MASK
 from kernelguard.vmm_runtime import VmmSandboxArena
@@ -532,7 +533,7 @@ class _SessionTritonState:
     write_only: bool = False
     enable_sace: bool = True
     custom_timing: bool = False
-    cycle_budget: int = 20_000_000
+    cycle_budget: int = DEFAULT_CYCLE_BUDGET
     _py_launch_count: int = 0
     is_hook_enabled_fn: Optional[Callable[[], bool]] = None
     set_allow_verified_cubin_fn: Optional[Callable[[bool], None]] = None
@@ -885,7 +886,7 @@ class TritonKernelGuard:
         self,
         arena: VmmSandboxArena,
         options: Optional[PtxRewriteOptions] = None,
-        cycle_budget: int = 200_000_000,
+        cycle_budget: int = DEFAULT_CYCLE_BUDGET,
         bypass_rewrite: bool = False,
         lazy_single_entry: bool = False,
     ) -> None:

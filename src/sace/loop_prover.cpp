@@ -517,37 +517,56 @@ bool has_dominating_param_ge_step_guard(
     bool has_ge_S = false;
     bool has_ge_1 = false;
     bool has_u_pm1_ge_Sm1 = false;
-    auto check_dom_branch = [&](const std::string& raw_p, bool pred_true_means_dom) {
-        auto pit = ctx.pred_defs.find(raw_p);
-        if (pit == ctx.pred_defs.end()) return;
-        const auto& pf = pit->second;
-        int64_t cv = 0;
-        if (!pf.is_unsigned) {
-            int rp = -1;
-            int64_t lb = -1;
-            if (pred_true_means_dom) {
-                if ((pf.cmp == "ge" || pf.cmp == "hs") && is_unique_param_reg(ctx, pf.lhs, rp) &&
-                    rp == target_p && parse_ptx_int64(pf.rhs, cv)) lb = cv;
-                else if ((pf.cmp == "gt" || pf.cmp == "hi") && is_unique_param_reg(ctx, pf.lhs, rp) &&
-                         rp == target_p && parse_ptx_int64(pf.rhs, cv)) lb = cv + 1;
+    std::function<void(const std::string&, bool, int)> check_dom_branch =
+        [&](const std::string& raw_p_in, bool pred_true_means_dom, int depth) {
+            if (depth > 4) return;
+            std::string raw_p = trim_ws(raw_p_in);
+            if (!raw_p.empty() && raw_p[0] == '!') {
+                raw_p = trim_ws(raw_p.substr(1));
+                pred_true_means_dom = !pred_true_means_dom;
+            }
+            auto pit = ctx.pred_defs.find(raw_p);
+            if (pit == ctx.pred_defs.end()) {
+                const PtxStmt* pd = find_unique_unpred_def(fn, raw_p);
+                if (pd && pd->operands.size() >= 3 && !pd->modifiers.empty() && pd->modifiers[0] == "pred") {
+                    if (!pred_true_means_dom && pd->base_opcode == "or") {
+                        check_dom_branch(pd->operands[1], false, depth + 1);
+                        check_dom_branch(pd->operands[2], false, depth + 1);
+                    } else if (pred_true_means_dom && pd->base_opcode == "and") {
+                        check_dom_branch(pd->operands[1], true, depth + 1);
+                        check_dom_branch(pd->operands[2], true, depth + 1);
+                    }
+                }
+                return;
+            }
+            const auto& pf = pit->second;
+            int64_t cv = 0;
+            if (!pf.is_unsigned) {
+                int rp = -1;
+                int64_t lb = -1;
+                if (pred_true_means_dom) {
+                    if ((pf.cmp == "ge" || pf.cmp == "hs") && is_unique_param_reg(ctx, pf.lhs, rp) &&
+                        rp == target_p && parse_ptx_int64(pf.rhs, cv)) lb = cv;
+                    else if ((pf.cmp == "gt" || pf.cmp == "hi") && is_unique_param_reg(ctx, pf.lhs, rp) &&
+                             rp == target_p && parse_ptx_int64(pf.rhs, cv)) lb = cv + 1;
+                } else {
+                    if ((pf.cmp == "lt" || pf.cmp == "lo") && is_unique_param_reg(ctx, pf.lhs, rp) &&
+                        rp == target_p && parse_ptx_int64(pf.rhs, cv)) lb = cv;
+                    else if ((pf.cmp == "le" || pf.cmp == "ls") && is_unique_param_reg(ctx, pf.lhs, rp) &&
+                             rp == target_p && parse_ptx_int64(pf.rhs, cv)) lb = cv + 1;
+                }
+                if (lb >= step_S) has_ge_S = true;
+                if (lb >= 1) has_ge_1 = true;
             } else {
-                if ((pf.cmp == "lt" || pf.cmp == "lo") && is_unique_param_reg(ctx, pf.lhs, rp) &&
-                    rp == target_p && parse_ptx_int64(pf.rhs, cv)) lb = cv;
-                else if ((pf.cmp == "le" || pf.cmp == "ls") && is_unique_param_reg(ctx, pf.lhs, rp) &&
-                         rp == target_p && parse_ptx_int64(pf.rhs, cv)) lb = cv + 1;
+                if (!pred_true_means_dom && (pf.cmp == "lt" || pf.cmp == "lo") &&
+                    is_param_minus_1(pf.lhs) && parse_ptx_int64(pf.rhs, cv) && cv >= rem_mask) {
+                    has_u_pm1_ge_Sm1 = true;
+                } else if (pred_true_means_dom && (pf.cmp == "ge" || pf.cmp == "hs") &&
+                           is_param_minus_1(pf.lhs) && parse_ptx_int64(pf.rhs, cv) && cv >= rem_mask) {
+                    has_u_pm1_ge_Sm1 = true;
+                }
             }
-            if (lb >= step_S) has_ge_S = true;
-            if (lb >= 1) has_ge_1 = true;
-        } else {
-            if (!pred_true_means_dom && (pf.cmp == "lt" || pf.cmp == "lo") &&
-                is_param_minus_1(pf.lhs) && parse_ptx_int64(pf.rhs, cv) && cv >= rem_mask) {
-                has_u_pm1_ge_Sm1 = true;
-            } else if (pred_true_means_dom && (pf.cmp == "ge" || pf.cmp == "hs") &&
-                       is_param_minus_1(pf.lhs) && parse_ptx_int64(pf.rhs, cv) && cv >= rem_mask) {
-                has_u_pm1_ge_Sm1 = true;
-            }
-        }
-    };
+        };
     for (const auto& b_dom : fn.blocks) {
         if (b_dom.succs.size() != 2 || lp.body_blocks.count(b_dom.id)) continue;
         int br_i = -1;
@@ -566,10 +585,10 @@ bool has_dominating_param_ge_step_guard(
         int f_bb = b_dom.id + 1;
         if (f_bb >= static_cast<int>(fn.blocks.size())) continue;
         if (fn.blocks[t_bb].preds.size() == 1 && fn.dominates(t_bb, lp.header_block)) {
-            check_dom_branch(br.guard_pred, !br.guard_negated);
+            check_dom_branch(br.guard_pred, !br.guard_negated, 0);
         }
         if (fn.blocks[f_bb].preds.size() == 1 && fn.dominates(f_bb, lp.header_block)) {
-            check_dom_branch(br.guard_pred, br.guard_negated);
+            check_dom_branch(br.guard_pred, br.guard_negated, 0);
         }
     }
     return has_ge_S || (has_ge_1 && has_u_pm1_ge_Sm1);

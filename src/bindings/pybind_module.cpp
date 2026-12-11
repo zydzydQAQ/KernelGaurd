@@ -27,6 +27,10 @@ PYBIND11_MODULE(_kernelguard_cpp, m) {
     m.doc() = "KernelGuard C++17 PTX Static-Dynamic Rewriter, Pure-CPU LaunchPlanner & CUDA VMM Sandbox Runtime";
 
     // Constants (Single-Sourced from abi.hpp)
+    m.attr("KG_DEFAULT_CYCLE_BUDGET")    = KG_DEFAULT_CYCLE_BUDGET;
+    m.attr("KG_ADMISSION_MAX_SOURCE_BYTES")    = KG_ADMISSION_MAX_SOURCE_BYTES;
+    m.attr("KG_ADMISSION_MAX_VIRTUAL_REGS")    = KG_ADMISSION_MAX_VIRTUAL_REGS;
+    m.attr("KG_ADMISSION_MAX_REWRITTEN_BYTES") = KG_ADMISSION_MAX_REWRITTEN_BYTES;
     m.attr("KG_MAX_REGIONS")             = KG_MAX_REGIONS;
     m.attr("KG_MAX_PARAMS")              = KG_MAX_PARAMS;
     m.attr("KG_DEFAULT_STRIDE_MASK")     = KG_DEFAULT_STRIDE_MASK;
@@ -45,6 +49,7 @@ PYBIND11_MODULE(_kernelguard_cpp, m) {
     m.attr("KG_FAULT_DEVICE_ASSERT")     = KG_FAULT_DEVICE_ASSERT;
     m.attr("KG_FAULT_UNSAFE_PTX")        = KG_FAULT_UNSAFE_PTX;
     m.attr("KG_FAULT_LOCAL_OOB")         = KG_FAULT_LOCAL_OOB;
+    m.attr("KG_FAULT_HOST_LAUNCH_FLOOD") = KG_FAULT_HOST_LAUNCH_FLOOD;
 
     py::enum_<CtxAbiMode>(m, "CtxAbiMode")
         .value("ExtraParam", CtxAbiMode::ExtraParam)
@@ -121,7 +126,7 @@ PYBIND11_MODULE(_kernelguard_cpp, m) {
 
     py::class_<LaunchPolicy>(m, "LaunchPolicy")
         .def(py::init<uint64_t, uint32_t, uint64_t>(),
-             py::arg("cycle_budget") = 200000000ULL,
+             py::arg("cycle_budget") = KG_DEFAULT_CYCLE_BUDGET,
              py::arg("check_stride_mask") = KG_DEFAULT_STRIDE_MASK,
              py::arg("wall_timeout_ns") = 0ULL)
         .def_readwrite("cycle_budget", &LaunchPolicy::cycle_budget)
@@ -209,6 +214,12 @@ PYBIND11_MODULE(_kernelguard_cpp, m) {
         .def_readonly("uniform_barriers_kept", &RewriteStats::uniform_barriers_kept)
         .def_readonly("soft_barriers_rewritten", &RewriteStats::soft_barriers_rewritten)
         .def_readonly("instrumented_loop_backedges", &RewriteStats::instrumented_loop_backedges)
+        .def_readonly("global_fail_non_param_base", &RewriteStats::global_fail_non_param_base)
+        .def_readonly("global_fail_non_affine_index", &RewriteStats::global_fail_non_affine_index)
+        .def_readonly("global_fail_missing_bound_guard", &RewriteStats::global_fail_missing_bound_guard)
+        .def_readonly("global_fail_s32_overflow", &RewriteStats::global_fail_s32_overflow)
+        .def_readonly("global_fail_alignment", &RewriteStats::global_fail_alignment)
+        .def_readonly("global_fail_other", &RewriteStats::global_fail_other)
         .def("elimination_ratio", &RewriteStats::elimination_ratio);
 
     py::class_<RewriteResult>(m, "RewriteResult")
@@ -321,6 +332,8 @@ PYBIND11_MODULE(_kernelguard_cpp, m) {
         }, py::arg("dst"), py::arg("bytes"), py::arg("stream") = 0)
         .def("set_handle_caching", &VmmArena::set_handle_caching)
         .def("handle_caching_enabled", &VmmArena::handle_caching_enabled)
+        .def("set_tier2_va_pool_enabled", &VmmArena::set_tier2_va_pool_enabled)
+        .def("tier2_va_pool_enabled", &VmmArena::tier2_va_pool_enabled)
         .def("set_slab_suballoc", &VmmArena::set_slab_suballoc,
              py::arg("enabled"), py::arg("max_suballoc_bytes") = 256ULL * 1024ULL)
         .def("slab_suballoc_enabled", &VmmArena::slab_suballoc_enabled)
@@ -555,7 +568,7 @@ PYBIND11_MODULE(_kernelguard_cpp, m) {
             TritonSessionConfig{enabled, custom_timing, cycle_budget, write_only, enable_sace},
             reset_launches);
     }, py::arg("enabled"), py::arg("custom_timing") = false,
-       py::arg("cycle_budget") = 20000000ULL, py::arg("reset_launches") = false,
+       py::arg("cycle_budget") = KG_DEFAULT_CYCLE_BUDGET, py::arg("reset_launches") = false,
        py::arg("write_only") = false, py::arg("enable_sace") = true);
     m.def("set_triton_session_token", &set_triton_session_token, py::arg("token") = 0ULL);
     m.def("set_triton_guard_active", &set_triton_guard_active, py::arg("active"));

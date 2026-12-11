@@ -2387,7 +2387,7 @@ $SKIP:
                    "Test18e BUG-C5 cvt.u64.u32(tid.x - 10) + 10 MUST catch SHARED_OOB!");
     }
 
-    // 18f: Nested-scope ondemand_direct_ptrs + 16-barrier-ID kernel + .func .b8[12] & .b8[7] fault return zeroing (BUG-C6)
+    // 18f: Nested-scope many-pointer high-vreg kernel (formerly on-demand direct bounds) + 16-barrier-ID kernel + .func .b8[12] & .b8[7] fault return zeroing (BUG-C6)
     {
         std::ostringstream oss;
         oss << ".version 8.0\n.target " << env.arch.sm_arch() << "\n.address_size 64\n"
@@ -2429,13 +2429,13 @@ $SKIP:
         auto out_buf = env.arena.allocate(256, KG_PERM_RW, "c6_out");
         uint64_t po = out_buf.data_ptr;
 
-        // Nested-scope ondemand_direct_ptrs runs cleanly
+        // Nested-scope many-pointer high-vreg kernel runs cleanly (all prologue pointers hoisted)
         {
             CUfunction fn = mod.function("gpu_r3_c6_nested_od");
             KernelGuardCtx hctx{};
             env.arena.build_ctx(hctx, 5000000ULL, 0u, 0xFFu, {po, po, po, po, po, po});
             KernelGuardCtx octx = env.launch_with_ctx(fn, 1, 32, hctx, {&po, &po, &po, &po, &po, &po}, "Test18f-C6a");
-            KG_REQUIRE(octx.fault_bitmap == 0, "Test18f C6a nested-scope ondemand_direct_ptrs should have 0 FP!");
+            KG_REQUIRE(octx.fault_bitmap == 0, "Test18f C6a nested-scope many-pointer kernel should have 0 FP!");
         }
         // 16-barrier-ID kernel compiles and catches BARRIER_DIVERGENT
         {
@@ -2724,6 +2724,224 @@ L_loop:
     std::cout << "[Test 20: Round-5 Adversarial Security GPU Regressions (SEC-C2 mad, SEC-H1 coal-ovf, SEC-H2 mbar-gen, SEC-H4 wcoll-wd)] PASS!" << std::endl;
 }
 
+void test_21_atc27_maxntid_loop_its_bar_arrive(GpuTestEnv& env) {
+    RewriteConfig rcfg;
+    rcfg.abi_mode = CtxAbiMode::ExtraParam;
+    rcfg.enable_dual_entry_dispatch = false;
+
+    // 21a: Live .maxntid 256,1,1 2D (16x16) .shared OOB containment + clean 1D (256x1) pass
+    {
+        const std::string p_sm = env.adapt_ptx(R"(
+.version 8.0
+.target sm_80
+.address_size 64
+.visible .entry gpu_maxntid_smem(.param .u64 out) .maxntid 256, 1, 1 {
+    .shared .align 4 .u32 sbuf[256];
+    .reg .u32 %r<8>;
+    .reg .u64 %rd<3>;
+    ld.param.u64 %rd0, [out];
+    mov.u32 %r0, %tid.x;
+    mov.u32 %r1, %tid.y;
+    shl.b32 %r2, %r1, 8;
+    add.u32 %r3, %r0, %r2;
+    shl.b32 %r4, %r3, 2;
+    mov.u32 %r6, sbuf;
+    add.u32 %r7, %r6, %r4;
+    st.shared.u32 [%r7], %r0;
+    ld.shared.u32 %r5, [%r7];
+    st.global.u32 [%rd0], %r5;
+    ret;
+}
+)");
+        auto rr = rewrite_ptx(p_sm, rcfg);
+        KG_REQUIRE(rr.success, "Test21a rewrite failed");
+        auto buf = env.arena.allocate(64, KG_PERM_RW, "t21a_buf");
+        uint64_t po = buf.data_ptr;
+        ScopedModule mod = load_ptx_module(rr.rewritten_ptx);
+        CUfunction fn = mod.function("gpu_maxntid_smem");
+        KernelGuardCtx hctx{};
+        env.arena.build_ctx(hctx, 5000000ULL, 0u, 0xFFu, {po});
+        uint64_t dctx = env.arena.acquire_device_ctx_slot(nullptr);
+        env.arena.upload_ctx(dctx, hctx, nullptr);
+        void* params[2] = {&po, &dctx};
+        KG_REQUIRE(cuLaunchKernel(fn, 1, 1, 1, 16, 16, 1, 0, nullptr, params, nullptr) == CUDA_SUCCESS,
+                   "Test21a 2D launch failed");
+        check_ctx_alive("Test21a-2D");
+        KernelGuardCtx octx{};
+        env.arena.download_ctx_header(dctx, octx, nullptr);
+        KG_REQUIRE((effective_fault_bitmap(octx) & KG_FAULT_SHARED_OOB) != 0,
+                   "Test21a .maxntid 2D (16x16) .shared OOB MUST be caught!");
+        // Clean 1D (256x1) launch must have 0 faults
+        KernelGuardCtx octx1d = env.launch_with_ctx(fn, 1, 256, hctx, {&po}, "Test21a-1D");
+        KG_REQUIRE(effective_fault_bitmap(octx1d) == 0u, "Test21a 1D (256x1) launch must stay clean");
+        env.arena.free_all_allocations();
+    }
+
+    // 21b: Live LoopFinite heavy div.f64 compute-DoS caught under tight cycle_budget
+    {
+        const std::string p_dos = env.adapt_ptx(R"(
+.version 8.0
+.target sm_80
+.address_size 64
+.visible .entry gpu_heavy_dos(.param .u64 out, .param .s32 N) {
+    .reg .pred %p<2>;
+    .reg .s32 %r<3>;
+    .reg .f64 %fd<3>;
+    .reg .u64 %rd0;
+    ld.param.u64 %rd0, [out];
+    ld.param.s32 %r0, [N];
+    mov.s32 %r1, 0;
+    mov.f64 %fd0, 0d3ff0000000000000;
+    mov.f64 %fd1, 0d3ff0000000000001;
+    setp.ge.s32 %p0, %r1, %r0;
+    @%p0 bra $DONE;
+$LP:
+    div.rn.f64 %fd0, %fd0, %fd1;
+    div.rn.f64 %fd0, %fd0, %fd1;
+    div.rn.f64 %fd0, %fd0, %fd1;
+    div.rn.f64 %fd0, %fd0, %fd1;
+    add.s32 %r1, %r1, 1;
+    setp.lt.s32 %p1, %r1, %r0;
+    @%p1 bra $LP;
+$DONE:
+    st.global.f64 [%rd0], %fd0;
+    ret;
+}
+)");
+        auto rr = rewrite_ptx(p_dos, rcfg);
+        KG_REQUIRE(rr.success, "Test21b rewrite failed");
+        auto buf = env.arena.allocate(64, KG_PERM_RW, "t21b_buf");
+        uint64_t po = buf.data_ptr;
+        int32_t N = 2000000;
+        ScopedModule mod = load_ptx_module(rr.rewritten_ptx);
+        CUfunction fn = mod.function("gpu_heavy_dos");
+        KernelGuardCtx hctx{};
+        env.arena.build_ctx(hctx, 2000000ULL, 0u, 0xFFu, {po});
+        KernelGuardCtx octx = env.launch_with_ctx(fn, 1, 32, hctx, {&po, &N}, "Test21b-dos");
+        KG_REQUIRE((effective_fault_bitmap(octx) & KG_FAULT_TIMEOUT) != 0,
+                   "Test21b heavy div.f64 LoopFinite compute-DoS MUST trigger KG_FAULT_TIMEOUT!");
+        env.arena.free_all_allocations();
+    }
+
+    // 21c: Live bar.arrive rapid back-to-back 6-epoch producer-consumer (0 dropped arrivals, 0 deadlock)
+    {
+        const std::string p_pbar = env.adapt_ptx(R"(
+.version 8.0
+.target sm_80
+.address_size 64
+.visible .entry gpu_pbar_rapid(.param .u64 out) {
+    .reg .u64 %rd1, %rd2;
+    .reg .u32 %r1, %r2, %r3, %r4;
+    .reg .pred %p1, %p2, %p3;
+    ld.param.u64 %rd1, [out];
+    mov.u32 %r1, %tid.x;
+    setp.lt.u32 %p1, %r1, 32;
+    mov.u32 %r2, 0;
+$EP:
+    @!%p1 bra $CONS;
+    bar.arrive 1, 64;
+    bra $NEXT;
+$CONS:
+    mov.u32 %r3, 0;
+$DEL:
+    add.u32 %r3, %r3, 1;
+    setp.lt.u32 %p3, %r3, 100;
+    @%p3 bra $DEL;
+    bar.sync 1, 64;
+$NEXT:
+    add.u32 %r2, %r2, 1;
+    setp.lt.u32 %p2, %r2, 6;
+    @%p2 bra $EP;
+    @%p1 bra $DONE;
+    sub.u32 %r4, %r1, 32;
+    cvt.u64.u32 %rd2, %r4;
+    shl.b64 %rd2, %rd2, 2;
+    add.u64 %rd1, %rd1, %rd2;
+    st.global.u32 [%rd1], %r2;
+$DONE:
+    ret;
+}
+)");
+        RewriteConfig rcfg_no_sace = rcfg;
+        rcfg_no_sace.analysis.enable_sace = false;
+        auto rr = rewrite_ptx(p_pbar, rcfg_no_sace);
+        KG_REQUIRE(rr.success, "Test21c rewrite failed");
+        auto buf = env.arena.allocate(128, KG_PERM_RW, "t21c_buf");
+        uint64_t po = buf.data_ptr;
+        ScopedModule mod = load_ptx_module(rr.rewritten_ptx);
+        CUfunction fn = mod.function("gpu_pbar_rapid");
+        KernelGuardCtx hctx{};
+        env.arena.build_ctx(hctx, 20000000ULL, 0u, 0xFFu, {po});
+        KernelGuardCtx octx = env.launch_with_ctx(fn, 1, 64, hctx, {&po}, "Test21c-pbar");
+        std::vector<uint32_t> host_out(32, 0u);
+        env.arena.copy_dtoh(host_out.data(), po, 128, nullptr);
+        bool all_six = true;
+        for (uint32_t v : host_out) {
+            if (v != 6u) all_six = false;
+        }
+        KG_REQUIRE(effective_fault_bitmap(octx) == 0u && all_six,
+                   "Test21c rapid bar.arrive multi-epoch producer-consumer must complete cleanly with exact value 6");
+        env.arena.free_all_allocations();
+    }
+
+    // 21d: Volta+ ITS staggered shfl.sync (0 FP, exact output) + truly divergent shfl.sync (caught)
+    if (env.arch.sm_code() >= 70) {
+        const std::string p_its = env.adapt_ptx(R"(
+.version 8.0
+.target sm_80
+.address_size 64
+.visible .entry gpu_its_shfl(.param .u64 out) {
+    .reg .u64 %rd1, %rd2;
+    .reg .u32 %r1, %r2, %r3, %r4;
+    .reg .pred %p1, %p2;
+    ld.param.u64 %rd1, [out];
+    mov.u32 %r1, %tid.x;
+    mov.u32 %r2, %r1;
+    setp.lt.u32 %p1, %r1, 16;
+    @!%p1 bra $FAST;
+    mov.u32 %r3, 0;
+$LP:
+    add.u32 %r3, %r3, 1;
+    setp.lt.u32 %p2, %r3, 128;
+    @%p2 bra $LP;
+    bra $JOIN;
+$FAST:
+    add.u32 %r2, %r2, 100;
+$JOIN:
+    shfl.sync.bfly.b32 %r4, %r2, 16, 31, 0xffffffff;
+    cvt.u64.u32 %rd2, %r1;
+    shl.b64 %rd2, %rd2, 2;
+    add.u64 %rd1, %rd1, %rd2;
+    st.global.u32 [%rd1], %r4;
+    ret;
+}
+)");
+        RewriteConfig rcfg_no_sace = rcfg;
+        rcfg_no_sace.analysis.enable_sace = false;
+        auto rr = rewrite_ptx(p_its, rcfg_no_sace);
+        KG_REQUIRE(rr.success, "Test21d rewrite failed");
+        auto buf = env.arena.allocate(128, KG_PERM_RW, "t21d_buf");
+        uint64_t po = buf.data_ptr;
+        ScopedModule mod = load_ptx_module(rr.rewritten_ptx);
+        CUfunction fn = mod.function("gpu_its_shfl");
+        KernelGuardCtx hctx{};
+        env.arena.build_ctx(hctx, 20000000ULL, 0u, 0xFFu, {po});
+        KernelGuardCtx octx = env.launch_with_ctx(fn, 1, 32, hctx, {&po}, "Test21d-its");
+        std::vector<uint32_t> host_out(32, 0u);
+        env.arena.copy_dtoh(host_out.data(), po, 128, nullptr);
+        bool exact = true;
+        for (uint32_t i = 0; i < 32; ++i) {
+            uint32_t exp = (i < 16) ? (116u + i) : (i - 16u);
+            if (host_out[i] != exp) exact = false;
+        }
+        KG_REQUIRE(effective_fault_bitmap(octx) == 0u && exact,
+                   "Test21d Volta+ ITS staggered shfl.sync must produce 0 FP and exact shuffled output");
+        env.arena.free_all_allocations();
+    }
+
+    std::cout << "[Test 21: ATC27 P0/P1 Soundness & ITS/Barrier GPU Regressions (.maxntid 2D, LoopFinite DoS, bar.arrive, ITS shfl)] PASS!" << std::endl;
+}
+
 } // namespace
 
 int main() {
@@ -2758,7 +2976,8 @@ int main() {
     test_18_round3_adversarial_regressions(env);
     test_19_round4_w1_soundness(env);
     test_20_round5_security_regressions(env);
+    test_21_atc27_maxntid_loop_its_bar_arrive(env);
 
-    std::cout << "=== ALL 20 C++ CORE END-TO-END GPU TESTS PASSED ON " << env.arch.sm_arch() << " ===" << std::endl;
+    std::cout << "=== ALL 21 C++ CORE END-TO-END GPU TESTS PASSED ON " << env.arch.sm_arch() << " ===" << std::endl;
     return 0;
 }

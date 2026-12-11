@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 
 #if defined(__linux__)
@@ -37,6 +38,24 @@ size_t parse_max_audit_window_env() {
     unsigned long val = std::strtoul(env, &endp, 10);
     if (endp == env || val == 0) return 8;
     return std::clamp<size_t>(static_cast<size_t>(val), 1, 32);
+}
+
+uint64_t parse_u64_env_clamped(const char* name, uint64_t default_val, uint64_t min_val, uint64_t max_val) {
+    const char* env = std::getenv(name);
+    if (!env || !*env) return default_val;
+    char* endp = nullptr;
+    unsigned long long val = std::strtoull(env, &endp, 10);
+    if (endp == env || val == 0ULL) return default_val;
+    return std::clamp<uint64_t>(static_cast<uint64_t>(val), min_val, max_val);
+}
+
+uint64_t parse_session_wall_limit_ms_env() {
+    const char* env = std::getenv("KG_SESSION_WALL_LIMIT_MS");
+    if (!env || !*env) return 0ULL;
+    char* endp = nullptr;
+    unsigned long long val = std::strtoull(env, &endp, 10);
+    if (endp == env || val == 0ULL) return 0ULL;
+    return std::clamp<uint64_t>(static_cast<uint64_t>(val), 10ULL, 600000ULL);
 }
 
 uint64_t next_csprng_session_token() {
@@ -100,6 +119,8 @@ SandboxRuntime::SandboxRuntime(std::shared_ptr<CudaDriverPort> driver, size_t ma
       graph_tracker_(std::make_unique<GraphTracker>(*this)),
       canary_allocator_(std::make_unique<CanaryAllocator>(*driver_)),
       max_cached_fatbins_(max_cached_fatbins > 0 ? max_cached_fatbins : 64),
+      max_untrusted_launches_(parse_u64_env_clamped("KG_MAX_UNTRUSTED_LAUNCHES", KG_DEFAULT_MAX_UNTRUSTED_LAUNCHES, 16ULL, 10000000ULL)),
+      max_trusted_launches_(parse_u64_env_clamped("KG_MAX_TRUSTED_LAUNCHES", KG_DEFAULT_MAX_TRUSTED_LAUNCHES, 64ULL, 10000000ULL)),
       max_audit_window_(parse_max_audit_window_env()),
       sess_audit_window_(std::min<size_t>(4, max_audit_window_)) {}
 
@@ -253,7 +274,7 @@ void SandboxRuntime::record_ctx_faults(const KernelGuardCtx& out_ctx,
                                        const std::vector<uint64_t>& param_ptrs) {
     const uint32_t eff_bm = effective_fault_bitmap(out_ctx);
     if (eff_bm == 0) return;
-    if (eff_bm & (KG_FAULT_TIMEOUT | KG_FAULT_BARRIER_DIVERGENT)) {
+    if (eff_bm & (KG_FAULT_TIMEOUT | KG_FAULT_BARRIER_DIVERGENT | KG_FAULT_HOST_LAUNCH_FLOOD)) {
         session_circuit_broken_.store(1, std::memory_order_release);
     }
     std::lock_guard<std::mutex> lk(sess_mu_);
@@ -268,7 +289,7 @@ void SandboxRuntime::record_ctx_faults(const KernelGuardCtx& out_ctx,
 
 void SandboxRuntime::record_session_fault(uint32_t fault_bit, uint64_t fault_addr, const std::string& detail) {
     if (fault_bit == 0) return;
-    if (fault_bit & (KG_FAULT_TIMEOUT | KG_FAULT_BARRIER_DIVERGENT)) {
+    if (fault_bit & (KG_FAULT_TIMEOUT | KG_FAULT_BARRIER_DIVERGENT | KG_FAULT_HOST_LAUNCH_FLOOD)) {
         session_circuit_broken_.store(1, std::memory_order_release);
     }
     std::lock_guard<std::mutex> lk(sess_mu_);
@@ -736,37 +757,72 @@ void SandboxRuntime::begin_session(uint64_t cycle_budget, bool write_only, bool 
     session_cycle_budget_.store(cycle_budget);
     session_write_only_.store(write_only ? 1 : 0);
     sace_enabled_.store(enable_sace ? 1 : 0);
-    session_total_launches_.store(0, std::memory_order_relaxed);
+    session_untrusted_launches_.store(0, std::memory_order_relaxed);
+    session_trusted_launches_.store(0, std::memory_order_relaxed);
     session_circuit_broken_.store(0, std::memory_order_release);
     session_start_ns_.store(monotonic_now_ns(), std::memory_order_relaxed);
-    session_wall_limit_ns_.store(cycle_budget == 0 ? 0ULL : 8000000000ULL, std::memory_order_relaxed);
+    uint64_t wall_lim_ns = 0ULL;
+    if (cycle_budget != 0ULL) {
+        const uint64_t env_wall_ms = parse_session_wall_limit_ms_env();
+        if (env_wall_ms > 0ULL) {
+            wall_lim_ns = env_wall_ms * 1000000ULL;
+        } else {
+            wall_lim_ns = derive_session_wall_limit_ns(cycle_budget);
+        }
+    }
+    session_wall_limit_ns_.store(wall_lim_ns, std::memory_order_relaxed);
     hook_enabled_.store(1); // Self-heal hook enabled state at session start
     session_active_.store(1);
 }
 
-bool SandboxRuntime::check_session_launch_budget(uint64_t max_launches) {
+void SandboxRuntime::set_session_launch_quotas(uint64_t max_untrusted, uint64_t max_trusted) {
+    if (max_untrusted > 0ULL) {
+        max_untrusted_launches_.store(max_untrusted, std::memory_order_relaxed);
+    }
+    if (max_trusted > 0ULL) {
+        max_trusted_launches_.store(max_trusted, std::memory_order_relaxed);
+    }
+}
+
+bool SandboxRuntime::check_session_launch_budget(bool is_trusted, uint64_t max_launches) {
     if (!is_enabled() || session_active_.load(std::memory_order_relaxed) == 0) return true;
     if (session_circuit_broken_.load(std::memory_order_acquire) != 0) {
         return false;
     }
-    uint64_t cur = session_total_launches_.fetch_add(1, std::memory_order_relaxed) + 1;
-    if (cur >= 2048 && (cur & 127ULL) == 0) {
+    const uint64_t cur_bucket = is_trusted
+        ? (session_trusted_launches_.fetch_add(1, std::memory_order_relaxed) + 1)
+        : (session_untrusted_launches_.fetch_add(1, std::memory_order_relaxed) + 1);
+    const uint64_t cur_untrusted = session_untrusted_launches_.load(std::memory_order_relaxed);
+    const uint64_t cur_trusted = session_trusted_launches_.load(std::memory_order_relaxed);
+    const uint64_t cur_total = cur_untrusted + cur_trusted;
+
+    if (cur_total >= 2048 && (cur_total & 127ULL) == 0) {
         uint64_t wlim = session_wall_limit_ns_.load(std::memory_order_relaxed);
         if (wlim > 0) {
-            uint64_t elapsed = monotonic_now_ns() - session_start_ns_.load(std::memory_order_relaxed);
+            uint64_t now_ns = monotonic_now_ns();
+            uint64_t start_ns = session_start_ns_.load(std::memory_order_relaxed);
+            uint64_t elapsed = (now_ns > start_ns) ? (now_ns - start_ns) : 0ULL;
             if (elapsed > wlim) {
                 record_session_fault(
-                    KG_FAULT_TIMEOUT, 0,
-                    "Session Launch-Storm Circuit Breaker: exceeded 8s wall-time budget across " +
-                        std::to_string(cur) + " repeated kernel launches");
+                    KG_FAULT_HOST_LAUNCH_FLOOD, 0,
+                    "Session Launch-Storm Circuit Breaker: exceeded " +
+                        std::to_string(wlim / 1000000ULL) + " ms wall-time budget across " +
+                        std::to_string(cur_total) + " repeated kernel launches (" +
+                        std::to_string(cur_untrusted) + " untrusted, " +
+                        std::to_string(cur_trusted) + " trusted)");
                 return false;
             }
         }
     }
-    if (cur <= max_launches) return true;
+    const uint64_t limit = (max_launches > 0ULL)
+        ? max_launches
+        : (is_trusted ? max_trusted_launches_.load(std::memory_order_relaxed)
+                      : max_untrusted_launches_.load(std::memory_order_relaxed));
+    if (cur_bucket <= limit) return true;
     record_session_fault(
-        KG_FAULT_TIMEOUT, 0,
-        "Host Launch Flood Gate: exceeded " + std::to_string(max_launches) +
+        KG_FAULT_HOST_LAUNCH_FLOOD, 0,
+        std::string("Host Launch Flood Gate: exceeded ") + std::to_string(limit) +
+            (is_trusted ? " trusted" : " untrusted") +
             " kernel launches in single session (scalar CPU indexing loop)");
     return false;
 }

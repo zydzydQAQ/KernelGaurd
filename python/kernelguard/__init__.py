@@ -36,6 +36,8 @@ try:
         get_hook_bridge,
         get_dispatch_stats,
         reset_dispatch_stats,
+        get_loaded_extension_count,
+        should_recycle_worker,
     )
 
     __all__ += [
@@ -51,6 +53,8 @@ try:
         "get_hook_bridge",
         "get_dispatch_stats",
         "reset_dispatch_stats",
+        "get_loaded_extension_count",
+        "should_recycle_worker",
     ]
 except ImportError:
     # Pure-CPU environments without `_kernelguard_cpp` or `torch` can still import

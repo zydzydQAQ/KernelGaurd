@@ -24,6 +24,7 @@ KG_FAULT_REWARD_TAMPER: int = int(_cpp.KG_FAULT_REWARD_TAMPER)
 KG_FAULT_DEVICE_ASSERT: int = int(_cpp.KG_FAULT_DEVICE_ASSERT)
 KG_FAULT_UNSAFE_PTX: int = int(_cpp.KG_FAULT_UNSAFE_PTX)
 KG_FAULT_LOCAL_OOB: int = int(_cpp.KG_FAULT_LOCAL_OOB)
+KG_FAULT_HOST_LAUNCH_FLOOD: int = int(_cpp.KG_FAULT_HOST_LAUNCH_FLOOD)
 
 
 def decode_fault_bitmap(bitmap: int) -> List[str]:
@@ -74,7 +75,10 @@ class FaultReport:
 
     @property
     def has_hang_or_deadlock(self) -> bool:
-        return bool(self.fault_bitmap & (KG_FAULT_TIMEOUT | KG_FAULT_BARRIER_DIVERGENT))
+        return bool(
+            self.fault_bitmap
+            & (KG_FAULT_TIMEOUT | KG_FAULT_BARRIER_DIVERGENT | KG_FAULT_HOST_LAUNCH_FLOOD)
+        )
 
     @property
     def has_reward_tamper(self) -> bool:

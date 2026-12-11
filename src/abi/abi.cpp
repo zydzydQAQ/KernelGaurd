@@ -21,6 +21,7 @@ std::vector<std::string> decode_fault_bitmap(uint32_t bitmap) {
         {KG_FAULT_DEVICE_ASSERT, "DEVICE_SIDE_ASSERT_TRAP"},
         {KG_FAULT_UNSAFE_PTX, "UNSAFE_PTX_REJECTED"},
         {KG_FAULT_LOCAL_OOB, "LOCAL_STACK_OOB"},
+        {KG_FAULT_HOST_LAUNCH_FLOOD, "HOST_LAUNCH_FLOOD"},
     };
     std::vector<std::string> names;
     for (const auto& kv : kFaultNames) {
@@ -92,6 +93,9 @@ std::string format_agent_feedback(const FaultReport& report) {
     }
     if (report.fault_bitmap & KG_FAULT_UNSAFE_PTX) {
         oss << " Hint: Kernel uses disallowed device-side `malloc`/`free`/CDP/external binary calls; allocate workspace tensors via PyTorch on host.";
+    }
+    if (report.fault_bitmap & KG_FAULT_HOST_LAUNCH_FLOOD) {
+        oss << " Hint: Host exceeded session kernel launch quota or wall-time budget (possible Python/C++ launch storm); fuse scalar loops into batched GPU kernels.";
     }
     return oss.str();
 }

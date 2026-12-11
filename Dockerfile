@@ -18,15 +18,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends zstd \
 # Install missing Python packages while strictly pinning/preserving NGC's pre-built PyTorch, Triton & FlashAttn
 RUN python3 -c "import torch, triton; print(f'torch=={torch.__version__}\ntriton=={triton.__version__}')" > /tmp/constraints.txt && \
     pip install --no-cache-dir -c /tmp/constraints.txt \
-        cuda-python \
-        pandas \
-        transformers \
-        accelerate \
-        safetensors \
-        sentencepiece \
-        "huggingface_hub[cli]" \
-        openai \
-        z3-solver
+        cuda-python==13.5.1 \
+        pandas==3.1.2 \
+        transformers==5.27.0 \
+        accelerate==1.16.0 \
+        safetensors==0.8.0 \
+        sentencepiece==0.2.3 \
+        "huggingface-hub[cli]==2.6.0" \
+        openai==3.66.0 \
+        z3-solver==5.5.0.0
 
 # Copy KernelGuard source + pinned third_party benchmarks (KernelBench & TritonBench)
 WORKDIR /workspace/KernelGuard

@@ -47,7 +47,8 @@ int dispatch_cudart_launch_shim(const void* func,
     if (record_stream) {
         rt.record_observed_stream(stream);
     }
-    if (!rt.check_session_launch_budget()) return 9;
+    const bool is_trusted = !rt.is_tracked_cudart_func(func);
+    if (!rt.check_session_launch_budget(is_trusted)) return 9;
     if (dims != nullptr) {
         bool handled = false;
         int rc = rt.dispatch_cudart_launch(func, *dims, args, stream, handled);
@@ -243,9 +244,16 @@ CUresult dispatch_cu_launch_common(CUresult (*real_fn)(CUfunction, unsigned int,
                                    void* caller_ra) {
     auto& rt = SandboxRuntime::instance();
     rt.record_observed_stream(reinterpret_cast<void*>(hStream));
-    if (!rt.check_session_launch_budget()) return CUDA_ERROR_INVALID_VALUE;
+    if (rt.is_session_circuit_broken()) return CUDA_ERROR_INVALID_VALUE;
 
     const uint64_t fn_key = reinterpret_cast<uint64_t>(f);
+    size_t dummy_pcount = 0;
+    const bool is_rewritten_drv = rt.lookup_driver_function_param_count(fn_key, dummy_pcount);
+    const bool is_trusted =
+        !is_rewritten_drv &&
+        (rt.is_trusted_driver_function(fn_key) || is_trusted_system_cuda_caller(caller_ra));
+    if (!rt.check_session_launch_budget(is_trusted)) return CUDA_ERROR_INVALID_VALUE;
+
     PatchedDriverLaunchArgs patched;
     CUresult prep_rc = build_patched_driver_launch(
         fn_key, sharedMemBytes, hStream, kernelParams, extra, patched);
@@ -293,9 +301,16 @@ CUresult dispatch_cu_coop_launch_common(CUresult (*real_fn)(CUfunction, unsigned
                                         void* caller_ra) {
     auto& rt = SandboxRuntime::instance();
     rt.record_observed_stream(reinterpret_cast<void*>(hStream));
-    if (!rt.check_session_launch_budget()) return CUDA_ERROR_INVALID_VALUE;
+    if (rt.is_session_circuit_broken()) return CUDA_ERROR_INVALID_VALUE;
 
     const uint64_t fn_key = reinterpret_cast<uint64_t>(f);
+    size_t dummy_pcount = 0;
+    const bool is_rewritten_drv = rt.lookup_driver_function_param_count(fn_key, dummy_pcount);
+    const bool is_trusted =
+        !is_rewritten_drv &&
+        (rt.is_trusted_driver_function(fn_key) || is_trusted_system_cuda_caller(caller_ra));
+    if (!rt.check_session_launch_budget(is_trusted)) return CUDA_ERROR_INVALID_VALUE;
+
     PatchedDriverLaunchArgs patched;
     CUresult prep_rc = build_patched_driver_launch(
         fn_key, sharedMemBytes, hStream, kernelParams, nullptr, patched);
@@ -337,12 +352,19 @@ CUresult dispatch_cu_launch_ex_common(CUresult (*real_fn)(const CUlaunchConfig*,
                                       void** extra,
                                       void* caller_ra) {
     auto& rt = SandboxRuntime::instance();
-    if (!rt.check_session_launch_budget()) return CUDA_ERROR_INVALID_VALUE;
+    if (rt.is_session_circuit_broken()) return CUDA_ERROR_INVALID_VALUE;
 
     unsigned int smem = config ? config->sharedMemBytes : 0u;
     CUstream stream = config ? config->hStream : nullptr;
     rt.record_observed_stream(reinterpret_cast<void*>(stream));
     const uint64_t fn_key = reinterpret_cast<uint64_t>(f);
+    size_t dummy_pcount = 0;
+    const bool is_rewritten_drv = rt.lookup_driver_function_param_count(fn_key, dummy_pcount);
+    const bool is_trusted =
+        !is_rewritten_drv &&
+        (rt.is_trusted_driver_function(fn_key) || is_trusted_system_cuda_caller(caller_ra));
+    if (!rt.check_session_launch_budget(is_trusted)) return CUDA_ERROR_INVALID_VALUE;
+
     PatchedDriverLaunchArgs patched;
     CUresult prep_rc = build_patched_driver_launch(
         fn_key, smem, stream, kernelParams, extra, patched);

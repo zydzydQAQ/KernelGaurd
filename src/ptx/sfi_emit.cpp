@@ -504,6 +504,9 @@ void emit_set_local_abort_flags(const EmitContext& ctx, std::ostream& os) {
     if (ctx.has_soft_wbar) {
         os << "    st.volatile.shared.u32 [" << ctx.wbar_done << " + 128], 1;\n";
     }
+    if (ctx.has_its_wcoll) {
+        os << "    st.volatile.shared.u32 [" << ctx.its_state << " + 512], 1;\n";
+    }
 }
 
 namespace {
@@ -1314,89 +1317,6 @@ void emit_global_provenance_check(EmitContext& ctx, const GlobalCheckSpec& g) {
         if (fold_al == 0u || static_cast<uint64_t>(fold_al) != g.req_align) {
             emit_align_guard();
         }
-        return;
-    }
-
-    // Spill-free On-Demand Direct Param Bounds (for high-register-pressure MMA/Attention kernels:
-    // 0 persistent hoisted regs, 2 RO-cached loads from param_bounds[pidx], out-of-line cold binary search!)
-    if (ctx.ondemand_direct_ptrs.count(g.pidx) > 0 && g.pidx >= 0 &&
-        g.pidx < static_cast<int>(KG_MAX_PARAMS) && g.pidx < static_cast<int>(ctx.fn.params.size())) {
-        const uint32_t pb_off = ctx_off::PARAM_BOUNDS + 32u * static_cast<uint32_t>(g.pidx);
-        const uint32_t sz_pb_off = pb_off + (g.is_write ? 24u : 16u);
-        const uint32_t size_off = g.is_write ? 16u : 8u;
-        const std::string cold_od = ctx.pfx + "_ODC_" + std::to_string(g.site_id);
-        const std::string bs_od   = ctx.pfx + "_ODBS_" + std::to_string(g.site_id);
-        const std::string bsd_od  = ctx.pfx + "_ODBSD_" + std::to_string(g.site_id);
-        const std::string chk_od  = ctx.pfx + "_ODCHK_" + std::to_string(g.site_id);
-
-        auto emit_od_cold_search = [&](std::ostream& dst) {
-            dst << cold_od << ":\n";
-            dst << "    mov.u64 %kg_scan_b, 0;\n";
-            dst << "    mov.u64 %kg_scan_s, 0;\n";
-            dst << "    ld.global.nc.u32 %kg_nreg, [%kg_ctx + " << ctx_off::NUM_REGIONS << "];\n";
-            dst << "    setp.eq.u32 %kg_p, %kg_nreg, 0;\n";
-            dst << "    @%kg_p bra " << chk_od << ";\n";
-            dst << "    ld.global.nc.u64 %kg_scan_p, [%kg_ctx + " << ctx_off::REGIONS_DPTR << "];\n";
-            dst << "    mov.u32 %kg_blo, 0;\n";
-            dst << "    mov.u32 %kg_bhi, %kg_nreg;\n";
-            dst << bs_od << ":\n";
-            dst << "    setp.ge.u32 %kg_p, %kg_blo, %kg_bhi;\n";
-            dst << "    @%kg_p bra " << bsd_od << ";\n";
-            dst << "    add.u32 %kg_bmid, %kg_blo, %kg_bhi;\n";
-            dst << "    shr.u32 %kg_bmid, %kg_bmid, 1;\n";
-            dst << "    cvt.u64.u32 %kg_tmp64, %kg_bmid;\n";
-            dst << "    shl.b64 %kg_tmp64, %kg_tmp64, 5;\n";
-            dst << "    add.u64 %kg_tmp64, %kg_scan_p, %kg_tmp64;\n";
-            dst << "    ld.global.nc.u64 %kg_scan_b, [%kg_tmp64 + 0];\n";
-            dst << "    setp.le.u64 %kg_p, %kg_scan_b, %kg_lim;\n";
-            dst << "    @%kg_p add.u32 %kg_blo, %kg_bmid, 1;\n";
-            dst << "    @!%kg_p mov.u32 %kg_bhi, %kg_bmid;\n";
-            dst << "    bra " << bs_od << ";\n";
-            dst << bsd_od << ":\n";
-            dst << "    setp.eq.u32 %kg_p, %kg_blo, 0;\n";
-            dst << "    @%kg_p bra " << chk_od << ";\n";
-            dst << "    sub.u32 %kg_i, %kg_blo, 1;\n";
-            dst << "    cvt.u64.u32 %kg_tmp64, %kg_i;\n";
-            dst << "    shl.b64 %kg_tmp64, %kg_tmp64, 5;\n";
-            dst << "    add.u64 %kg_scan_p, %kg_scan_p, %kg_tmp64;\n";
-            dst << "    ld.global.nc.u64 %kg_scan_b, [%kg_scan_p + 0];\n";
-            dst << "    ld.global.nc.u64 %kg_scan_s, [%kg_scan_p + 8];\n";
-            dst << "    ld.global.nc.u64 %kg_tmp64, [%kg_scan_p + 16];\n";
-            dst << "    max.u64 %kg_off, %kg_scan_s, %kg_tmp64;\n";
-            dst << "    sub.u64 %kg_tmp64, %kg_lim, %kg_scan_b;\n";
-            dst << "    setp.ge.u64 %kg_p, %kg_tmp64, %kg_off;\n";
-            dst << "    @%kg_p mov.u64 %kg_scan_s, 0;\n";
-            dst << "    @!%kg_p ld.global.nc.u64 %kg_scan_s, [%kg_scan_p + " << size_off << "];\n";
-            dst << "    bra " << chk_od << ";\n";
-        };
-
-        ctx.body << "    ld.param.u64 %kg_lim, [" << ctx.fn.params[g.pidx].name << "];\n";
-        ctx.body << "    ld.global.nc.v2.u64 {%kg_tmp64, %kg_scan_b}, [%kg_ctx + " << pb_off << "];\n";
-        ctx.body << "    setp.ne.u64 %kg_p, %kg_lim, %kg_tmp64;\n";
-        if (ctx.bdepth > 0) {
-            ctx.body << "    @%kg_p bra " << cold_od << ";\n";
-            ctx.body << "    ld.global.nc.u64 %kg_scan_s, [%kg_ctx + " << sz_pb_off << "];\n";
-            ctx.body << "    bra " << chk_od << ";\n";
-            emit_od_cold_search(ctx.body);
-        } else {
-            ctx.body << "    @%kg_p bra " << cold_od << ";\n";
-            ctx.body << "    ld.global.nc.u64 %kg_scan_s, [%kg_ctx + " << sz_pb_off << "];\n";
-            emit_od_cold_search(ctx.cold);
-        }
-        ctx.body << chk_od << ":\n";
-        ctx.body << "    sub.u64 %kg_off, %kg_addr, %kg_scan_b;\n";
-        if (!g.dyn_width_u64.empty()) {
-            ctx.body << "    add.u64 %kg_tmp64, %kg_off, " << g.dyn_width_u64 << ";\n";
-        } else if (!g.dyn_width_u32.empty()) {
-            ctx.body << "    cvt.u64.u32 %kg_tmp64, " << g.dyn_width_u32 << ";\n";
-            ctx.body << "    add.u64 %kg_tmp64, %kg_off, %kg_tmp64;\n";
-        } else {
-            ctx.body << "    add.u64 %kg_tmp64, %kg_off, " << g.width_bytes << ";\n";
-        }
-        ctx.body << "    setp.le.u64 %kg_ok, %kg_tmp64, %kg_scan_s;\n";
-        ctx.body << "    setp.ge.u64 %kg_p2, %kg_tmp64, %kg_off;\n";
-        ctx.body << "    and.pred %kg_ok, %kg_ok, %kg_p2;\n";
-        emit_align_guard();
         return;
     }
 

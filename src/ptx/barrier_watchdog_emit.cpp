@@ -42,7 +42,7 @@ void emit_soft_bar_init(std::ostream& os, const SoftBarInitSpec& spec) {
         }
     }
     // Only .entry initializes shared barrier state and runs init bar.sync (NEVER inside .func!).
-    if (spec.init_shared_mem && (spec.init_cta_bar || spec.init_wbar)) {
+    if (spec.init_shared_mem && (spec.init_cta_bar || spec.init_wbar || spec.init_its_wcoll)) {
         auto emit_zero_u32_arr = [&](const std::string& sym, uint32_t count, const std::string& ltag) {
             const std::string lp = spec.tag + "_" + ltag + "I";
             const std::string dn = spec.tag + "_" + ltag + "D";
@@ -76,6 +76,9 @@ void emit_soft_bar_init(std::ostream& os, const SoftBarInitSpec& spec) {
             emit_zero_u32_arr(spec.wbar_mask, 1024u, "WBM");
             emit_zero_u32_arr(spec.wbar_done, 36u, "WBD");
         }
+        if (spec.init_its_wcoll) {
+            emit_zero_u32_arr(spec.its_state, 132u, "ITS");
+        }
         os << "    bar.sync " << (spec.init_bar_id >= 0 ? spec.init_bar_id : 0) << ";\n";
     }
 }
@@ -85,10 +88,11 @@ void emit_grid_drain_and_watchdog_init(std::ostream& os, const GridDrainInitSpec
     if (spec.body_uniform_bars == 0) {
         os << "    ld.global.cg.u32 %kg_tmp32, [%kg_ctx + " << ctx_off::ABORT_FLAG << "];\n";
         os << "    setp.ne.u32 %kg_p, %kg_tmp32, 0;\n";
-        if (spec.body_has_soft_bars || spec.body_has_soft_wbar) {
+        if (spec.body_has_soft_bars || spec.body_has_soft_wbar || spec.body_has_its_wcoll) {
             os << "    @!%kg_p bra " << spec.tag << "_NOAB;\n";
             if (spec.body_has_soft_bars) os << "    st.volatile.shared.u32 [" << spec.bar_state << " + 4], 1;\n";
             if (spec.body_has_soft_wbar) os << "    st.volatile.shared.u32 [" << spec.wbar_done << " + 128], 1;\n";
+            if (spec.body_has_its_wcoll) os << "    st.volatile.shared.u32 [" << spec.its_state << " + 512], 1;\n";
             os << "    bra " << spec.exit_lbl << ";\n";
             os << spec.tag << "_NOAB:\n";
         } else {
@@ -130,6 +134,9 @@ void emit_grid_drain_and_watchdog_init(std::ostream& os, const GridDrainInitSpec
             }
             if (spec.body_has_soft_wbar) {
                 os << "    st.volatile.shared.u32 [" << spec.wbar_done << " + 128], 1;\n";
+            }
+            if (spec.body_has_its_wcoll) {
+                os << "    st.volatile.shared.u32 [" << spec.its_state << " + 512], 1;\n";
             }
             os << "    bra " << spec.exit_lbl << ";\n";
             os << spec.tag << "_GTOK:\n";
@@ -235,7 +242,7 @@ void emit_loop_watchdog(EmitContext& ctx, const PtxStmt& st) {
         if (ctx.eff_uniform_bars_kept == 0) {
             wd_dst << "    ld.global.cg.u32 %kg_tmp32, [%kg_ctx + " << ctx_off::ABORT_FLAG << "];\n";
             wd_dst << "    setp.ne.u32 %kg_p, %kg_tmp32, 0;\n";
-            if (ctx.has_soft_barriers || ctx.has_soft_wbar) {
+            if (ctx.has_soft_barriers || ctx.has_soft_wbar || ctx.has_its_wcoll) {
                 wd_dst << "    @!%kg_p bra " << wd_noab << ";\n";
                 emit_set_local_abort_flags(ctx, wd_dst);
                 wd_dst << "    bra " << ctx.safe_exit << ";\n";
@@ -538,66 +545,156 @@ void emit_soft_warp_barrier(EmitContext& ctx, const PtxStmt& st) {
 
 void emit_warp_collective_guard(EmitContext& ctx, const PtxStmt& st) {
     const int wcid = ctx.site_counter++;
+    const std::string wcrun_lbl  = ctx.pfx + "_WCRUN_"  + std::to_string(wcid);
     const std::string wcskip_lbl = ctx.pfx + "_WCSKIP_" + std::to_string(wcid);
     const std::string wcflt_lbl  = ctx.pfx + "_WCFLT_"  + std::to_string(wcid);
-    ctx.body << "    activemask.b32 %kg_amask;\n";
-    if (st.warp_collective_has_mask && !st.warp_collective_mask_expr.empty()) {
-        ctx.body << "    mov.u32 %kg_tmp32, " << st.warp_collective_mask_expr << ";\n";
-        if (!st.guard_pred.empty()) {
-            if (st.guard_negated) {
-                ctx.body << "    not.pred %kg_orig, " << st.guard_pred << ";\n";
-            } else {
-                ctx.body << "    mov.pred %kg_orig, " << st.guard_pred << ";\n";
-            }
-            ctx.body << "    selp.u32 %kg_tmp32, %kg_tmp32, 0, %kg_orig;\n";
-        }
-        if (ctx.target_sm == 0 || ctx.target_sm >= 70) {
-            ctx.body << "    match.any.sync.b32 %kg_i, %kg_tmp32, %kg_amask;\n";
+    const bool is_sync_wcoll = (st.full_opcode.find(".sync") != std::string::npos);
+    const bool enable_its =
+        ctx.has_its_wcoll && is_sync_wcoll && (ctx.target_sm == 0 || ctx.target_sm >= 70);
+    const std::string wcits_lbl  = ctx.pfx + "_WCITS_"  + std::to_string(wcid);
+
+    // 1. Guarded predicate skip: non-participating lanes bypass cleanly without faulting.
+    if (!st.guard_pred.empty()) {
+        if (st.guard_negated) {
+            ctx.body << "    not.pred %kg_orig, " << st.guard_pred << ";\n";
         } else {
-            ctx.body << "    mov.u32 %kg_i, %kg_amask;\n";
+            ctx.body << "    mov.pred %kg_orig, " << st.guard_pred << ";\n";
         }
+        ctx.body << "    @!%kg_orig bra " << wcskip_lbl << ";\n";
+    }
+
+    // 2. Zero-overhead fast path for already-converged warps.
+    ctx.body << "    activemask.b32 %kg_tmp32;\n";
+    if (st.warp_collective_has_mask && !st.warp_collective_mask_expr.empty()) {
+        // Preserve target membermask M in %kg_amask for potential ITS slow path.
+        ctx.body << "    mov.u32 %kg_amask, " << st.warp_collective_mask_expr << ";\n";
+        // Own lane bit MUST be set in M; otherwise fail immediately without spinning.
         ctx.body << "    mov.u32 %kg_soff, %laneid;\n";
         ctx.body << "    shl.b32 %kg_soff, 1, %kg_soff;\n";
-        ctx.body << "    and.b32 %kg_soff, %kg_tmp32, %kg_soff;\n";
-        ctx.body << "    setp.ne.u32 %kg_ok, %kg_soff, 0;\n";
-        ctx.body << "    and.b32 %kg_i, %kg_i, %kg_tmp32;\n";
-        ctx.body << "    setp.eq.u32 %kg_p2, %kg_i, %kg_tmp32;\n";
-        ctx.body << "    and.pred %kg_ok, %kg_ok, %kg_p2;\n";
-        if (st.guard_pred.empty()) {
-            ctx.body << "    mov.pred %kg_eff, %kg_ok;\n";
-            ctx.body << "    not.pred %kg_p, %kg_ok;\n";
+        ctx.body << "    and.b32 %kg_soff, %kg_amask, %kg_soff;\n";
+        ctx.body << "    setp.eq.u32 %kg_p, %kg_soff, 0;\n";
+        ctx.body << "    @%kg_p bra " << wcflt_lbl << ";\n";
+        if (ctx.target_sm == 0 || ctx.target_sm >= 70) {
+            ctx.body << "    match.any.sync.b32 %kg_i, %kg_amask, %kg_tmp32;\n";
         } else {
-            ctx.body << "    and.pred %kg_eff, %kg_orig, %kg_ok;\n";
-            ctx.body << "    not.pred %kg_p, %kg_ok;\n";
-            ctx.body << "    and.pred %kg_p, %kg_orig, %kg_p;\n";
+            ctx.body << "    mov.u32 %kg_i, %kg_tmp32;\n";
         }
+        ctx.body << "    and.b32 %kg_i, %kg_i, %kg_amask;\n";
+        ctx.body << "    setp.eq.u32 %kg_ok, %kg_i, %kg_amask;\n";
     } else {
         // Implicit full-warp collective (mma, wmma.mma, movmatrix, legacy non-.sync shfl/vote)
-        ctx.body << "    setp.eq.u32 %kg_ok, %kg_amask, 4294967295;\n";
-        if (st.guard_pred.empty()) {
-            ctx.body << "    mov.pred %kg_eff, %kg_ok;\n";
-            ctx.body << "    not.pred %kg_p, %kg_ok;\n";
-        } else {
-            if (st.guard_negated) {
-                ctx.body << "    not.pred %kg_orig, " << st.guard_pred << ";\n";
-            } else {
-                ctx.body << "    mov.pred %kg_orig, " << st.guard_pred << ";\n";
-            }
-            ctx.body << "    vote.sync.all.pred %kg_p2, %kg_orig, %kg_amask;\n";
-            ctx.body << "    and.pred %kg_ok, %kg_ok, %kg_p2;\n";
-            ctx.body << "    and.pred %kg_eff, %kg_orig, %kg_ok;\n";
-            ctx.body << "    not.pred %kg_p, %kg_ok;\n";
-            ctx.body << "    and.pred %kg_p, %kg_orig, %kg_p;\n";
-        }
+        ctx.body << "    mov.u32 %kg_amask, 4294967295;\n";
+        ctx.body << "    setp.eq.u32 %kg_ok, %kg_tmp32, 4294967295;\n";
     }
-    ctx.body << "    @!%kg_eff bra " << wcskip_lbl << ";\n";
+
+    if (enable_its) {
+        ctx.body << "    @!%kg_ok bra " << wcits_lbl << ";\n";
+    } else {
+        ctx.body << "    @!%kg_ok bra " << wcflt_lbl << ";\n";
+    }
+
+    ctx.body << wcrun_lbl << ":\n";
     ctx.body << "    " << st.bare_instruction << "\n";
-    ctx.body << wcskip_lbl << ":\n";
-    for (const auto& dr : st.defs) {
-        if (dr.empty() || dr == "_") continue;
-        ctx.body << "    @%kg_p " << zero_init_instruction_for_reg(dr, ctx.fn, st.modifiers) << "\n";
+
+    if (enable_its) {
+        if (ctx.bdepth > 0) {
+            ctx.body << "    bra " << wcskip_lbl << ";\n";
+        }
+        // Volta+ ITS cooperative reconvergence slow path (O(1) arrival/release via 528B its_state):
+        // Prevents false positives when Independent Thread Scheduling staggers lanes of a valid
+        // .sync collective, while still catching truly divergent warps under the watchdog budget.
+        std::ostream& its_dst = (ctx.bdepth > 0) ? ctx.body : ctx.cold;
+        const std::string wown_lbl    = ctx.pfx + "_WIO_"  + std::to_string(wcid);
+        const std::string wchkown_lbl = ctx.pfx + "_WICO_" + std::to_string(wcid);
+        const std::string wownslp_lbl = ctx.pfx + "_WIOS_" + std::to_string(wcid);
+        const std::string warr_lbl    = ctx.pfx + "_WIA_"  + std::to_string(wcid);
+        const std::string wsp_lbl     = ctx.pfx + "_WIS_"  + std::to_string(wcid);
+        const std::string wex_lbl     = ctx.pfx + "_WIE_"  + std::to_string(wcid);
+        const uint32_t site_tag =
+            1u + ((static_cast<uint32_t>(ctx.fid + 1) & 0x7FFFu) << 16) +
+            (static_cast<uint32_t>(wcid) & 0xFFFFu);
+
+        its_dst << wcits_lbl << ":\n";
+        // Reject masks referencing non-existent tail-warp lanes immediately.
+        its_dst << "    not.b32 %kg_i, %kg_wmask;\n";
+        its_dst << "    and.b32 %kg_i, %kg_amask, %kg_i;\n";
+        its_dst << "    setp.ne.u32 %kg_p, %kg_i, 0;\n";
+        its_dst << "    @%kg_p bra " << wcflt_lbl << ";\n";
+        // %kg_scan_p = &its_state[warp_idx] (owner:+0, mask:+128, arr:+256, done:+384, abort:base+512)
+        its_dst << "    shl.b32 %kg_soff, %kg_warp_idx, 2;\n";
+        its_dst << "    mov.u64 %kg_scan_p, " << ctx.its_state << ";\n";
+        its_dst << "    cvt.u64.u32 %kg_off, %kg_soff;\n";
+        its_dst << "    add.u64 %kg_scan_p, %kg_scan_p, %kg_off;\n";
+        // Step A: Acquire or join site ownership for (site_tag, %kg_amask).
+        its_dst << wown_lbl << ":\n";
+        its_dst << "    ld.volatile.shared.u32 %kg_tmp32, [" << ctx.its_state << " + 512];\n";
+        its_dst << "    setp.ne.u32 %kg_p, %kg_tmp32, 0;\n";
+        its_dst << "    @%kg_p bra " << ctx.safe_exit << ";\n";
+        its_dst << "    atom.shared.cas.b32 %kg_i, [%kg_scan_p], 0, 4294967295;\n";
+        its_dst << "    setp.eq.u32 %kg_p, %kg_i, 0;\n";
+        its_dst << "    @!%kg_p bra " << wchkown_lbl << ";\n";
+        // Founder lane: publish mask, fence, then publish site_tag.
+        its_dst << "    st.volatile.shared.u32 [%kg_scan_p + 128], %kg_amask;\n";
+        its_dst << "    membar.cta;\n";
+        its_dst << "    st.volatile.shared.u32 [%kg_scan_p], " << site_tag << ";\n";
+        its_dst << "    membar.cta;\n";
+        its_dst << "    bra " << warr_lbl << ";\n";
+        its_dst << wchkown_lbl << ":\n";
+        its_dst << "    setp.eq.u32 %kg_p, %kg_i, " << site_tag << ";\n";
+        its_dst << "    @!%kg_p bra " << wownslp_lbl << ";\n";
+        its_dst << "    ld.volatile.shared.u32 %kg_tmp32, [%kg_scan_p + 128];\n";
+        its_dst << "    setp.eq.u32 %kg_p, %kg_tmp32, %kg_amask;\n";
+        its_dst << "    @%kg_p bra " << warr_lbl << ";\n";
+        its_dst << wownslp_lbl << ":\n";
+        its_dst << "    setp.eq.u64 %kg_p, %kg_budget, 0;\n";
+        its_dst << "    @%kg_p bra " << wown_lbl << ";\n";
+        its_dst << "    mov.u64 %kg_tmp64, %clock64;\n";
+        its_dst << "    sub.u64 %kg_tmp64, %kg_tmp64, %kg_t0;\n";
+        its_dst << "    setp.gt.u64 %kg_p, %kg_tmp64, %kg_budget;\n";
+        its_dst << "    @%kg_p bra " << wcflt_lbl << ";\n";
+        its_dst << "    nanosleep.u32 32;\n";
+        its_dst << "    bra " << wown_lbl << ";\n";
+        // Step B: Record arrival bit; last lane (now == %kg_amask) resets & releases all lanes in M.
+        its_dst << warr_lbl << ":\n";
+        its_dst << "    atom.shared.or.b32 %kg_tmp32, [%kg_scan_p + 256], %kg_lane_bit;\n";
+        its_dst << "    or.b32 %kg_slim, %kg_tmp32, %kg_lane_bit;\n";
+        its_dst << "    setp.eq.u32 %kg_p, %kg_slim, %kg_amask;\n";
+        its_dst << "    setp.ne.u32 %kg_p2, %kg_tmp32, %kg_amask;\n";
+        its_dst << "    and.pred %kg_p, %kg_p, %kg_p2;\n";
+        its_dst << "    @!%kg_p bra " << wsp_lbl << ";\n";
+        its_dst << "    st.volatile.shared.u32 [%kg_scan_p + 256], 0;\n";
+        its_dst << "    st.volatile.shared.u32 [%kg_scan_p + 128], 0;\n";
+        its_dst << "    membar.cta;\n";
+        its_dst << "    st.volatile.shared.u32 [%kg_scan_p], 0;\n";
+        its_dst << "    membar.cta;\n";
+        its_dst << "    atom.shared.or.b32 %kg_tmp32, [%kg_scan_p + 384], %kg_amask;\n";
+        its_dst << "    bra " << wex_lbl << ";\n";
+        // Step C: Bounded spin waiting for release bit (or abort / watchdog timeout).
+        its_dst << wsp_lbl << ":\n";
+        its_dst << "    ld.volatile.shared.u32 %kg_tmp32, [%kg_scan_p + 384];\n";
+        its_dst << "    and.b32 %kg_i, %kg_tmp32, %kg_lane_bit;\n";
+        its_dst << "    setp.ne.u32 %kg_p, %kg_i, 0;\n";
+        its_dst << "    @%kg_p bra " << wex_lbl << ";\n";
+        its_dst << "    ld.volatile.shared.u32 %kg_tmp32, [" << ctx.its_state << " + 512];\n";
+        its_dst << "    setp.ne.u32 %kg_p, %kg_tmp32, 0;\n";
+        its_dst << "    @%kg_p bra " << ctx.safe_exit << ";\n";
+        its_dst << "    setp.eq.u64 %kg_p, %kg_budget, 0;\n";
+        its_dst << "    @%kg_p bra " << wsp_lbl << ";\n";
+        its_dst << "    mov.u64 %kg_tmp64, %clock64;\n";
+        its_dst << "    sub.u64 %kg_tmp64, %kg_tmp64, %kg_t0;\n";
+        its_dst << "    setp.gt.u64 %kg_p, %kg_tmp64, %kg_budget;\n";
+        its_dst << "    @%kg_p bra " << wcflt_lbl << ";\n";
+        its_dst << "    nanosleep.u32 32;\n";
+        its_dst << "    bra " << wsp_lbl << ";\n";
+        // Step D: Clear own done bit before executing the hardware .sync collective at wcrun_lbl.
+        its_dst << wex_lbl << ":\n";
+        its_dst << "    not.b32 %kg_i, %kg_lane_bit;\n";
+        its_dst << "    atom.shared.and.b32 %kg_tmp32, [%kg_scan_p + 384], %kg_i;\n";
+        its_dst << "    membar.cta;\n";
+        its_dst << "    bra " << wcrun_lbl << ";\n";
     }
-    ctx.body << "    @%kg_p bra " << wcflt_lbl << ";\n";
+
+    ctx.body << wcskip_lbl << ":\n";
 
     ctx.cold << wcflt_lbl << ":\n";
     if (!ctx.ctx_reload_inst.empty()) ctx.cold << ctx.ctx_reload_inst;
@@ -634,18 +731,37 @@ void emit_soft_cta_barrier(EmitContext& ctx, const PtxStmt& st, const BarrierPla
         const std::string ep_slot = ctx.pbar_state + " + " + std::to_string(16 * pslot);
         const std::string pclr_lp = ctx.pfx + "_PCLR_" + std::to_string(bid);
         const std::string pclr_dn = ctx.pfx + "_PCLD_" + std::to_string(bid);
+        const std::string ppre_wt = ctx.pfx + "_PPWT_" + std::to_string(bid);
+        const std::string ppre_go = ctx.pfx + "_PPGO_" + std::to_string(bid);
         const std::string par_end = st.is_barrier_arrive ? done_lbl : wait_lbl;
 
-        ctx.body << "    ld.volatile.shared.u32 %kg_tmp32, [" << ctx.bar_state << " + 4];\n";
-        ctx.body << "    setp.ne.u32 %kg_p, %kg_tmp32, 0;\n";
-        ctx.body << "    @%kg_p bra " << ctx.safe_exit << ";\n";
         ctx.body << "    mov.u32 %kg_sbase, " << bplan.partial_count_expr << ";\n";
         ctx.body << "    setp.eq.u32 %kg_p, %kg_sbase, 0;\n";
         ctx.body << "    setp.gt.u32 %kg_p2, %kg_sbase, %kg_total_threads;\n";
         ctx.body << "    or.pred %kg_p, %kg_p, %kg_p2;\n";
         ctx.body << "    @%kg_p bra " << bto_lbl << ";\n";
-        ctx.body << "    ld.volatile.shared.u32 " << tgt_reg << ", [" << ep_slot << "];\n";
-        ctx.body << "    add.u32 " << tgt_reg << ", " << tgt_reg << ", 1;\n";
+        // Pre-wait on per-thread last arrived epoch `tgt_reg`: if a producer thread invokes a
+        // 2nd `bar.arrive` (or subsequent `bar.sync`) before its prior epoch completed, wait
+        // (under abort + watchdog budget) until `[ep_slot] >= tgt_reg` so the 2nd arrival is
+        // never silently dropped and can never race with the prior epoch's double-buffer clear.
+        ctx.body << ppre_wt << ":\n";
+        ctx.body << "    ld.volatile.shared.u32 %kg_tmp32, [" << ctx.bar_state << " + 4];\n";
+        ctx.body << "    setp.ne.u32 %kg_p, %kg_tmp32, 0;\n";
+        ctx.body << "    @%kg_p bra " << ctx.safe_exit << ";\n";
+        ctx.body << "    ld.volatile.shared.u32 %kg_i, [" << ep_slot << "];\n";
+        ctx.body << "    sub.u32 %kg_tmp32, %kg_i, " << tgt_reg << ";\n";
+        ctx.body << "    setp.lt.u32 %kg_p, %kg_tmp32, 2147483648;\n";
+        ctx.body << "    @%kg_p bra " << ppre_go << ";\n";
+        ctx.body << "    setp.eq.u64 %kg_p, %kg_budget, 0;\n";
+        ctx.body << "    @%kg_p bra " << ppre_wt << ";\n";
+        ctx.body << "    mov.u64 %kg_tmp64, %clock64;\n";
+        ctx.body << "    sub.u64 %kg_tmp64, %kg_tmp64, %kg_t0;\n";
+        ctx.body << "    setp.gt.u64 %kg_p, %kg_tmp64, %kg_budget;\n";
+        ctx.body << "    @%kg_p bra " << bto_lbl << ";\n";
+        ctx.body << "    nanosleep.u32 32;\n";
+        ctx.body << "    bra " << ppre_wt << ";\n";
+        ctx.body << ppre_go << ":\n";
+        ctx.body << "    add.u32 " << tgt_reg << ", %kg_i, 1;\n";
         ctx.body << "    membar.cta;\n";
         ctx.body << "    and.b32 %kg_i, " << tgt_reg << ", 1;\n";
         ctx.body << "    shl.b32 %kg_soff, %kg_i, 5;\n";

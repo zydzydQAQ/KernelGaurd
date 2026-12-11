@@ -1,8 +1,12 @@
 #include "hook_internal.hpp"
 
+#include <atomic>
 #include <climits>
 #include <cstdlib>
 #include <cstring>
+#include <link.h>
+#include <shared_mutex>
+#include <unordered_set>
 
 namespace kernelguard::interpose {
 
@@ -28,40 +32,208 @@ void* resolve_next_raw(const char* sym) {
     return p;
 }
 
-bool is_trusted_system_cuda_caller(void* ret_addr, bool allow_cudart) {
-    if (!ret_addr) return false;
-    Dl_info dli{};
-    if (dladdr(ret_addr, &dli) == 0 || !dli.dli_fname) return false;
-    char resolved_buf[PATH_MAX];
-    const char* p = realpath(dli.dli_fname, resolved_buf);
-    if (!p || p[0] != '/' || std::strstr(p, "..") != nullptr) return false;
-    // Reject user/cache/temp paths even if a forged extension mimics a system library basename
-    static const char* kUntrustedDirs[] = {
-        "/tmp/", "/var/tmp/", "/dev/shm/", "/home/", "/root/.cache/", "/workspace/",
+namespace {
+
+struct TrustedExecRange {
+    uintptr_t lo = 0;
+    uintptr_t hi = 0;
+    bool is_cudart = false;
+};
+
+struct ElfSnapshotBuild {
+    std::vector<TrustedExecRange> ranges;
+    std::unordered_set<std::string> dirs;
+    std::vector<std::string> pkg_roots;
+};
+
+std::shared_mutex g_elf_snap_mu;
+std::atomic<bool> g_elf_snap_ready{false};
+std::vector<TrustedExecRange> g_trusted_ranges;
+std::unordered_set<std::string> g_trusted_dirs;
+std::vector<std::string> g_trusted_pkg_roots;
+
+bool has_untrusted_path_component(const char* p) {
+    if (!p || p[0] != '/' || std::strstr(p, "..") != nullptr) return true;
+    static const char* kUntrustedPrefixes[] = {
+        "/tmp/", "/var/tmp/", "/dev/shm/",
     };
-    for (const char* bad : kUntrustedDirs) {
-        if (std::strncmp(p, bad, std::strlen(bad)) == 0) return false;
+    for (const char* bad : kUntrustedPrefixes) {
+        if (std::strncmp(p, bad, std::strlen(bad)) == 0) return true;
     }
-    const bool in_sys_dir =
-        (std::strncmp(p, "/usr/", 5) == 0) ||
-        (std::strncmp(p, "/lib/", 5) == 0) ||
-        (std::strncmp(p, "/lib64/", 7) == 0) ||
-        (std::strncmp(p, "/opt/nvidia/", 12) == 0) ||
-        (std::strncmp(p, "/opt/conda/", 11) == 0) ||
-        (std::strncmp(p, "/opt/triton/", 12) == 0);
-    if (!in_sys_dir) return false;
-    const char* slash = std::strrchr(p, '/');
-    const char* base = slash ? (slash + 1) : p;
-    if (!allow_cudart && std::strncmp(base, "libcudart", 9) == 0) {
-        return false;
+    static const char* kUntrustedSubstrs[] = {
+        "/torch_extensions/",
+        "/.cache/torch_extensions/",
+        "/.triton/cache/",
+        "/.triton/dump/",
+        "/__pycache__/",
+    };
+    for (const char* sub : kUntrustedSubstrs) {
+        if (std::strstr(p, sub) != nullptr) return true;
     }
+    return false;
+}
+
+bool is_standard_os_lib_dir(const char* p) {
+    return (std::strncmp(p, "/usr/", 5) == 0) ||
+           (std::strncmp(p, "/lib/", 5) == 0) ||
+           (std::strncmp(p, "/lib64/", 7) == 0) ||
+           (std::strncmp(p, "/opt/nvidia/", 12) == 0) ||
+           (std::strncmp(p, "/opt/conda/", 11) == 0) ||
+           (std::strncmp(p, "/opt/triton/", 12) == 0);
+}
+
+bool is_user_env_lib_path(const char* p) {
+    static const char* kEnvMarkers[] = {
+        "/site-packages/",
+        "/dist-packages/",
+        "/conda/",
+        "/miniconda",
+        "/anaconda",
+        "/mamba",
+        "/.venv/",
+        "/venv/",
+        "/envs/",
+        "/cuda/",
+        "/cuda-",
+    };
+    for (const char* m : kEnvMarkers) {
+        if (std::strstr(p, m) != nullptr) return true;
+    }
+    return false;
+}
+
+bool matches_trusted_dso_basename(const char* base, bool& out_is_cudart) {
+    out_is_cudart = (std::strncmp(base, "libcudart", 9) == 0);
     static const char* kTrustedPrefixes[] = {
         "libcublas", "libcudnn", "libcufft", "libcusolver", "libcusparse",
         "libtorch_cuda", "libc10_cuda", "libnvrtc", "libnccl", "libcudart",
-        "libcuda.so", "libnvidia-", "libcurand", "libnvJitLink",
+        "libcuda.so", "libnvidia-", "libcurand", "libnvJitLink", "libnvblas",
     };
     for (const char* pref : kTrustedPrefixes) {
         if (std::strncmp(base, pref, std::strlen(pref)) == 0) return true;
+    }
+    return false;
+}
+
+bool classify_trusted_dso(const char* raw_path,
+                          bool require_known_env_or_os,
+                          bool& out_is_cudart,
+                          std::string& out_canonical,
+                          std::string& out_dir) {
+    if (!raw_path || raw_path[0] == '\0') return false;
+    char resolved_buf[PATH_MAX];
+    const char* p = realpath(raw_path, resolved_buf);
+    if (!p || has_untrusted_path_component(p)) return false;
+    const char* slash = std::strrchr(p, '/');
+    const char* base = slash ? (slash + 1) : p;
+    if (!matches_trusted_dso_basename(base, out_is_cudart)) return false;
+    if (require_known_env_or_os && !is_standard_os_lib_dir(p) && !is_user_env_lib_path(p)) {
+        return false;
+    }
+    out_canonical.assign(p);
+    if (slash) {
+        out_dir.assign(p, static_cast<size_t>(slash - p + 1));
+    } else {
+        out_dir.clear();
+    }
+    return true;
+}
+
+void maybe_record_pkg_root(const std::string& canonical, std::vector<std::string>& roots) {
+    static const char* kPkgMarkers[] = {"/site-packages/", "/dist-packages/"};
+    for (const char* m : kPkgMarkers) {
+        const size_t pos = canonical.find(m);
+        if (pos != std::string::npos) {
+            std::string root = canonical.substr(0, pos + std::strlen(m));
+            if (std::find(roots.begin(), roots.end(), root) == roots.end()) {
+                roots.push_back(std::move(root));
+            }
+        }
+    }
+}
+
+int elf_phdr_snapshot_cb(struct dl_phdr_info* info, size_t /*size*/, void* data) {
+    if (!info || !info->dlpi_name || info->dlpi_name[0] == '\0') return 0;
+    bool is_cudart = false;
+    std::string canonical;
+    std::string dir;
+    if (!classify_trusted_dso(info->dlpi_name, /*require_known_env_or_os=*/true,
+                              is_cudart, canonical, dir)) {
+        return 0;
+    }
+    auto* build = reinterpret_cast<ElfSnapshotBuild*>(data);
+    if (!dir.empty()) build->dirs.insert(dir);
+    maybe_record_pkg_root(canonical, build->pkg_roots);
+    for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
+        const auto& ph = info->dlpi_phdr[i];
+        if (ph.p_type != PT_LOAD || (ph.p_flags & PF_X) == 0 || ph.p_memsz == 0) continue;
+        const uintptr_t lo = static_cast<uintptr_t>(info->dlpi_addr + ph.p_vaddr);
+        const uintptr_t hi = lo + static_cast<uintptr_t>(ph.p_memsz);
+        if (hi > lo) {
+            build->ranges.push_back(TrustedExecRange{lo, hi, is_cudart});
+        }
+    }
+    return 0;
+}
+
+} // namespace
+
+void refresh_trusted_elf_snapshot() {
+    if (SandboxRuntime::instance().session_active()) return;
+    ElfSnapshotBuild build;
+    dl_iterate_phdr(elf_phdr_snapshot_cb, &build);
+    std::sort(build.ranges.begin(), build.ranges.end(),
+              [](const TrustedExecRange& a, const TrustedExecRange& b) {
+                  return a.lo < b.lo;
+              });
+    {
+        std::unique_lock<std::shared_mutex> lk(g_elf_snap_mu);
+        g_trusted_ranges.swap(build.ranges);
+        g_trusted_dirs.swap(build.dirs);
+        g_trusted_pkg_roots.swap(build.pkg_roots);
+    }
+    g_elf_snap_ready.store(true, std::memory_order_release);
+}
+
+bool is_trusted_system_cuda_caller(void* ret_addr, bool allow_cudart) {
+    if (!ret_addr) return false;
+    if (!g_elf_snap_ready.load(std::memory_order_acquire) &&
+        !SandboxRuntime::instance().session_active()) {
+        refresh_trusted_elf_snapshot();
+    }
+
+    const uintptr_t addr = reinterpret_cast<uintptr_t>(ret_addr);
+    {
+        std::shared_lock<std::shared_mutex> lk(g_elf_snap_mu);
+        auto it = std::upper_bound(
+            g_trusted_ranges.begin(), g_trusted_ranges.end(), addr,
+            [](uintptr_t a, const TrustedExecRange& r) { return a < r.lo; });
+        if (it != g_trusted_ranges.begin()) {
+            --it;
+            if (addr >= it->lo && addr < it->hi) {
+                return allow_cudart || !it->is_cudart;
+            }
+        }
+    }
+
+    // Slow fallback for legitimate lazy-loaded sub-libraries (e.g., libcublasLt, libcudnn_ops):
+    // call dladdr OUTSIDE g_elf_snap_mu to avoid lock-order inversion with glibc _dl_load_lock.
+    Dl_info dli{};
+    if (dladdr(ret_addr, &dli) == 0 || !dli.dli_fname) return false;
+    bool is_cudart = false;
+    std::string canonical;
+    std::string dir;
+    if (!classify_trusted_dso(dli.dli_fname, /*require_known_env_or_os=*/false,
+                              is_cudart, canonical, dir)) {
+        return false;
+    }
+    if (!allow_cudart && is_cudart) return false;
+    if (is_standard_os_lib_dir(canonical.c_str())) return true;
+
+    std::shared_lock<std::shared_mutex> lk(g_elf_snap_mu);
+    if (!dir.empty() && g_trusted_dirs.count(dir) > 0) return true;
+    for (const auto& root : g_trusted_pkg_roots) {
+        if (canonical.compare(0, root.size(), root) == 0) return true;
     }
     return false;
 }
@@ -230,11 +402,16 @@ void kg_hook_clear_canaries() {
 void kg_hook_begin_session(uint64_t cycle_budget, int write_only, int enable_sace) {
     auto& rt = SandboxRuntime::instance();
     if (rt.session_active() || rt.active_session_token() != 0ULL) return;
+    kernelguard::interpose::refresh_trusted_elf_snapshot();
     rt.begin_session(cycle_budget, write_only != 0, enable_sace != 0);
 }
 
 uint64_t kg_hook_begin_session_token(uint64_t cycle_budget, int write_only, int enable_sace) {
-    return SandboxRuntime::instance().begin_session_with_token(
+    auto& rt = SandboxRuntime::instance();
+    if (!rt.session_active()) {
+        kernelguard::interpose::refresh_trusted_elf_snapshot();
+    }
+    return rt.begin_session_with_token(
         cycle_budget, write_only != 0, enable_sace != 0);
 }
 

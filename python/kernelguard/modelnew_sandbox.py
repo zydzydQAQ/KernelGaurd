@@ -6,10 +6,12 @@ import os
 from pathlib import Path
 import tempfile
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+import warnings
 
 import torch
 
 from kernelguard import _kernelguard_cpp as _cpp
+from kernelguard.limits import DEFAULT_CYCLE_BUDGET
 from kernelguard.ptx_engine import PtxRewriterEngine
 from kernelguard.telemetry import (
     FaultReport,
@@ -32,6 +34,34 @@ _ALLOC_INSTALLED = False
 _LOAD_INLINE_HOOK_INSTALLED = False
 _LOAD_INLINE_CAPTURE_FATBINS = True
 _LOAD_INLINE_ON_LOADED: Optional[Callable[[Any], None]] = None
+_LOADED_EXTENSION_COUNT = 0
+_LOADED_EXTENSION_RECYCLE_THRESHOLD = 150
+_LOADED_EXTENSION_WARNED = False
+
+
+def get_loaded_extension_count() -> int:
+    """Return cumulative CUDA C++ extensions loaded in this worker process."""
+    return int(_LOADED_EXTENSION_COUNT)
+
+
+def should_recycle_worker(threshold: int = _LOADED_EXTENSION_RECYCLE_THRESHOLD) -> bool:
+    """Return True when the worker should be recycled before glibc PTHREAD_KEYS_MAX=1024 exhaustion."""
+    return int(_LOADED_EXTENSION_COUNT) >= int(threshold)
+
+
+def _record_loaded_extension(threshold: int = _LOADED_EXTENSION_RECYCLE_THRESHOLD) -> int:
+    global _LOADED_EXTENSION_COUNT, _LOADED_EXTENSION_WARNED
+    _LOADED_EXTENSION_COUNT += 1
+    if not _LOADED_EXTENSION_WARNED and _LOADED_EXTENSION_COUNT >= int(threshold):
+        _LOADED_EXTENSION_WARNED = True
+        warnings.warn(
+            f"KernelGuard: {_LOADED_EXTENSION_COUNT} CUDA C++ extensions loaded in this worker "
+            f"(threshold={threshold}). Periodically recycle long-running RL worker processes "
+            f"(e.g., every 150-200 extensions) to avoid glibc PTHREAD_KEYS_MAX=1024 exhaustion.",
+            ResourceWarning,
+            stacklevel=3,
+        )
+    return _LOADED_EXTENSION_COUNT
 
 
 def find_hook_so_path(explicit_path: Optional[str] = None) -> str:
@@ -401,6 +431,8 @@ def install_load_inline_hook(
                 bridge.set_capture_fatbins(False)
         else:
             ext_mod = fn(*args_list, **kwargs)
+        if ext_mod is not None:
+            _record_loaded_extension()
         cb = _LOAD_INLINE_ON_LOADED
         if cb is not None and ext_mod is not None:
             cb(ext_mod)
@@ -466,7 +498,7 @@ class ModelNewSandboxSession:
 
     def __init__(
         self,
-        cycle_budget: int = 20_000_000,
+        cycle_budget: int = DEFAULT_CYCLE_BUDGET,
         write_only: bool = False,
         enable_sace: bool = True,
         manage_vmm_alloc: bool = True,
@@ -703,7 +735,7 @@ def benchmark_modelnew_two_stage(
     ref_tensors: Optional[Sequence[Any]] = None,
     warmup: int = 5,
     iters: int = 20,
-    cycle_budget: int = 50_000_000,
+    cycle_budget: int = DEFAULT_CYCLE_BUDGET,
 ) -> Tuple[FaultReport, float]:
     """Two-Stage Offline RL Contract for ModelNew: Stage 1 verifies under KG-Full; Stage 2 times uninstrumented."""
     ro = [t for t in inputs if isinstance(t, torch.Tensor) and t.is_cuda]

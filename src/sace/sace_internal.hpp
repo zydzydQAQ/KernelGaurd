@@ -532,6 +532,7 @@ struct CanonicalCheck {
     bool loop_is_shift2 = false;
     bool loop_is_shift3 = false;
     uint64_t loop_const_work_mult = 1ULL;
+    uint64_t loop_body_cycles = 4ULL;
 
     // ProdND & NoS32Overflow multi-factor descriptors
     int prod_factors[KG_MAX_PROD_FACTORS] = {-1, -1, -1, -1, -1};
@@ -697,6 +698,12 @@ struct FunctionAnalysisResult {
     uint32_t soft_barriers_rewritten = 0;
     uint32_t partial_barriers_rewritten = 0;
     uint32_t instrumented_loop_backedges = 0;
+    uint32_t global_fail_non_param_base = 0;
+    uint32_t global_fail_non_affine_index = 0;
+    uint32_t global_fail_missing_bound_guard = 0;
+    uint32_t global_fail_s32_overflow = 0;
+    uint32_t global_fail_alignment = 0;
+    uint32_t global_fail_other = 0;
     bool has_assert_or_trap = false;
     bool has_warp_collective_mem = false;
     bool has_guarded_warp_barrier = false;

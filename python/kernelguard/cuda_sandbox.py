@@ -5,6 +5,7 @@ import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from kernelguard import _kernelguard_cpp as _cpp
+from kernelguard.limits import DEFAULT_CYCLE_BUDGET
 from kernelguard.ptx_engine import (
     PtxRewriteOptions,
     PtxRewriterEngine,
@@ -45,7 +46,7 @@ class CudaKernelSandbox:
         arena: Optional[VmmSandboxArena] = None,
         options: Optional[PtxRewriteOptions] = None,
         arch: Optional[str] = None,
-        default_cycle_budget: int = 200_000_000,
+        default_cycle_budget: int = DEFAULT_CYCLE_BUDGET,
     ) -> None:
         self.arena = arena or VmmSandboxArena(device_id=0)
         self.options = options or PtxRewriteOptions()

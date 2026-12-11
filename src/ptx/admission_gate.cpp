@@ -295,6 +295,9 @@ void propagate_interprocedural_func_effects(const PtxModule& mod,
         if (ana.has_guarded_warp_barrier || ana.has_guarded_warp_barrier_checked) {
             cg.func_has_wbar.insert(fn.name);
         }
+        if (ana.has_guarded_warp_collective || ana.has_guarded_warp_collective_checked) {
+            cg.func_has_its_wcoll.insert(fn.name);
+        }
         if (ana.total_barriers > 0 || !ana.loops.empty() || ana.has_assert_or_trap ||
             ana.has_guarded_warp_barrier || ana.has_guarded_warp_barrier_checked ||
             ana.has_guarded_warp_collective || ana.has_guarded_warp_collective_checked) {
@@ -340,6 +343,10 @@ void propagate_interprocedural_func_effects(const PtxModule& mod,
                     cg.func_has_wbar.insert(fn.name);
                     prop_changed = true;
                 }
+                if (cg.func_has_its_wcoll.count(st.call_target) && !cg.func_has_its_wcoll.count(fn.name)) {
+                    cg.func_has_its_wcoll.insert(fn.name);
+                    prop_changed = true;
+                }
                 if (cg.func_has_async_abort.count(st.call_target) && !cg.func_has_async_abort.count(fn.name)) {
                     cg.func_has_async_abort.insert(fn.name);
                     prop_changed = true;
@@ -382,6 +389,18 @@ void propagate_interprocedural_func_effects(const PtxModule& mod,
         !cfg.clamping_only_sfi && cfg.inject_barrier_guards && !cg.func_has_barrier.empty();
     cg.module_needs_shared_wbar_state =
         !cfg.clamping_only_sfi && cfg.inject_barrier_guards && !cg.func_has_wbar.empty();
+    uint32_t max_entry_smem = 0u;
+    for (size_t fi = 0; fi < mod.functions.size() && fi < cg.fn_static_smem_bytes.size(); ++fi) {
+        if (mod.functions[fi].is_entry && cg.fn_static_smem_bytes[fi] > max_entry_smem) {
+            max_entry_smem = cg.fn_static_smem_bytes[fi];
+        }
+    }
+    const int mod_sm = parse_sm_version(mod.target_arch);
+    cg.module_needs_shared_its_state =
+        !cfg.clamping_only_sfi && cfg.inject_barrier_guards &&
+        (mod_sm == 0 || mod_sm >= 70) &&
+        (max_entry_smem + 528u <= 49152u) &&
+        !cg.func_has_its_wcoll.empty();
 }
 
 void demote_caller_barriers_for_async_callees(const PtxModule& mod,

@@ -11,8 +11,12 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <unistd.h>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -2275,6 +2279,61 @@ extern "C" __global__ void timed_poly_eval(const float* __restrict__ x, float* _
               << "launches=" << launches << " elapsed_ms=" << elapsed_ms << " Context ALIVE!" << std::endl;
 }
 
+// -------------------------------------------------------------------------
+// Part 14: Pre-Session ELF Snapshot Spoof Rejection (Session-Loaded Fake libcublas*.so)
+// -------------------------------------------------------------------------
+void part_14_elf_snapshot_spoof_rejection(const HookTestEnv& env) {
+    const auto& api = env.api;
+    std::string tmpl = "/tmp/kg_hook_p14_XXXXXX";
+    std::vector<char> tbuf(tmpl.begin(), tmpl.end());
+    tbuf.push_back('\0');
+    char* created = mkdtemp(tbuf.data());
+    KG_REQUIRE(created != nullptr, "Part 14: mkdtemp failed");
+    struct Cleanup {
+        std::string dir;
+        ~Cleanup() noexcept {
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+        }
+    } cleanup{created};
+    const std::string src_path = std::string(created) + "/spoof.c";
+    const std::string so_path = std::string(created) + "/libcublas_spoof_kg_test.so";
+
+    {
+        std::ofstream ofs(src_path);
+        ofs << "#include <stddef.h>\n"
+            << "typedef int (*load_fn_t)(void**, const void*);\n"
+            << "int spoof_call_load(load_fn_t fn, void** mod, const void* img) {\n"
+            << "    return fn(mod, img);\n"
+            << "}\n";
+    }
+    const std::string cmd = "cc -shared -fPIC -O2 " + src_path + " -o " + so_path + " 2>/dev/null";
+    int rc_cc = std::system(cmd.c_str());
+    KG_REQUIRE(rc_cc == 0, "Part 14: failed to build temp spoof .so via cc");
+
+    uint64_t tok = api.begin_session_token(50000000ULL, 0, 1);
+    void* handle = dlopen(so_path.c_str(), RTLD_NOW);
+    KG_REQUIRE(handle != nullptr, "Part 14: dlopen of temp spoof .so failed");
+    using SpoofFn = int (*)(CUresult (*)(CUmodule*, const void*), CUmodule*, const void*);
+    auto spoof_fn = reinterpret_cast<SpoofFn>(dlsym(handle, "spoof_call_load"));
+    KG_REQUIRE(spoof_fn != nullptr, "Part 14: dlsym(spoof_call_load) failed");
+
+    // Raw ELF-magic fake CUBIN called from a session-loaded DSO masquerading as libcublas*.so
+    const uint8_t fake_cubin[64] = {0x7Fu, 'E', 'L', 'F', 2, 1, 1, 0};
+    CUmodule mod_spoof = nullptr;
+    CUresult r_spoof = static_cast<CUresult>(spoof_fn(&cuModuleLoadData, &mod_spoof, fake_cubin));
+    dlclose(handle);
+
+    SessionFault f14 = api.end_sess_tok(tok);
+    KG_REQUIRE(r_spoof != CUDA_SUCCESS && mod_spoof == nullptr && (f14.bitmap & KG_FAULT_UNSAFE_PTX) != 0,
+               "Part 14 BYPASS: session-loaded spoofed libcublas*.so bypassed pre-session ELF snapshot! rc=" +
+                   std::to_string(static_cast<int>(r_spoof)) + " bm=" + std::to_string(f14.bitmap));
+    check_ctx_alive("Part 14");
+
+    std::cout << "[Part 14: Pre-Session ELF Snapshot Spoof Rejection (libcublas_spoof_kg_test.so blocked)] PASS! "
+              << "fault_bitmap=0x" << std::hex << f14.bitmap << std::dec << " Context ALIVE!" << std::endl;
+}
+
 } // namespace
 
 int main() {
@@ -2298,7 +2357,8 @@ int main() {
     part_11_session_token_and_dispatch_stats(env);
     part_12_mutator_lock_and_mode_lattice(env);
     part_13_custom_kernel_timing(env);
+    part_14_elf_snapshot_spoof_rejection(env);
 
-    std::cout << "=== ALL 13 LD_PRELOAD INTERPOSITION PARTS PASSED ON " << env.arch.sm_arch() << " ===" << std::endl;
+    std::cout << "=== ALL 14 LD_PRELOAD INTERPOSITION PARTS PASSED ON " << env.arch.sm_arch() << " ===" << std::endl;
     return 0;
 }

@@ -9,6 +9,22 @@ namespace kernelguard {
 
 namespace {
 
+// ABLATION-ONLY hook for the ADR-0005 P2 sensitivity study; not part of the user-facing surface.
+// KG_ABLATION_LOOP_WEIGHTS = x0.5 | x2 | two_class (anything else: default weights).
+enum class LoopWeightAblation { Default, Half, Double, TwoClass };
+LoopWeightAblation loop_weight_ablation_mode() {
+    static const LoopWeightAblation mode = [] {
+        const char* e = std::getenv("KG_ABLATION_LOOP_WEIGHTS");
+        if (!e) return LoopWeightAblation::Default;
+        const std::string v(e);
+        if (v == "x0.5") return LoopWeightAblation::Half;
+        if (v == "x2") return LoopWeightAblation::Double;
+        if (v == "two_class") return LoopWeightAblation::TwoClass;
+        return LoopWeightAblation::Default;
+    }();
+    return mode;
+}
+
 struct Linear1DSpec {
     int ptr_pidx = -1;
     int bound_pidx = -1;
@@ -106,6 +122,7 @@ struct LoopFiniteSpec {
     int gs_axis3 = -1;
 
     uint64_t const_work_mult = 1ULL;
+    uint64_t body_cycles = 4ULL;
 };
 
 class PreconditionTableBuilder {
@@ -425,6 +442,7 @@ public:
         const uint64_t step2 = std::max<uint64_t>(1ULL, s.step2);
         const uint64_t step3 = std::max<uint64_t>(1ULL, s.step3);
         const uint64_t cmult = std::max<uint64_t>(1ULL, s.const_work_mult);
+        const uint64_t bcyc = std::max<uint64_t>(4ULL, s.body_cycles);
         for (size_t i = 0; i < table_.size(); ++i) {
             auto& c = table_[i];
             if (c.kind == CanonicalCheckKind::LoopFinite &&
@@ -440,6 +458,7 @@ public:
                 if (s.bound2 >= 0) c.max_loop_bound2 = std::min(c.max_loop_bound2, s.max2);
                 if (s.bound3 >= 0) c.max_loop_bound3 = std::min(c.max_loop_bound3, s.max3);
                 c.loop_const_work_mult = std::max(c.loop_const_work_mult, cmult);
+                c.loop_body_cycles = std::max(c.loop_body_cycles, bcyc);
                 return static_cast<int>(i);
             }
         }
@@ -464,6 +483,7 @@ public:
         c.loop_is_shift2 = s.is_shift2;
         c.loop_is_shift3 = s.is_shift3;
         c.loop_const_work_mult = cmult;
+        c.loop_body_cycles = bcyc;
         table_.push_back(std::move(c));
         return static_cast<int>(table_.size()) - 1;
     }
@@ -1092,9 +1112,10 @@ bool try_prove_nonneg(
     std::vector<S32UpperBound>& needed_ubs) {
     const auto& exprs = ctx.res.reg_exprs;
     if (get_min_lower_bound(ctx, reg, site) >= 0) {
-        // Still propagate any divisor req_pos_params if attached to reg's s32_ub!
+        // Soundness: ALWAYS propagate any non-constant s32_ub attached to reg (including
+        // conditional 32-bit wrap bounds and divisor req_pos_params), never let is_known_nonneg mask it!
         auto ie = exprs.find(reg);
-        if (ie != exprs.end() && ie->second.s32_ub.valid && ie->second.s32_ub.req_pos_count > 0) {
+        if (ie != exprs.end() && ie->second.s32_ub.valid && !ie->second.s32_ub.is_pure_const()) {
             needed_ubs.push_back(ie->second.s32_ub);
         }
         return true;
@@ -1930,6 +1951,31 @@ bool prove_loop_ptr_and_gb2d_access(
             return true;
         }
     }
+
+    // 6b. Direct 1D Grid-Block Affine Proof (`ptr[gb_byte_offset + const]`, e.g. Triton 1D tile `or.b32`)
+    const bool has_gb_ctaid =
+        (gexpr.gb_ctaid_coeff[0] > 0 || gexpr.gb_ctaid_coeff[1] > 0 || gexpr.gb_ctaid_coeff[2] > 0);
+    if (gexpr.is_gb_affine && has_gb_ctaid && !gexpr.has_gb_2d && total_const_off >= 0) {
+        int64_t extra = 0;
+        if (safe_add_i64(total_const_off, w_bytes, extra) &&
+            (al_bytes <= 1 || ((total_const_off % al_bytes == 0) &&
+                               (gexpr.offset_align_mult >= eff_req_align)))) {
+            GridBlock2DSpec gbs;
+            gbs.ptr_pidx = gexpr.param_index;
+            gbs.stride_pidx = -1;
+            for (int a = 0; a < 3; ++a) {
+                gbs.col_c[a] = gexpr.gb_ctaid_coeff[a];
+                gbs.col_t[a] = gexpr.gb_tid_coeff[a];
+            }
+            gbs.col_0 = gexpr.gb_const;
+            gbs.scale = 1;
+            gbs.extra = extra;
+            gbs.is_write = req.is_write;
+            out_precond_id = ctx.preconds.add_grid_block_2d(gbs);
+            finalize_global_precond_flags(ctx, out_precond_id, eff_req_align, gexpr.uses_32bit_byte_offset);
+            return true;
+        }
+    }
     return false;
 }
 
@@ -2145,6 +2191,69 @@ bool prove_loop_and_nd_access(
     if (prove_loop_ptr_and_gb2d_access(ctx, req, total_const_off, out_precond_id)) return true;
     if (prove_nd_and_strided_chain_access(ctx, req, total_const_off, out_precond_id)) return true;
     return prove_lockstep_and_unroll_access(ctx, req, out_precond_id);
+}
+
+// Classify why an uneliminated .global access failed SACE proving for quantitative paper diagnostics
+void record_global_sace_failure(
+    SaceProverContext& ctx, const SymbolicExpr& gexpr, const GlobalSaceRequest& req) {
+    if (!ctx.cfg.enable_sace || !ctx.fn.is_entry) {
+        ctx.res.global_fail_other++;
+        return;
+    }
+    if (gexpr.prov != RegProvenanceKind::ParamPtr || gexpr.param_index < 0) {
+        ctx.res.global_fail_non_param_base++;
+        return;
+    }
+    int64_t total_const_off = 0;
+    if (!safe_add_i64(gexpr.byte_offset, req.mem_const_off, total_const_off)) {
+        ctx.res.global_fail_other++;
+        return;
+    }
+    const bool has_affine_form =
+        (!gexpr.index_reg.empty() && gexpr.index_scale > 0) ||
+        (gexpr.is_2d_index && gexpr.stride_param_index >= 0 && !gexpr.row_reg.empty() && !gexpr.col_reg.empty()) ||
+        gexpr.is_exact_const_offset ||
+        gexpr.has_gb_2d ||
+        (!req.mem_base_reg.empty() &&
+         (ctx.sym.loop_ptr_ivs.count(req.mem_base_reg) > 0 ||
+          ctx.sym.lockstep_2d_facts.count(req.mem_base_reg) > 0 ||
+          ctx.sym.unroll_ptr_facts.count(req.mem_base_reg) > 0 ||
+          ctx.sym.strided_chain.count(req.mem_base_reg) > 0));
+    if (!has_affine_form) {
+        ctx.res.global_fail_non_affine_index++;
+        return;
+    }
+    const int64_t al_bytes = static_cast<int64_t>(std::max<uint32_t>(1u, req.req_align));
+    if (al_bytes > 1) {
+        if ((total_const_off % al_bytes) != 0) {
+            ctx.res.global_fail_alignment++;
+            return;
+        }
+        if (!gexpr.index_reg.empty() && gexpr.index_scale > 0 && (gexpr.index_scale % al_bytes) != 0) {
+            auto ie_it = ctx.res.reg_exprs.find(gexpr.index_reg);
+            uint32_t idx_mult = (ie_it != ctx.res.reg_exprs.end()) ? ie_it->second.known_align_mult : 1u;
+            int64_t sm = 0;
+            if (!safe_mul_i64(gexpr.index_scale, static_cast<int64_t>(idx_mult), sm) || (sm % al_bytes) != 0) {
+                // Check if an upper bound actually exists before blaming alignment
+                std::vector<S32UpperBound> tmp_ubs;
+                ParamBoundQuery pq{true, 0, &tmp_ubs, nullptr, nullptr};
+                if (find_param_upper_bound(ctx, gexpr.index_reg, req.site, pq) >= 0) {
+                    ctx.res.global_fail_alignment++;
+                    return;
+                }
+            }
+        }
+    }
+    if (!gexpr.index_reg.empty() && gexpr.index_scale > 0) {
+        auto ie_it = ctx.res.reg_exprs.find(gexpr.index_reg);
+        if (ie_it != ctx.res.reg_exprs.end() &&
+            !ie_it->second.is_known_nonneg && !ie_it->second.s32_ub.valid &&
+            get_min_lower_bound(ctx, gexpr.index_reg, req.site) < 0) {
+            ctx.res.global_fail_s32_overflow++;
+            return;
+        }
+    }
+    ctx.res.global_fail_missing_bound_guard++;
 }
 
 // Reusable Global SACE matcher for both regular global ops and cp.async global operands
@@ -2695,11 +2804,27 @@ void prove_cp_async_access(SaceProverContext& ctx, const StmtAccessCtx& ac) {
             if (plan.check_cp_src_global) {
                 ctx.res.fast_path_ptr_params.insert(src_e.param_index);
                 ctx.res.dynamic_fast_checks++;
+                if (!cp_has_const_size || cp_has_dyn_src_size) {
+                    ctx.res.global_fail_other++;
+                } else {
+                    std::vector<DominatedGuard> igs;
+                    if (!st.guard_pred.empty()) {
+                        collect_pred_guards(ctx, st.guard_pred, !st.guard_negated, igs, 0);
+                    }
+                    const uint32_t cp_gl_align = st.mem.is_cp_bulk ? 16u : st.mem.access_bytes;
+                    GlobalSaceRequest greq{
+                        &src_e, st.mem.cp_src_reg, st.mem.cp_src_offset, st.mem.access_bytes, cp_gl_align,
+                        st.mem.is_cp_s2g, AccessSite{ac.bb_id, ac.stmt_idx, &igs}};
+                    record_global_sace_failure(ctx, src_e, greq);
+                }
             }
         }
     } else {
         plan.decision = MemCheckDecision::DynamicArenaScanCheck;
-        if (plan.check_cp_src_global) ctx.res.dynamic_scan_checks++;
+        if (plan.check_cp_src_global) {
+            ctx.res.dynamic_scan_checks++;
+            ctx.res.global_fail_non_param_base++;
+        }
     }
     if (plan.check_cp_dst_shared) ctx.res.dynamic_fast_checks++;
     ctx.res.mem_plans[st.id] = plan;
@@ -2841,15 +2966,16 @@ bool coalesce_dynamic_checks(
 // Stage 4 & 5: Loop Nest Watchdogs & Barrier Uniformity Finalization
 // ============================================================================
 
-struct LoopNestHierarchy {
-    std::vector<int> parent;
-    std::vector<std::vector<int>> children;
-    std::vector<bool> improper;
-    std::vector<bool> is_param;
-    std::vector<bool> has_call;
-    std::vector<int64_t> body_weight;
-    std::vector<int> top_roots;
-};
+    struct LoopNestHierarchy {
+        std::vector<int> parent;
+        std::vector<std::vector<int>> children;
+        std::vector<bool> improper;
+        std::vector<bool> is_param;
+        std::vector<bool> has_call;
+        std::vector<int64_t> body_weight;
+        std::vector<int64_t> body_cycles;
+        std::vector<int> top_roots;
+    };
 
 int64_t sat_mul_work(int64_t a, int64_t b) {
     if (a <= 0 || b <= 0) return 1000000000LL;
@@ -2922,6 +3048,7 @@ LoopNestHierarchy build_loop_nest_hierarchy(const SaceProverContext& ctx) {
     h.is_param.assign(nl, false);
     h.has_call.assign(nl, false);
     h.body_weight.assign(nl, 1);
+    h.body_cycles.assign(nl, 4);
 
     auto is_subset = [](const std::unordered_set<int>& a, const std::unordered_set<int>& b) {
         if (a.size() > b.size()) return false;
@@ -2966,25 +3093,54 @@ LoopNestHierarchy build_loop_nest_hierarchy(const SaceProverContext& ctx) {
         if (h.parent[li] >= 0) h.children[h.parent[li]].push_back(static_cast<int>(li));
         else h.top_roots.push_back(static_cast<int>(li));
     }
-    // Compute own-body instruction weight & detect any .func call per loop
+    // Compute own-body instruction weight, conservative cycle cost & detect calls/nanosleep per loop.
+    // These latency weights affect PERFORMANCE ONLY (Fast vs. Watchdog entry via iters * body_cycles <=
+    // cycle_budget); watchdog elision still requires a proven finite bound (ADR-0005 P2).
+    const LoopWeightAblation wmode = loop_weight_ablation_mode();
+    auto estimate_inst_cycles = [wmode](const PtxStmt& st) -> int64_t {
+        int64_t w = 2;
+        const std::string& op = st.base_opcode;
+        if (st.mem.kind == PtxMemKind::Atomic || st.mem.kind == PtxMemKind::Reduce) {
+            w = 512;
+        } else if (op == "div" || op == "rem" || op == "sqrt" || op == "rsqrt" || op == "rcp" ||
+                   op == "sin" || op == "cos" || op == "ex2" || op == "lg2" ||
+                   std::find(st.modifiers.begin(), st.modifiers.end(), "f64") != st.modifiers.end()) {
+            w = 64;
+        } else if (st.mem.space == PtxSpace::Global || st.mem.kind == PtxMemKind::CpAsync ||
+                   op == "bar" || op == "barrier" || op == "membar" || op == "fence") {
+            w = 32;
+        }
+        switch (wmode) {
+            case LoopWeightAblation::Half: return std::max<int64_t>(1, w / 2);
+            case LoopWeightAblation::Double: return w * 2;
+            case LoopWeightAblation::TwoClass: return w > 2 ? 512 : 2;  // conservative collapse
+            default: return w;
+        }
+    };
     for (size_t li = 0; li < nl; ++li) {
         std::unordered_set<int> child_blocks;
         for (int c : h.children[li]) {
             child_blocks.insert(loops[c].body_blocks.begin(), loops[c].body_blocks.end());
         }
         int64_t own_insts = 0;
+        int64_t own_cycles = 0;
         for (int b_id : loops[li].body_blocks) {
             if (b_id >= 0 && b_id < static_cast<int>(fn.blocks.size())) {
                 const auto& bb = fn.blocks[b_id];
                 for (int s = bb.start_stmt; s < bb.end_stmt; ++s) {
-                    if (fn.stmts[s].kind == PtxStmtKind::Instruction) {
-                        if (fn.stmts[s].is_call) h.has_call[li] = true;
-                        if (!child_blocks.count(b_id)) ++own_insts;
+                    const auto& st = fn.stmts[s];
+                    if (st.kind == PtxStmtKind::Instruction) {
+                        if (st.is_call || st.base_opcode == "nanosleep") h.has_call[li] = true;
+                        if (!child_blocks.count(b_id)) {
+                            ++own_insts;
+                            own_cycles = sat_add_work(own_cycles, estimate_inst_cycles(st));
+                        }
                     }
                 }
             }
         }
         h.body_weight[li] = std::max<int64_t>(1, (own_insts + 63) / 64);
+        h.body_cycles[li] = std::max<int64_t>(4, own_cycles);
     }
     return h;
 }
@@ -3016,9 +3172,20 @@ void classify_loop_nest_watchdogs(SaceProverContext& ctx) {
         int64_t body_plus_children = std::max<int64_t>(h.body_weight[u], sat_add_work(h.body_weight[u], child_sum));
         return sat_mul_work(self_ct, body_plus_children);
     };
-
+    std::function<int64_t(int)> calc_const_cycles = [&](int u) -> int64_t {
+        const auto& lp = loops[u];
+        int64_t self_ct = (!h.is_param[u] && lp.has_proven_finite_bound) ? const_loop_trips(lp) : 1;
+        int64_t child_sum = 0;
+        for (int c : h.children[u]) child_sum = sat_add_work(child_sum, calc_const_cycles(c));
+        int64_t body_plus_children = std::max<int64_t>(h.body_cycles[u], sat_add_work(h.body_cycles[u], child_sum));
+        return sat_mul_work(self_ct, body_plus_children);
+    };
+    // ADR-0005 O5: no dead-nest special case. Side-effect-free nests go through the same LoopFinite
+    // host precondition as every other nest (iters * body_cycles <= cycle_budget), so the cycle-budget
+    // contract holds uniformly and ptxas DCE still applies on the watchdog-free Fast entry.
     std::vector<bool> loop_promoted(nl, false);
     int64_t total_pure_const_work = 0;
+    int64_t total_pure_const_cycles = 0;
     std::vector<int> pure_const_nodes;
     std::vector<S32UpperBound> pure_const_wrap_ubs;
     const int64_t num_top_nests = std::max<int64_t>(1, static_cast<int64_t>(h.top_roots.size()));
@@ -3045,13 +3212,16 @@ void classify_loop_nest_watchdogs(SaceProverContext& ctx) {
         if (!nest_ok || param_nodes.size() >= 4) continue;
 
         const int64_t nest_const_work = calc_const_work(root);
+        const int64_t nest_const_cycles = calc_const_cycles(root);
         auto step_of = [](const NaturalLoop& lp) -> uint64_t {
             return (lp.iv_step > 1 && !lp.iv_is_shl_or_shr) ? static_cast<uint64_t>(lp.iv_step) : 1ULL;
         };
         if (param_nodes.empty()) {
-            // Case 1 (Pure constant loop nest): NEVER silently skip! Enforce total_ctas * sum(const_work) <= 64M!
+            // Case 1 (Pure constant loop nest): NEVER silently skip! Enforce total_ctas * sum(const_work) <= 64M
+            // and cycle-weighted budget vs opt_ctx->cycle_budget!
             if (nest_const_work <= 65536) {
                 total_pure_const_work = sat_add_work(total_pure_const_work, nest_const_work);
+                total_pure_const_cycles = sat_add_work(total_pure_const_cycles, nest_const_cycles);
                 for (int u : sub) pure_const_nodes.push_back(u);
                 for (const auto& wub : nest_wrap_ubs) pure_const_wrap_ubs.push_back(wub);
             }
@@ -3077,6 +3247,7 @@ void classify_loop_nest_watchdogs(SaceProverContext& ctx) {
                 lfs.is_shift1 = lp1.iv_is_shl_or_shr;
                 lfs.gs_axis1 = lp1.iv_grid_stride_axis;
                 lfs.const_work_mult = static_cast<uint64_t>(sat_mul_work(nest_const_work, num_top_nests));
+                lfs.body_cycles = static_cast<uint64_t>(sat_mul_work(nest_const_cycles, num_top_nests));
                 ctx.preconds.add_loop_finite(lfs);
                 for (int u : sub) loop_promoted[u] = true;
             }
@@ -3099,6 +3270,7 @@ void classify_loop_nest_watchdogs(SaceProverContext& ctx) {
                 lfs.is_shift2 = lp2.iv_is_shl_or_shr;
                 lfs.gs_axis2 = lp2.iv_grid_stride_axis;
                 lfs.const_work_mult = static_cast<uint64_t>(sat_mul_work(nest_const_work, num_top_nests));
+                lfs.body_cycles = static_cast<uint64_t>(sat_mul_work(nest_const_cycles, num_top_nests));
                 ctx.preconds.add_loop_finite(lfs);
                 for (int u : sub) loop_promoted[u] = true;
             }
@@ -3128,6 +3300,7 @@ void classify_loop_nest_watchdogs(SaceProverContext& ctx) {
                 lfs.is_shift3 = lp3.iv_is_shl_or_shr;
                 lfs.gs_axis3 = lp3.iv_grid_stride_axis;
                 lfs.const_work_mult = static_cast<uint64_t>(sat_mul_work(nest_const_work, num_top_nests));
+                lfs.body_cycles = static_cast<uint64_t>(sat_mul_work(nest_const_cycles, num_top_nests));
                 ctx.preconds.add_loop_finite(lfs);
                 for (int u : sub) loop_promoted[u] = true;
             }
@@ -3140,6 +3313,7 @@ void classify_loop_nest_watchdogs(SaceProverContext& ctx) {
         lfs.bound1 = -1;
         lfs.max1 = 0ULL;
         lfs.const_work_mult = static_cast<uint64_t>(total_pure_const_work);
+        lfs.body_cycles = static_cast<uint64_t>(std::max<int64_t>(4, total_pure_const_cycles));
         ctx.preconds.add_loop_finite(lfs);
         for (int u : pure_const_nodes) loop_promoted[u] = true;
     }
@@ -3444,6 +3618,7 @@ FunctionAnalysisResult analyze_ptx_function(
                 plan.global_static_size = ctx.global_map[st.mem.base_reg].byte_size;
                 plan.decision = MemCheckDecision::DynamicProvenanceCheck;
                 ctx.res.dynamic_fast_checks++;
+                ctx.res.global_fail_other++;
                 ctx.res.mem_plans[st.id] = plan;
                 continue;
             }
@@ -3453,6 +3628,7 @@ FunctionAnalysisResult analyze_ptx_function(
                 plan.global_static_size = ctx.global_map[addr_expr.symbol_name].byte_size;
                 plan.decision = MemCheckDecision::DynamicProvenanceCheck;
                 ctx.res.dynamic_fast_checks++;
+                ctx.res.global_fail_other++;
                 ctx.res.mem_plans[st.id] = plan;
                 continue;
             }
@@ -3477,10 +3653,12 @@ FunctionAnalysisResult analyze_ptx_function(
                     plan.decision = MemCheckDecision::DynamicProvenanceCheck;
                     ctx.res.fast_path_ptr_params.insert(addr_expr.param_index);
                     ctx.res.dynamic_fast_checks++;
+                    record_global_sace_failure(ctx, addr_expr, greq);
                 }
             } else {
                 plan.decision = MemCheckDecision::DynamicArenaScanCheck;
                 ctx.res.dynamic_scan_checks++;
+                ctx.res.global_fail_non_param_base++;
             }
             ctx.res.mem_plans[st.id] = plan;
         }

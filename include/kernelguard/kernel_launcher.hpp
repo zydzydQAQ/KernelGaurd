@@ -148,7 +148,7 @@ struct CudaLaunchOptions {
 
 struct TritonLaunchOptions {
     LaunchDims dims{};
-    uint64_t cycle_budget = 20000000ULL;
+    uint64_t cycle_budget = KG_DEFAULT_CYCLE_BUDGET;
     bool lock_ref = true;
     bool record_timing = false;
     bool sync_after = true;
@@ -168,7 +168,7 @@ void record_triton_timing_pair(uint64_t ev0, uint64_t ev1, std::shared_ptr<CudaD
 struct TritonSessionConfig {
     bool enabled = false;
     bool custom_timing = false;
-    uint64_t cycle_budget = 20000000ULL;
+    uint64_t cycle_budget = KG_DEFAULT_CYCLE_BUDGET;
     bool write_only = false;
     bool enable_sace = true;
 };

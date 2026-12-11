@@ -523,7 +523,7 @@ std::vector<TimingEventPair> g_triton_timing_events;
 
 std::atomic<int> g_triton_session_enabled{0};
 std::atomic<int> g_triton_custom_timing{0};
-std::atomic<uint64_t> g_triton_session_cycle_budget{20000000ULL};
+std::atomic<uint64_t> g_triton_session_cycle_budget{KG_DEFAULT_CYCLE_BUDGET};
 std::atomic<int> g_triton_session_write_only{0};
 std::atomic<int> g_triton_session_enable_sace{1};
 std::atomic<uint64_t> g_triton_session_token{0};

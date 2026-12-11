@@ -134,6 +134,8 @@ public:
 
     void set_handle_caching(bool enabled);
     bool handle_caching_enabled() const { return enable_handle_caching_; }
+    void set_tier2_va_pool_enabled(bool enabled);
+    bool tier2_va_pool_enabled() const { return enable_tier2_va_pool_; }
     void set_slab_suballoc(bool enabled, size_t max_suballoc_bytes = 256ULL * 1024ULL);
     bool slab_suballoc_enabled() const { return enable_slab_suballoc_; }
     size_t slab_threshold_bytes() const { return slab_max_bytes_; }
@@ -197,9 +199,9 @@ private:
     RegionSnapshot build_snapshot_unlocked() const;
     const std::shared_ptr<const SortedRegionTable>& ensure_cached_sorted_unlocked() const;
 
-    static constexpr size_t MAX_CACHED_TIER2_BLOCKS = 64;
-    static constexpr size_t MAX_CACHED_TIER2_BYTES = 256ULL * 1024ULL * 1024ULL;
-    static constexpr size_t MAX_CACHED_GRANULES = 256;
+    static constexpr size_t MAX_CACHED_TIER2_BLOCKS = KG_MAX_CACHED_BLOCKS;
+    static constexpr size_t MAX_CACHED_TIER2_BYTES = KG_MAX_CACHED_BLOCK_BYTES;
+    static constexpr size_t MAX_CACHED_GRANULES = KG_MAX_CACHED_GRANULES;
 
     std::shared_ptr<CudaDriverPort> driver_;
     GuardCtxPool ctx_pool_;
@@ -207,6 +209,7 @@ private:
     int cu_device_ = 0;
     bool initialized_ = false;
     bool enable_handle_caching_ = true;
+    bool enable_tier2_va_pool_ = true;
     bool enable_slab_suballoc_ = false;
     size_t slab_max_bytes_ = 256ULL * 1024ULL;
     size_t granularity_ = 2ULL * 1024ULL * 1024ULL;

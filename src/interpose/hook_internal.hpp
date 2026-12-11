@@ -70,6 +70,7 @@ inline FnT resolve_next_sym(const char* sym) {
     return resolve_next<FnT>(sym);
 }
 
+void refresh_trusted_elf_snapshot();
 bool is_trusted_system_cuda_caller(void* ret_addr, bool allow_cudart = true);
 
 // Overflow-safe arithmetic helpers

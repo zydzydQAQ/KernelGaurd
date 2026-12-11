@@ -29,8 +29,34 @@ PTX multi-versioning scheme emitting a lean SACE fast entry alongside guarded wa
 _Avoid_: multi-clone codegen, fast/slow path
 
 **Write-Only SFI**:
-Relaxed instrumentation policy that elides read-only bounds checks while preserving all write, barrier, and watchdog guards; guarantees memory integrity but not OOB read containment.
+Relaxed instrumentation policy that elides read-only bounds checks while preserving all write, barrier, and watchdog guards; guarantees memory integrity but not OOB read containment. Paper role: ablation point only (ADR-0005 N9).
 _Avoid_: fast-SFI mode, unsafe read mode
+
+**Cycle Budget**:
+The single user-facing knob (`cycle_budget`): maximum device cycles a launch may run before the watchdog fires; also drives Fast-vs-Watchdog entry selection and the derived session wall limit.
+_Avoid_: watchdog threshold, timeout
+
+**Sanity Cap**:
+Fail-closed resource ceiling (source/rewritten bytes, virtual registers, region count, pool sizes) that is not tuned for performance; exceeding it rejects the kernel.
+_Avoid_: tuning parameter, heuristic limit
+
+## Corpora & Evaluation Protocol
+
+**Curated-30**:
+The 18 CUDA + 12 Triton author-written affine kernels; reported only as the SACE upper bound.
+_Avoid_: Tier-4 suite
+
+**Development Corpus**:
+Corpora used while designing SACE rules (Curated-30, TritonBench-G v1, KernelBench-derived LLM-Gen kernels, the wild census).
+_Avoid_: test set
+
+**Held-Out Corpus**:
+Corpora never seen before the `sace-freeze-v1` tag (TritonBench-T v1, LLM-Gen-HO); results reported as-is, post-hoc changes reported separately.
+_Avoid_: extra benchmark
+
+**Fault Classes**:
+Paper-level grouping of F1–F7: memory (F1–F3, F6), liveness (F4, F5), escape (F7).
+_Avoid_: Tier-A/Tier-B faults
 
 ## Memory Isolation & Guard Context
 
@@ -47,8 +73,8 @@ Hardware-independent CPU view of all active arena allocations, external regions,
 _Avoid_: arena dump, memory map
 
 **VMM Arena**:
-Zero-root user-space CUDA Virtual Memory Management allocator combining redzoned sub-granule slabs for small tensors with hardware guard-paged blocks for large and reference tensors.
-_Avoid_: GPU heap, VMM pool
+Zero-root user-space CUDA Virtual Memory Management allocator combining redzone slabs for small tensors with guard-paged blocks for large and reference tensors.
+_Avoid_: GPU heap, VMM pool, Tier-1/Tier-2 (in prose)
 
 **Guard Context Pool**:
 Independently locked device pool managing chunked Guard Context slots, normal and CUDA-Graph-pinned Region Descriptor rings, diff-upload elision, and batched header auditing.
@@ -85,5 +111,5 @@ Structured post-launch safety verdict decoded from a Guard Context's fault bitma
 _Avoid_: SessionAuditResult, error summary
 
 **GPU-Side Threat Model Scope**:
-Security boundary guaranteeing device-side memory safety, non-faulting SFI containment, and hang preemption inside a persistent CUDA context while delegating host CPU/Python escapes to OS or container isolation.
-_Avoid_: full host sandbox
+Security boundary guaranteeing device-side memory safety, non-faulting SFI containment, and hang preemption inside a persistent CUDA context while delegating host CPU/Python escapes to OS or container isolation. Two settings: *trusted-harness* (untrusted kernel/PTX only) and *untrusted-script* (untrusted Python/C++ `ModelNew`).
+_Avoid_: full host sandbox, Tier-A/Tier-B

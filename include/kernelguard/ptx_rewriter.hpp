@@ -39,15 +39,18 @@ struct RewriteConfig {
     bool inject_soft_preemption = true;
     bool inject_barrier_guards = true;
     bool emit_debug_comments = false;
+    // Deliberately false at this raw layer: with dual entry, the kernel's own symbol is the unchecked Fast
+    // entry, which is only safe when launched through the Launch Planner. Planner-backed facades (Python,
+    // SandboxRuntime) opt in explicitly. Safe-by-default (ADR-0005 Implementation Notes).
     bool enable_dual_entry_dispatch = false;
     EntryEmitMode entry_emit_mode = EntryEmitMode::EagerMultiVersion;
     bool clamping_only_sfi = false;
     bool allow_vprintf = false;
 
-    // PTX Admission Gate limits (0 = unlimited)
-    size_t max_source_bytes = 1500000;
-    uint32_t max_virtual_regs = 16384;
-    size_t max_rewritten_bytes = 8000000;
+    // PTX Admission Gate sanity caps (0 = unlimited); see limits.hpp
+    size_t max_source_bytes = KG_ADMISSION_MAX_SOURCE_BYTES;
+    uint32_t max_virtual_regs = KG_ADMISSION_MAX_VIRTUAL_REGS;
+    size_t max_rewritten_bytes = KG_ADMISSION_MAX_REWRITTEN_BYTES;
 };
 
 enum class ParamScalarKind {
@@ -200,6 +203,14 @@ struct RewriteStats {
     uint32_t uniform_barriers_kept = 0;
     uint32_t soft_barriers_rewritten = 0;
     uint32_t instrumented_loop_backedges = 0;
+
+    // Disaggregated .global SACE failure attribution counters (sum == uneliminated .global ops)
+    uint32_t global_fail_non_param_base = 0;
+    uint32_t global_fail_non_affine_index = 0;
+    uint32_t global_fail_missing_bound_guard = 0;
+    uint32_t global_fail_s32_overflow = 0;
+    uint32_t global_fail_alignment = 0;
+    uint32_t global_fail_other = 0;
 
     double elimination_ratio() const {
         uint32_t total = total_global_mem_ops + total_shared_mem_ops;
