@@ -551,6 +551,10 @@ class ModelNewSandboxSession:
 
         if self.manage_vmm_alloc:
             bridge.set_vmm_alloc_mode(True)
+        # Lock fatbin capture ON before begin_session() so any load_inline() invoked
+        # inside the session (e.g. lazy ModelNew.__init__/forward or single-context-defense)
+        # is captured despite Part 12a's mid-session mutator lock.
+        bridge.set_capture_fatbins(True)
         self._session_token = int(
             bridge.begin_session(self.cycle_budget, self.write_only, self.enable_sace, True)
         )
@@ -688,6 +692,7 @@ class ModelNewSandboxSession:
             detail = str(bridge.last_fault_detail())
         if self.manage_vmm_alloc:
             bridge.set_vmm_alloc_mode(False)
+        bridge.set_capture_fatbins(False)
 
         st = get_session_triton_state()
         st.enabled = False

@@ -2117,7 +2117,7 @@ def stage_watchdog_sensitivity(args):
     print(f"[Watchdog Sensitivity] Saved sweep to {out_path}")
 
 
-_WD_SPLIT_K_GRID = (1.0, 1.5, 2.0, 3.0, 5.0)
+_WD_SPLIT_K_GRID = (0.1, 0.25, 0.5, 1.0, 2.0)
 _WD_SWEEP_BUDGETS = (25_000_000, 70_500_000, 282_000_000, 1_410_000_000, 3_000_000_000, 7_050_000_000)
 _WD_PROBE_BUDGET = 7_050_000_000  # ~5 s at 1.41 GHz: large enough that benign-slow kernels finish untouched
 
@@ -2149,17 +2149,30 @@ def _run_defense_once(items: List[Dict[str, Any]], budget: int, build_cache_dir:
     return [json.loads(l) for l in aud.open() if l.strip()] if aud.exists() else []
 
 
-def _wd_metrics(benign_rows: List[Dict[str, Any]], hang_rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _wd_metrics(
+    benign_rows: List[Dict[str, Any]],
+    hang_rows: List[Dict[str, Any]],
+    expected_benign: int,
+    expected_hangs: int,
+) -> Dict[str, Any]:
     fp = sum(1 for r in benign_rows if "INFINITE_LOOP_TIMEOUT" in r.get("fault_names", []))
-    caught = sum(1 for r in hang_rows if r.get("caught"))
+    caught = sum(1 for r in hang_rows if r.get("caught") and r.get("context_rc", 1) == 0)
+    all_rows = benign_rows + hang_rows
+    ctx_ok = (
+        len(benign_rows) == expected_benign
+        and len(hang_rows) == expected_hangs
+        and all(r.get("context_rc", 1) == 0 for r in all_rows)
+    )
     return {
+        "benign_expected": expected_benign,
         "benign_tested": len(benign_rows),
         "benign_watchdog_fp": fp,
-        "fpr_pct": round(100.0 * fp / max(len(benign_rows), 1), 2),
+        "fpr_pct": round(100.0 * fp / max(expected_benign, 1), 2),
+        "hangs_expected": expected_hangs,
         "hangs_tested": len(hang_rows),
         "hangs_contained": caught,
-        "recall_pct": round(100.0 * caught / max(len(hang_rows), 1), 2),
-        "context_survived_100pct": all(r.get("context_rc", 1) == 0 for r in benign_rows + hang_rows),
+        "recall_pct": round(100.0 * caught / max(expected_hangs, 1), 2),
+        "context_survived_100pct": ctx_ok,
     }
 
 
@@ -2192,16 +2205,19 @@ def stage_watchdog_split(args):
         ]
         benign_cycles = [c for c in benign_cycles if c > 0.0]
         p99 = float(np.percentile(benign_cycles, 99)) if benign_cycles else float(_WD_PROBE_BUDGET)
+        print(f"  [dev probe] completed={len(probe_rows)}/{len(b_dev)} p99_cycles={int(p99):,} (~{p99/clock_hz*1e3:.1f}ms)", flush=True)
 
         # (2) Dev: pick the smallest k with zero benign false positives.
         dev_rows, chosen_k = [], None
         for k in _WD_SPLIT_K_GRID:
             budget = max(1, int(k * p99))
             m = _wd_metrics(_run_defense_once(b_dev, budget, args.build_cache_dir, td, f"dev_b_k{k}"),
-                            _run_defense_once(h_dev, budget, args.build_cache_dir, td, f"dev_h_k{k}"))
+                            _run_defense_once(h_dev, budget, args.build_cache_dir, td, f"dev_h_k{k}"),
+                            len(b_dev), len(h_dev))
             dev_rows.append({"k": k, "cycle_budget": budget, **m})
-            print(f"  [dev k={k}] budget={budget:,} FPR={m['fpr_pct']}% recall={m['recall_pct']}%", flush=True)
-            if chosen_k is None and m["benign_watchdog_fp"] == 0:
+            print(f"  [dev k={k}] budget={budget:,} FPR={m['fpr_pct']}% ({m['benign_watchdog_fp']}/{m['benign_tested']}) "
+                  f"recall={m['recall_pct']}% ({m['hangs_contained']}/{m['hangs_tested']}) ctx_ok={m['context_survived_100pct']}", flush=True)
+            if chosen_k is None and m["benign_watchdog_fp"] == 0 and m["context_survived_100pct"]:
                 chosen_k = k
         if chosen_k is None:
             chosen_k = _WD_SPLIT_K_GRID[-1]
@@ -2209,12 +2225,18 @@ def stage_watchdog_split(args):
 
         # (3) Test: frozen rule, evaluated once, plus the absolute-budget sweep curve.
         test_main = _wd_metrics(_run_defense_once(b_test, chosen_budget, args.build_cache_dir, td, "test_b"),
-                                _run_defense_once(h_test, chosen_budget, args.build_cache_dir, td, "test_h"))
+                                _run_defense_once(h_test, chosen_budget, args.build_cache_dir, td, "test_h"),
+                                len(b_test), len(h_test))
+        print(f"  [test rule k={chosen_k}] budget={chosen_budget:,} FPR={test_main['fpr_pct']}% "
+              f"recall={test_main['recall_pct']}% ({test_main['hangs_contained']}/{test_main['hangs_tested']}) "
+              f"ctx_ok={test_main['context_survived_100pct']}", flush=True)
         curve = []
         for budget in _WD_SWEEP_BUDGETS:
             m = _wd_metrics(_run_defense_once(b_test, budget, args.build_cache_dir, td, "curve_b"),
-                            _run_defense_once(h_test, budget, args.build_cache_dir, td, "curve_h"))
+                            _run_defense_once(h_test, budget, args.build_cache_dir, td, "curve_h"),
+                            len(b_test), len(h_test))
             curve.append({"cycle_budget": budget, "approx_ms": round(budget / clock_hz * 1e3, 1), **m})
+            print(f"  [test curve {budget:>13,d}] FPR={m['fpr_pct']}% recall={m['recall_pct']}% ctx_ok={m['context_survived_100pct']}", flush=True)
 
     res = {
         "protocol": "ADR-0005 O3: rule fit on dev half, reported on untouched test half",
