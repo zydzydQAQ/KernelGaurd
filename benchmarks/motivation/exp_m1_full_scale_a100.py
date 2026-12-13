@@ -725,8 +725,13 @@ def _precompile_cuda_one(rec: Dict[str, Any], build_root: Path) -> Tuple[str, bo
     if fail_marker.exists():
         return str(bdir), False, fail_marker.read_text(errors="ignore")[:240]
 
-    arch = detect_compute_arch(0)
-    arch_dot = detect_torch_cuda_arch_list(0)
+    env_arch = os.environ.get("KG_PRECOMPILE_ARCH", "").strip()
+    if env_arch:
+        arch = env_arch
+        arch_dot = f"{env_arch[0]}.{env_arch[1:]}" if len(env_arch) >= 2 and "." not in env_arch else env_arch
+    else:
+        arch = detect_compute_arch(0)
+        arch_dot = detect_torch_cuda_arch_list(0)
     bdir.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env["TORCH_CUDA_ARCH_LIST"] = arch_dot
@@ -773,15 +778,17 @@ def _precompile_cuda_one(rec: Dict[str, Any], build_root: Path) -> Tuple[str, bo
     )
     script = wrapper_hdr + "\n" + code + "\n" + deferred_footer
     try:
-        p = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=90)
+        p = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=240)
         if p.returncode == 0:
             ok_marker.write_text("ok")
             return str(bdir), True, ""
         err = (p.stderr or p.stdout)[-260:]
         fail_marker.write_text(err)
         return str(bdir), False, err
+    except subprocess.TimeoutExpired as e:
+        return str(bdir), False, f"PrecompileTimeout: {str(e)[:200]}"
     except Exception as e:
-        err = f"PrecompileTimeout/Err: {str(e)[:200]}"
+        err = f"PrecompileErr: {str(e)[:200]}"
         fail_marker.write_text(err)
         return str(bdir), False, err
 

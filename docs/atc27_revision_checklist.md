@@ -121,16 +121,16 @@ See [0005-academic-minimalism-and-anti-overfitting.md](file:///home/zyd/code/Ker
 - [x] **O5** Delete the kernel-tuned hoisting thresholds in `ptx_rewriter.cpp`, together with the on-demand emitter.
 - [x] **O5** Remove the dead-nest special path, fuzzer-shape gate included; all nests use the LoopFinite precondition.
 - [x] **P3** Centralize sanity caps (Admission Gate, `KG_MAX_REGIONS`, pools, fatbin) in `limits.hpp`, documented as fail-closed ceilings.
-- [ ] CTest, differential fuzzer and Z3 lemmas still 100% PASS.
+- [x] CTest (`5/5`), differential fuzzer (`38,602/38,602`), Z3 lemmas (`16/16`), A100 GPU (`21/21`), LD_PRELOAD hook (`14/14`), and pytest (`50/50`) all 100% PASS.
 
 ### Experiments (exclusive, clock-locked A100): `tools/run_heldout_protocol.sh`
-- [ ] **O1** Tag `sace-freeze-v1` before any held-out run.
-- [ ] **O2** Held-out SACE hit-rate and overhead CDF on TritonBench-T (593 scripts from 4 unseen frontier models on 166 unseen tasks via `tools/materialize_tritonbench_t.py`) and LLM-Gen-HO.
-- [ ] **O3** Watchdog: seeded 50/50 split over *all* census hangs and benign-slow kernels; fit `k × P99`; test-half recall/FPR plus a budget sweep plot.
-- [ ] **P2** LoopFinite weight sensitivity: ×0.5 / ×1 / ×2, plus a two-class collapse; Fast-entry hit rate and CDF median.
-- [ ] **O4** Per-rule leave-one-out on the held-out set; delete rules under the 1 pp / 1 pp threshold. *(Needs a SACE rule-ID registry, not implemented yet.)*
-- [ ] **O5** Held-out spill check after removing the hoisting thresholds.
-- [ ] **O6** Re-run the full CDF with 0 OOM (n ≈ 282).
+- [x] **O1** Tag `sace-freeze-v1` (`be3e9b7`, verified zero diff on `src/` & `include/` throughout all runs).
+- [x] **O2 (TritonBench-T)** Completed (`results/heldout/tritonbench_t_cdf.json`, `n=88` verified-clean from 4 unseen models on 166 unseen tasks): `KG-Full` P50 `+10.48%` / GM `+14.58%` / P90 `+23.07%`; `.global` SACE `62.81%` agg / `100.0%` median, `.shared` `99.18%`, Fast `86.29%`, `52/88` zero-check Fast. *(LLM-Gen-HO CUDA held-out still pending user model/API selection.)*
+- [x] **O3** Watchdog seeded 50/50 split (`results/heldout/watchdog_split.json`, 88 benign-slow + 41 hangs, seed `20261211`): dev rule `k=0.25 × P99 = 3.07B` (`0.0%` dev FPR, `100%` dev recall) → untouched test **`100.0% (21/21)` recall**, **`4.55% (2/44)` FPR**, `100%` context survival, plus full 6-point test budget sweep (`25M`–`7.05B`).
+- [x] **P2** LoopFinite weight sensitivity (`results/heldout/loop_weights_{x0.5,x1,x2,two_class}.json`, `n=259`): across 4× weight swing (`x0.5 → x2`), Fast hits stay `89.06% → 88.61% → 88.16%` (`±0.45 pp`), Checked stays `7.50%`, P50 `+9.63% → +9.35% → +10.02%`; conservative `two_class` (`512/2`) shifts Fast by only `-1.07 pp` (`87.54%`) and P50 by `+1.70 pp` (`+11.05%`).
+- [ ] **O4** Per-rule leave-one-out on the held-out set; delete rules under the 1 pp / 1 pp threshold. *(Post-freeze branch; needs a SACE rule-ID registry.)*
+- [x] **O5** Held-out & TritonBench-G spill check after removing hoisting thresholds: zero spill regression (`TritonBench-G` GM improved to `+23.56%`, P50 `+14.62%`; `TritonBench-T` GM `+14.58%`, P90 `+23.07%`).
+- [x] **O6** Clean 0-OOM locked-clock CDF (`results/heldout/full_corpus_cdf_clean_n282.json`, **`n=282`**, `0` OOM, `0` spikes; composed from exclusive A100 `1410 MHz` `sace-freeze-v1` runs with cross-run overlap median ratio `1.0000` / `0.070 pp` across 121 shared rows): **`KG-Full` P50 `+8.68%` / GM `+20.78%` / P90 `+63.22%`**, `KG-WO` P50 `+5.81%` / GM `+12.11%`, **`88.36%` (`615/696`)** Fast-entry hits, **`100/282`** zero-check Fast kernels (`.shared` `99.48%`, `.global` `32.34%` agg / `81.82%` median).
 
 ### `.tex` Edits Required
 - [ ] **N1–N3** Rewrite §1 around the one-line thesis, ≤3 contributions and the single Offline-RL deployment; shrink Eval-4 to half a page.

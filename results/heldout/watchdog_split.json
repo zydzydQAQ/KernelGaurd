@@ -1,0 +1,186 @@
+{
+  "protocol": "ADR-0005 O3: rule fit on dev half, reported on untouched test half",
+  "split_seed": 20261211,
+  "sm_clock_mhz": 1410.0,
+  "population": {
+    "benign_slow": 88,
+    "true_hangs": 41
+  },
+  "dev": {
+    "benign": 44,
+    "hangs": 20,
+    "benign_p99_cycles": 12265240743,
+    "k_grid": [
+      0.1,
+      0.25,
+      0.5,
+      1.0,
+      2.0
+    ],
+    "rows": [
+      {
+        "k": 0.1,
+        "cycle_budget": 1226524074,
+        "benign_expected": 44,
+        "benign_tested": 44,
+        "benign_watchdog_fp": 1,
+        "fpr_pct": 2.27,
+        "hangs_expected": 20,
+        "hangs_tested": 20,
+        "hangs_contained": 20,
+        "recall_pct": 100.0,
+        "context_survived_100pct": true
+      },
+      {
+        "k": 0.25,
+        "cycle_budget": 3066310185,
+        "benign_expected": 44,
+        "benign_tested": 44,
+        "benign_watchdog_fp": 0,
+        "fpr_pct": 0.0,
+        "hangs_expected": 20,
+        "hangs_tested": 20,
+        "hangs_contained": 20,
+        "recall_pct": 100.0,
+        "context_survived_100pct": true
+      },
+      {
+        "k": 0.5,
+        "cycle_budget": 6132620371,
+        "benign_expected": 44,
+        "benign_tested": 44,
+        "benign_watchdog_fp": 0,
+        "fpr_pct": 0.0,
+        "hangs_expected": 20,
+        "hangs_tested": 20,
+        "hangs_contained": 20,
+        "recall_pct": 100.0,
+        "context_survived_100pct": true
+      },
+      {
+        "k": 1.0,
+        "cycle_budget": 12265240743,
+        "benign_expected": 44,
+        "benign_tested": 44,
+        "benign_watchdog_fp": 0,
+        "fpr_pct": 0.0,
+        "hangs_expected": 20,
+        "hangs_tested": 20,
+        "hangs_contained": 19,
+        "recall_pct": 95.0,
+        "context_survived_100pct": true
+      },
+      {
+        "k": 2.0,
+        "cycle_budget": 24530481486,
+        "benign_expected": 44,
+        "benign_tested": 44,
+        "benign_watchdog_fp": 0,
+        "fpr_pct": 0.0,
+        "hangs_expected": 20,
+        "hangs_tested": 20,
+        "hangs_contained": 18,
+        "recall_pct": 90.0,
+        "context_survived_100pct": true
+      }
+    ]
+  },
+  "rule": {
+    "k": 0.25,
+    "cycle_budget": 3066310185,
+    "definition": "k * P99(dev benign cycles)"
+  },
+  "test": {
+    "benign": 44,
+    "hangs": 21,
+    "benign_expected": 44,
+    "benign_tested": 44,
+    "benign_watchdog_fp": 2,
+    "fpr_pct": 4.55,
+    "hangs_expected": 21,
+    "hangs_tested": 21,
+    "hangs_contained": 21,
+    "recall_pct": 100.0,
+    "context_survived_100pct": true
+  },
+  "test_budget_curve": [
+    {
+      "cycle_budget": 25000000,
+      "approx_ms": 17.7,
+      "benign_expected": 44,
+      "benign_tested": 44,
+      "benign_watchdog_fp": 13,
+      "fpr_pct": 29.55,
+      "hangs_expected": 21,
+      "hangs_tested": 21,
+      "hangs_contained": 21,
+      "recall_pct": 100.0,
+      "context_survived_100pct": true
+    },
+    {
+      "cycle_budget": 70500000,
+      "approx_ms": 50.0,
+      "benign_expected": 44,
+      "benign_tested": 44,
+      "benign_watchdog_fp": 12,
+      "fpr_pct": 27.27,
+      "hangs_expected": 21,
+      "hangs_tested": 21,
+      "hangs_contained": 21,
+      "recall_pct": 100.0,
+      "context_survived_100pct": true
+    },
+    {
+      "cycle_budget": 282000000,
+      "approx_ms": 200.0,
+      "benign_expected": 44,
+      "benign_tested": 44,
+      "benign_watchdog_fp": 9,
+      "fpr_pct": 20.45,
+      "hangs_expected": 21,
+      "hangs_tested": 21,
+      "hangs_contained": 21,
+      "recall_pct": 100.0,
+      "context_survived_100pct": true
+    },
+    {
+      "cycle_budget": 1410000000,
+      "approx_ms": 1000.0,
+      "benign_expected": 44,
+      "benign_tested": 44,
+      "benign_watchdog_fp": 3,
+      "fpr_pct": 6.82,
+      "hangs_expected": 21,
+      "hangs_tested": 21,
+      "hangs_contained": 21,
+      "recall_pct": 100.0,
+      "context_survived_100pct": true
+    },
+    {
+      "cycle_budget": 3000000000,
+      "approx_ms": 2127.7,
+      "benign_expected": 44,
+      "benign_tested": 44,
+      "benign_watchdog_fp": 2,
+      "fpr_pct": 4.55,
+      "hangs_expected": 21,
+      "hangs_tested": 21,
+      "hangs_contained": 21,
+      "recall_pct": 100.0,
+      "context_survived_100pct": true
+    },
+    {
+      "cycle_budget": 7050000000,
+      "approx_ms": 5000.0,
+      "benign_expected": 44,
+      "benign_tested": 44,
+      "benign_watchdog_fp": 2,
+      "fpr_pct": 4.55,
+      "hangs_expected": 21,
+      "hangs_tested": 21,
+      "hangs_contained": 21,
+      "recall_pct": 100.0,
+      "context_survived_100pct": true
+    }
+  ]
+}
